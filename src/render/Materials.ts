@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { canvasTexture } from './geo';
+import { glowMaterial, kitMaterial } from './kit';
 
 function tiles(a: string, b: string, grout: string, n = 4): THREE.CanvasTexture {
   const t = canvasTexture(256, 256, (ctx) => {
@@ -69,6 +70,10 @@ export class Materials {
   readonly blade = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.12, metalness: 0.95 });
   readonly bulb = new THREE.MeshBasicMaterial({ color: '#fff4cf' });
   readonly beltTex: THREE.CanvasTexture;
+  /** Shared material for all kit geometry (vertex colour + per-vertex roughness/metalness). */
+  readonly kit = kitMaterial();
+  /** Unlit vertex-coloured glow for kit geometry (neon, bulbs, embers, screens). */
+  readonly kitGlow = glowMaterial();
 
   constructor() {
     this.beltTex = beltTexture();

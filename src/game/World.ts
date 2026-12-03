@@ -274,7 +274,7 @@ export class World {
       // once passed, overhead parts retract upward so they never block the camera
       const retract = playerD > endD ? (playerD - endD) * 5 : 0;
       const extra = Math.max(0, this.lift + 1.3 - h.baseH) + retract;
-      applyLift(h, extra);
+      applyLift(h, extra, retract);
       if (h.panel) {
         const ph = (h.panel.userData.h as number) + extra;
         h.panel.scale.y = ph;

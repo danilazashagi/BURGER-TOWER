@@ -2,19 +2,13 @@
 // Geometries are cached and shared; each entity is a small Group.
 
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { GateEffect, StationType } from '../config/segments';
 import { BALANCE } from '../config/balance';
 import { Assets } from './Assets';
 import { Materials, signTexture } from './Materials';
-import { canvasTexture, lathe, merge, paint } from './geo';
+import { canvasTexture } from './geo';
+import { PropsCore } from './PropsCore';
 
-const geoCache = new Map<string, THREE.BufferGeometry>();
-function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
-  let g = geoCache.get(key);
-  if (!g) { g = make(); geoCache.set(key, g); }
-  return g;
-}
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 18);
 
@@ -55,17 +49,18 @@ export interface PropHandles {
   liftNow?: number;
 }
 
-function addLift(out: PropHandles, g: THREE.Group, posts: THREE.Mesh[], baseH: number): THREE.Group {
-  const lift = new THREE.Group();
-  g.add(lift);
-  out.lift = lift; out.posts = posts; out.baseH = baseH; out.liftNow = 0;
-  for (const p of posts) p.userData.h = p.scale.y;
-  return lift;
-}
-
-/** Raises an overhead structure by `extra` units. */
-export function applyLift(h: PropHandles, extra: number): void {
+/**
+ * Raises an overhead structure by `extra` units (stretches `posts`; telescopic props pass posts = []).
+ * `retract` (lift units added after the player passed) hides the lifted part once it is far above
+ * the camera, so passed arches never leave tall poles across the screen.
+ */
+export function applyLift(h: PropHandles, extra: number, retract = 0): void {
   if (!h.lift || !h.posts) return;
+  const show = retract < 12;
+  h.lift.visible = show;
+  // parts hanging from the lift but parented to the group (spatula pendulum, claw rod/head)
+  const follow = h.lift.userData.follow as THREE.Object3D[] | undefined;
+  if (follow) for (const o of follow) o.visible = show;
   h.lift.position.y = extra;
   for (const p of h.posts) {
     const ph = (p.userData.h as number) + extra;
@@ -75,34 +70,13 @@ export function applyLift(h: PropHandles, extra: number): void {
 }
 
 export class Props {
-  private glowGrid: THREE.MeshStandardMaterial;
-  private hotGrid: THREE.MeshStandardMaterial;
-  private gateGood = new THREE.MeshBasicMaterial({ color: '#36e05a', transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
-  private gateBad = new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
-  private dangerDisc = new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.28, depthWrite: false });
-  private sauceMat = new THREE.MeshStandardMaterial({ color: '#d9261a', roughness: 0.25 });
-  private cheeseMat = new THREE.MeshStandardMaterial({ color: '#ffc21f', roughness: 0.3 });
-  private cutPlane = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
-  private shadowMat = new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.35, depthWrite: false });
+  /** Stations, gates, hazards, dividers and the finish arch (technical-art pass, PropsCore.ts). */
+  private core: PropsCore;
   private boxMat: THREE.MeshStandardMaterial;
   private boxFront: THREE.MeshStandardMaterial;
-  private finishMat: THREE.MeshBasicMaterial;
-  private kioskVertexMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
 
   constructor(private mats: Materials) {
-    const grid = (bg: string, line: string) => {
-      const t = canvasTexture(128, 128, (ctx) => {
-        ctx.fillStyle = bg; ctx.fillRect(0, 0, 128, 128);
-        ctx.fillStyle = line;
-        for (let i = 0; i < 4; i++) ctx.fillRect(0, i * 32 + 12, 128, 9);
-      });
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      return t;
-    };
-    const tg = grid('#5a1f08', '#ff8a2a');
-    this.glowGrid = new THREE.MeshStandardMaterial({ map: tg, emissiveMap: tg, emissive: new THREE.Color('#ff7a20'), emissiveIntensity: 0.9, roughness: 0.5 });
-    const th = grid('#5c0a05', '#ff3a1a');
-    this.hotGrid = new THREE.MeshStandardMaterial({ map: th, emissiveMap: th, emissive: new THREE.Color('#ff2a10'), emissiveIntensity: 1.3, roughness: 0.5 });
+    this.core = new PropsCore(mats);
     const kraft = canvasTexture(256, 256, (ctx) => {
       ctx.fillStyle = '#ffb648'; ctx.fillRect(0, 0, 256, 256);
       ctx.fillStyle = '#ff8a1f'; ctx.fillRect(0, 200, 256, 56);
@@ -119,85 +93,11 @@ export class Props {
       ctx.fillText('BURGER TOWER', 128, 228);
     });
     this.boxFront = new THREE.MeshStandardMaterial({ map: front, roughness: 0.7 });
-    const fin = canvasTexture(1024, 160, (ctx) => {
-      const s = 40;
-      for (let y = 0; y < 4; y++) for (let x = 0; x < 26; x++) {
-        ctx.fillStyle = (x + y) % 2 ? '#111' : '#fff'; ctx.fillRect(x * s, y * s, s, s);
-      }
-      ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(280, 20, 464, 120);
-      ctx.fillStyle = '#ff3b30'; ctx.font = '900 96px "Arial Black",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('FINISH', 512, 84);
-    });
-    this.finishMat = new THREE.MeshBasicMaterial({ map: fin, toneMapped: false });
   }
 
   // ---------------------------------------------------------------- stations
   station(type: StationType, w: number, len: number): PropHandles {
-    const g = new THREE.Group();
-    const m = this.mats;
-    const out: PropHandles = { group: g };
-    if (type === 'grill' || type === 'hotgrill') {
-      const hot = type === 'hotgrill';
-      g.add(box(m.darkSteel, w, 0.08, len + 0.4, 0, 0.04, -len / 2, false));
-      const grid = mesh(new THREE.PlaneGeometry(w - 0.3, len).rotateX(-Math.PI / 2), hot ? this.hotGrid : this.glowGrid, false);
-      ((grid.material as THREE.MeshStandardMaterial).map as THREE.Texture).repeat.set(1, 1);
-      grid.position.set(0, 0.085, -len / 2);
-      g.add(grid);
-      const bars = cached(`bars${w}x${len}`, () => {
-        const list: THREE.BufferGeometry[] = [];
-        for (let z = 0.25; z < len; z += 0.42) {
-          const b = new THREE.BoxGeometry(w - 0.25, 0.05, 0.09); b.translate(0, 0.12, -z); list.push(paint(b, '#2a2e35'));
-        }
-        const r1 = new THREE.BoxGeometry(0.14, 0.14, len + 0.4); r1.translate(-w / 2 + 0.07, 0.1, -len / 2);
-        const r2 = r1.clone(); r2.translate(w - 0.14, 0, 0);
-        list.push(paint(r1, '#3a3f48'), paint(r2, '#3a3f48'));
-        return merge(list);
-      });
-      g.add(mesh(bars, this.kioskVertexMat, false));
-      this.arch(out, g, w, -len / 2, signTexture(hot ? 'HOT GRILL!' : 'GRILL', '🔥', hot ? '#e8231a' : '#ff8a1f'), hot ? m.red : m.orange);
-    } else if (type === 'cheese') {
-      const top = this.arch(out, g, w, -len / 2, signTexture('CHEESE', '🧀', '#f6b40e'), m.yellow, 4.2);
-      const machine = mesh(new RoundedBoxGeometry(w + 0.2, 1.1, 1.8, 3, 0.25), m.yellow);
-      machine.position.set(0, 3.9, -len / 2);
-      top.add(machine);
-      for (let i = -1; i <= 1; i++) {
-        const noz = mesh(new THREE.ConeGeometry(0.22, 0.5, 12).rotateX(Math.PI), m.darkSteel);
-        noz.position.set(i * w * 0.28, 3.15, -len / 2);
-        top.add(noz);
-        const drip = mesh(new THREE.CapsuleGeometry(0.09, 0.35, 3, 8), this.cheeseMat);
-        drip.position.set(i * w * 0.28, 2.75, -len / 2);
-        top.add(drip);
-      }
-    } else {
-      const top = this.arch(out, g, w, -len / 2, signTexture('SAUCE', '🍅', '#e03222'), m.red, 4.2);
-      const bottleGeo = cached('bigBottle', () => {
-        const prof: Array<[number, number]> = [[0, 0], [0.18, 0], [0.22, 0.25], [0.5, 0.6], [0.75, 0.9], [0.78, 2.4], [0.7, 2.6], [0, 2.6]];
-        return paint(lathe(prof, 24), (_x, y) => (y > 1.1 && y < 1.9 ? new THREE.Color('#ffffff') : new THREE.Color('#e3261b')));
-      });
-      const b = mesh(bottleGeo, this.kioskVertexMat);
-      b.position.set(0, 3.2, -len / 2);
-      top.add(b);
-      const stream = mesh(new THREE.CylinderGeometry(0.11, 0.08, 1, 10).translate(0, -0.5, 0), this.sauceMat, false);
-      stream.position.set(0, 3.2, -len / 2);
-      stream.visible = false;
-      top.add(stream);
-      out.stream = stream;
-    }
-    return out;
-  }
-
-  private arch(out: PropHandles, g: THREE.Group, w: number, z: number, tex: THREE.CanvasTexture, accent: THREE.Material, h = 4.3): THREE.Group {
-    const m = this.mats;
-    const p1 = post(m.steel, 0.13, h, -w / 2 - 0.12, z);
-    const p2 = post(m.steel, 0.13, h, w / 2 + 0.12, z);
-    g.add(p1, p2);
-    const top = addLift(out, g, [p1, p2], h);
-    top.add(box(accent, w + 0.6, 0.32, 0.4, 0, h, z));
-    const sw = Math.min(3.4, w * 0.8);
-    const s = sign(tex, sw, sw * 0.5);
-    s.position.set(0, h + 0.2 + sw * 0.25, z + 0.22);
-    top.add(s);
-    return top;
+    return this.core.station(type, w, len);
   }
 
   // ---------------------------------------------------------------- gates
@@ -215,155 +115,33 @@ export class Props {
   }
 
   gate(effect: GateEffect, w: number): PropHandles {
-    const g = new THREE.Group();
-    const info = Props.gateInfo(effect);
-    const accent = info.good ? this.mats.green : this.mats.red;
-    const h = 3.3;
-    const out: PropHandles = { group: g };
-    const p1 = post(accent, 0.16, h, -w / 2 + 0.16, 0);
-    const p2 = post(accent, 0.16, h, w / 2 - 0.16, 0);
-    g.add(p1, p2);
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.32, 1), info.good ? this.gateGood : this.gateBad);
-    panel.scale.y = h - 0.1;
-    panel.position.set(0, h / 2, 0);
-    panel.userData.h = h - 0.1;
-    g.add(panel);
-    out.panel = panel;
-    const top = addLift(out, g, [p1, p2], h);
-    top.add(box(accent, w, 0.3, 0.3, 0, h, 0));
-    const tex = signTexture(info.label, info.icon, info.good ? '#1fb847' : '#e5322b');
-    const s = sign(tex, w * 0.86, w * 0.43);
-    s.position.set(0, h - w * 0.23 - 0.1, 0.05);
-    top.add(s);
-    return out;
+    return this.core.gate(Props.gateInfo(effect), w);
   }
 
   // ---------------------------------------------------------------- hazards
   knife(r: number, x: number): PropHandles {
-    const g = new THREE.Group();
-    const h = BALANCE.obstacles.knifeCutHeight;
-    const side = x >= 0 ? 1 : -1;
-    const px = side * 4.2 - x;
-    g.add(post(this.mats.darkSteel, 0.28, h + 0.6, px, 0));
-    const stripe = box(this.mats.hazard, 0.62, 0.9, 0.62, px, h - 0.8, 0);
-    g.add(stripe);
-    const arm = box(this.mats.darkSteel, Math.abs(px), 0.22, 0.3, px / 2, h + 0.45, 0);
-    g.add(arm);
-    const rotor = new THREE.Group();
-    rotor.position.set(0, h, 0);
-    rotor.add(mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.45, 16), this.mats.red));
-    const bladeGeo = cached('blade', () => {
-      const shape = new THREE.Shape();
-      shape.moveTo(0, -0.12); shape.lineTo(1, -0.2); shape.quadraticCurveTo(1.25, 0, 1, 0.16); shape.lineTo(0, 0.12);
-      const e = new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 1 });
-      e.rotateX(Math.PI / 2);
-      return e;
-    });
-    // translucent cutting plane: everything above it gets sliced
-    const plane = new THREE.Mesh(new THREE.CircleGeometry(r, 40).rotateX(-Math.PI / 2), this.cutPlane);
-    rotor.add(plane);
-    for (let i = 0; i < 3; i++) {
-      const b = mesh(bladeGeo, this.mats.blade);
-      b.scale.set(r * 0.95, 1.4, 2.2);
-      b.rotation.y = (i / 3) * Math.PI * 2;
-      rotor.add(b);
-    }
-    g.add(rotor);
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 40).rotateX(-Math.PI / 2), this.dangerDisc);
-    disc.position.y = 0.015;
-    g.add(disc);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.12, r, 40).rotateX(-Math.PI / 2), this.mats.red);
-    ring.position.y = 0.02;
-    g.add(ring);
-    return { group: g, rotor };
+    return this.core.knife(r, x);
   }
 
   hotplate(w: number, len: number): PropHandles {
-    const g = new THREE.Group();
-    const plate = mesh(new THREE.PlaneGeometry(w, len).rotateX(-Math.PI / 2), this.hotGrid, false);
-    plate.position.set(0, 0.02, -len / 2);
-    g.add(plate);
-    const t = 0.18;
-    g.add(box(this.mats.hazard, w + t * 2, 0.08, t, 0, 0.04, 0, false));
-    g.add(box(this.mats.hazard, w + t * 2, 0.08, t, 0, 0.04, -len, false));
-    g.add(box(this.mats.hazard, t, 0.08, len, -w / 2 - t / 2, 0.04, -len / 2, false));
-    g.add(box(this.mats.hazard, t, 0.08, len, w / 2 + t / 2, 0.04, -len / 2, false));
-    const s = sign(signTexture('HOT!', '♨️', '#e5322b'), 1.4, 0.7);
-    s.position.set(w / 2 - 0.3, 1.3, 0);
-    const p = post(this.mats.darkSteel, 0.05, 1.0, w / 2 - 0.3, -0.05);
-    g.add(p, s);
-    return { group: g };
+    return this.core.hotplate(w, len);
   }
 
   press(w: number): PropHandles {
-    const g = new THREE.Group();
-    const m = this.mats;
-    const H = 6.2;
-    g.add(post(m.darkSteel, 0.22, H, -w / 2 - 0.3, 0));
-    g.add(post(m.darkSteel, 0.22, H, w / 2 + 0.3, 0));
-    g.add(box(m.darkSteel, w + 1.0, 0.5, 0.7, 0, H, 0));
-    g.add(box(m.hazard, 0.5, 0.9, 0.5, -w / 2 - 0.3, 1.0, 0));
-    g.add(box(m.hazard, 0.5, 0.9, 0.5, w / 2 + 0.3, 1.0, 0));
-    const ram = new THREE.Group();
-    const block = mesh(new RoundedBoxGeometry(w, 1.0, 1.7, 3, 0.12), m.steel);
-    ram.add(block);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.2, 0.45), m.hazard);
-    face.position.set(0, 0, 0.86);
-    ram.add(face);
-    const rod = mesh(CYL, m.darkSteel);
-    rod.scale.set(0.2, 6, 0.2); rod.position.y = 3.3;
-    ram.add(rod);
-    g.add(ram);
-    const decal = new THREE.Mesh(new THREE.PlaneGeometry(w, 1.7).rotateX(-Math.PI / 2), this.mats.hazard);
-    decal.position.y = 0.012;
-    g.add(decal);
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(w, 1.7).rotateX(-Math.PI / 2), this.shadowMat.clone());
-    shadow.position.y = 0.02;
-    g.add(shadow);
-    return { group: g, ram, shadow };
+    return this.core.press(w);
   }
 
   spoiledMarker(): PropHandles {
-    const g = new THREE.Group();
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.9, 32).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: '#7bbf2a', transparent: true, opacity: 0.6, depthWrite: false }));
-    ring.position.y = 0.015;
-    g.add(ring);
-    const s = sign(signTexture('', '🤢', '#6a8f22'), 0.8, 0.4);
-    s.position.y = 1.25;
-    g.add(s);
-    return { group: g };
+    return this.core.spoiledMarker();
   }
 
   divider(len: number): PropHandles {
-    const g = new THREE.Group();
-    const wall = mesh(new RoundedBoxGeometry(0.5, 0.7, len, 2, 0.12), this.mats.white);
-    wall.position.set(0, 0.35, -len / 2);
-    g.add(wall);
-    g.add(box(this.mats.red, 0.52, 0.12, len, 0, 0.66, -len / 2));
-    const nose = mesh(new THREE.ConeGeometry(0.42, 1.4, 4).rotateX(-Math.PI / 2).rotateZ(Math.PI / 4), this.mats.red);
-    nose.scale.set(0.8, 0.6, 1);
-    nose.position.set(0, 0.35, 0.6);
-    g.add(nose);
-    return { group: g };
+    return this.core.divider(len);
   }
 
   // ---------------------------------------------------------------- finish
   finishArch(): PropHandles {
-    const g = new THREE.Group();
-    const out: PropHandles = { group: g };
-    const W = BALANCE.track.width;
-    const p1 = post(this.mats.red, 0.25, 5.5, -W / 2 - 0.4, 0);
-    const p2 = post(this.mats.red, 0.25, 5.5, W / 2 + 0.4, 0);
-    g.add(p1, p2);
-    const top = addLift(out, g, [p1, p2], 5.5);
-    const banner = new THREE.Mesh(new THREE.PlaneGeometry(W + 1.4, 1.4), this.finishMat);
-    banner.position.set(0, 5.2, 0.05);
-    top.add(banner);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, 1.2).rotateX(-Math.PI / 2), this.finishMat);
-    floor.position.set(0, 0.012, 0);
-    g.add(floor);
-    return out;
+    return this.core.finishArch();
   }
 
   /** Open-bottom takeaway box that drops over the burger: unit size, origin at the bottom,

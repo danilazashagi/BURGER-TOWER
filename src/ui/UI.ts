@@ -4,6 +4,7 @@ import './style.css';
 import { RECIPES, type RecipeToken } from '../config/recipes';
 import { BALANCE, upgradeCost, type UpgradeId } from '../config/balance';
 import { FEEL } from '../config/feel';
+import type { SfxId } from '../audio/Audio';
 
 export type Icons = Record<string, string>;
 
@@ -15,6 +16,9 @@ export interface ResultData {
   rows: Array<{ label: string; value: string; neg?: boolean }>;
   total: number;
 }
+
+/** One audio channel setting: mute flag + slider volume 0..1. */
+export interface VolumeSetting { on: boolean; volume: number }
 
 export interface UpgradeView { id: UpgradeId; name: string; icon: string; level: number; effect: string }
 
@@ -56,6 +60,8 @@ export class UI {
   private pendingAge = 0;
   private vignette: HTMLElement;
   onPause: (() => void) | null = null;
+  /** UI sound hook (clicks, panel open/close, errors). */
+  onSfx: ((id: SfxId) => void) | null = null;
 
   constructor(private icons: Icons) {
     this.root = document.getElementById('ui')!;
@@ -272,31 +278,77 @@ export class UI {
     this.overlay = null;
   }
 
-  showPause(opts: { sound: boolean; music: boolean; onResume: () => void; onRestart: () => void; onSound: () => boolean; onMusic: () => boolean }): void {
+  showPause(opts: {
+    sfx: VolumeSetting;
+    music: VolumeSetting;
+    onResume: () => void;
+    onRestart: () => void;
+    /** Live while dragging (commit=false); commit=true when a change is final and should be saved. */
+    onVolume: (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean) => void;
+  }): void {
     this.closeOverlay();
+    this.onSfx?.('open');
     const o = el('div', 'overlay');
     const p = el('div', 'panel');
     p.innerHTML = `<h1>Paused</h1>`;
     const list = el('div', 'menu-list');
     const resume = el('button', 'btn', '▶ Resume');
-    const snd = el('button', 'btn blue', '');
-    const mus = el('button', 'btn blue', '');
     const restart = el('button', 'btn gray', '↻ Restart Level');
-    const label = () => {
-      snd.textContent = `🔊 Sound: ${opts.sound ? 'ON' : 'OFF'}`;
-      mus.textContent = `🎵 Music: ${opts.music ? 'ON' : 'OFF'}`;
-    };
-    label();
-    resume.onclick = () => { this.closeOverlay(); opts.onResume(); };
+    resume.onclick = () => { this.onSfx?.('close'); this.closeOverlay(); opts.onResume(); };
     restart.onclick = () => { this.closeOverlay(); opts.onRestart(); };
-    snd.onclick = () => { opts.sound = opts.onSound(); label(); };
-    mus.onclick = () => { opts.music = opts.onMusic(); label(); };
-    list.append(resume, snd, mus, restart);
+    const vols = el('div', 'vol-list');
+    vols.append(this.volumeRow('sfx', '🔊', 'Sound', opts.sfx, opts.onVolume), this.volumeRow('music', '🎵', 'Music', opts.music, opts.onVolume));
+    list.append(resume, vols, restart);
     p.append(list);
     o.append(p);
     o.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.root.append(o);
     this.overlay = o;
+  }
+
+  /** Mute toggle + 0-100 % slider. */
+  private volumeRow(kind: 'sfx' | 'music', icon: string, name: string, v: VolumeSetting,
+    onVolume: (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean) => void): HTMLElement {
+    const row = el('div', 'vol-row');
+    const mute = el('button', 'vol-mute');
+    mute.setAttribute('aria-label', `${name} on/off`);
+    const label = el('span', 'vol-name', name);
+    const slider = el('input', 'vol-slider');
+    slider.type = 'range';
+    slider.min = '0';
+    slider.max = '100';
+    slider.step = '1';
+    slider.setAttribute('aria-label', `${name} volume`);
+    const pct = el('span', 'vol-pct');
+    const render = () => {
+      const audible = v.on && v.volume > 0;
+      mute.textContent = audible ? icon : '🔇';
+      mute.classList.toggle('off', !audible);
+      slider.value = `${Math.round(v.volume * 100)}`;
+      slider.style.setProperty('--fill', `${v.on ? v.volume * 100 : 0}%`);
+      slider.classList.toggle('off', !v.on);
+      pct.textContent = v.on ? `${Math.round(v.volume * 100)}%` : 'OFF';
+    };
+    mute.onclick = () => {
+      v.on = !v.on;
+      if (v.on && v.volume <= 0) v.volume = 0.5;
+      render();
+      onVolume(kind, v, true);
+      this.onSfx?.('click');
+    };
+    slider.addEventListener('input', () => {
+      v.volume = Number(slider.value) / 100;
+      if (v.volume > 0) v.on = true;
+      render();
+      onVolume(kind, v, false);
+    });
+    slider.addEventListener('change', () => {
+      onVolume(kind, v, true);
+      if (kind === 'sfx') this.onSfx?.('collect'); // level preview
+    });
+    render();
+    row.append(mute, label, slider, pct);
+    return row;
   }
 
   showResults(opts: {
@@ -336,7 +388,7 @@ export class UI {
           `<span class="cost">${isMax ? 'MAX' : `<span class="coin">$</span>${fmt(cost)}`}</span>`;
         b.onclick = (e) => {
           e.stopPropagation();
-          if (isMax || money < cost) { b.animate([{ transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'none' }], { duration: 160 }); return; }
+          if (isMax || money < cost) { this.onSfx?.('error'); b.animate([{ transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'none' }], { duration: 160 }); return; }
           if (opts.onBuy(u.id)) { refresh(); ups.children[opts.upgrades().findIndex((x) => x.id === u.id)]?.classList.add('flash'); }
         };
         ups.append(b);

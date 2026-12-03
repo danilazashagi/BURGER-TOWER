@@ -124,3 +124,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 @media (orientation: landscape) and (min-width: 820px) {
   .overlay.results { align-items: center; justify-items: end; padding-right: 4vw; background: linear-gradient(90deg, transparent 45%, rgba(20,40,70,.25)); }
 }
+
+/* --- pause: audio settings (simple; full menu restyle pending) --- */
+.vol-list { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #f4f6f9; border-radius: 16px; }
+.vol-row { display: grid; grid-template-columns: 44px 58px 1fr 44px; align-items: center; gap: 8px; font-weight: 800; font-size: 16px; color: var(--ink); }
+.vol-mute { pointer-events: auto; cursor: pointer; width: 44px; height: 44px; border: 0; border-radius: 12px; font-size: 22px; line-height: 1;
+  background: linear-gradient(#4aa3ff, #2378e8); box-shadow: 0 4px 0 #1858b0; display: grid; place-items: center; padding: 0; }
+.vol-mute:active { transform: translateY(2px); box-shadow: 0 2px 0 #1858b0; }
+.vol-mute.off { background: linear-gradient(#b9c3ce, #8e9aa8); box-shadow: 0 4px 0 #6c7785; }
+.vol-name { text-align: left; }
+.vol-pct { text-align: right; font-size: 14px; color: #8a6a4a; }
+.vol-slider { pointer-events: auto; touch-action: none; -webkit-appearance: none; appearance: none; width: 100%; height: 36px; margin: 0; background: transparent; cursor: pointer; --fill: 100%; }
+.vol-slider::-webkit-slider-runnable-track { height: 10px; border-radius: 9px; background: linear-gradient(90deg, #2fcf5a var(--fill), #d9e0e8 var(--fill)); }
+.vol-slider::-moz-range-track { height: 10px; border-radius: 9px; background: linear-gradient(90deg, #2fcf5a var(--fill), #d9e0e8 var(--fill)); }
+.vol-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -9px; border-radius: 50%; background: #fff; border: 3px solid #22b14c; box-shadow: 0 2px 4px rgba(0,0,0,.25); }
+.vol-slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid #22b14c; box-shadow: 0 2px 4px rgba(0,0,0,.25); }
+.vol-slider.off::-webkit-slider-thumb { border-color: #8e9aa8; }
+.vol-slider.off::-moz-range-thumb { border-color: #8e9aa8; }

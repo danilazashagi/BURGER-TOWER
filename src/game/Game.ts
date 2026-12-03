@@ -8,7 +8,7 @@ import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
 import { INGREDIENTS, type CookState, type Kind } from '../config/ingredients';
 import { RECIPES } from '../config/recipes';
 import type { GateEffect } from '../config/segments';
-import { AudioSystem } from '../audio/Audio';
+import { AudioSystem, type SfxId } from '../audio/Audio';
 import { Input } from '../core/Input';
 import { Save } from '../core/Save';
 import type { Platform } from '../platform/Platform';
@@ -37,6 +37,14 @@ const TIPS: Record<string, string> = {
   press: '⚙️ Time the press!',
   fork: '↔️ Choose your route!',
 };
+
+/** Ingredient-specific pickup sound layered under the generic collect "plop". */
+const COLLECT_SFX: Record<Kind, SfxId> = {
+  bunBottom: 'collect_bun', bunTop: 'collect_bun', patty: 'collect_meat', cheese: 'collect_cheese',
+  lettuce: 'collect_veg', tomato: 'collect_veg', pickle: 'collect_veg', bacon: 'collect_bacon',
+};
+/** Distance (track units) over which the grill loop fades in/out around a grill station. */
+const GRILL_LOOP_RANGE = 10;
 
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
@@ -113,8 +121,8 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.save = new Save(platform);
     this.seenTips = new Set(JSON.parse(platform.getItem('burgerTower.tips') ?? '[]') as string[]);
-    this.audio.setSfx(this.save.data.sound);
-    this.audio.setMusic(this.save.data.music);
+    this.applyAudioSettings();
+    this.audio.preload();
 
     const sky = new THREE.Color('#bfe6fb');
     this.scene.background = sky;
@@ -162,6 +170,7 @@ export class Game {
     const icons = renderIcons(this.renderer, this.ing);
     this.ui = new UI(icons);
     this.ui.onPause = () => { this.audio.unlock(); this.pause(); };
+    this.ui.onSfx = (id) => this.audio.play(id);
     this.ui.setMoney(this.save.data.money);
     this.loadLevel(this.save.data.level);
     // compile shaders up front to avoid hitches on first pickup
@@ -171,6 +180,7 @@ export class Game {
 
   // ------------------------------------------------------------ level flow
   loadLevel(index: number): void {
+    this.audio.stopLoops();
     this.levelIndex = index;
     const loop = Math.floor(index / 5);
     const lvl = this.world.build(index, 1 + loop * 0.06);
@@ -233,7 +243,7 @@ export class Game {
   private onKey(e: KeyboardEvent): void {
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (this.state === 'running') this.pause();
-      else if (this.state === 'paused') { this.ui.closeOverlay(); this.resume(); }
+      else if (this.state === 'paused') { this.audio.play('close'); this.ui.closeOverlay(); this.resume(); }
     }
     if ((e.code === 'Space' || e.code === 'Enter') && this.state === 'results') this.nextLevel();
   }
@@ -243,14 +253,27 @@ export class Game {
     this.pausedFrom = this.state;
     this.state = 'paused';
     this.platform.gameplayStop();
+    this.audio.stopLoops();
+    const d = this.save.data;
     this.ui.showPause({
-      sound: this.save.data.sound,
-      music: this.save.data.music,
+      sfx: { on: d.sound, volume: d.settings.sfxVolume },
+      music: { on: d.music, volume: d.settings.musicVolume },
       onResume: () => this.resume(),
       onRestart: () => { this.audio.play('click'); this.loadLevel(this.levelIndex); },
-      onSound: () => { this.save.data.sound = !this.save.data.sound; this.audio.setSfx(this.save.data.sound); this.save.write(); this.audio.play('click'); return this.save.data.sound; },
-      onMusic: () => { this.save.data.music = !this.save.data.music; this.audio.setMusic(this.save.data.music); this.save.write(); this.audio.play('click'); return this.save.data.music; },
+      onVolume: (kind, v, commit) => {
+        if (kind === 'sfx') { d.sound = v.on; d.settings.sfxVolume = v.volume; } else { d.music = v.on; d.settings.musicVolume = v.volume; }
+        this.applyAudioSettings();
+        if (commit) this.save.write();
+      },
     });
+  }
+
+  private applyAudioSettings(): void {
+    const d = this.save.data;
+    this.audio.setSfxVolume(d.settings.sfxVolume);
+    this.audio.setMusicVolume(d.settings.musicVolume);
+    this.audio.setSfx(d.sound);
+    this.audio.setMusic(d.music);
   }
 
   private resume(): void {
@@ -304,6 +327,7 @@ export class Game {
       this.vx = (cx - this.x) / Math.max(dt, 1e-4);
       this.x = cx;
       this.checkCollisions();
+      this.updateGrillLoop();
       if (this.d >= this.world.finishD) this.beginFinish();
     } else if (this.state === 'ready') {
       const nx = this.x + (this.targetX - this.x) * (1 - Math.exp(-P.steerSmoothing * dt));
@@ -446,6 +470,7 @@ export class Game {
     this.combo++;
     this.comboTimer = BALANCE.stack.comboWindow;
     this.audio.play('collect', Math.min(10, this.combo - 1));
+    this.audio.play(COLLECT_SFX[p.kind], Math.min(10, this.combo - 1));
     this.particles.sparkle(from.x, 0.6, from.z, KIND_COLOR[p.kind], 6, 2);
     const s = this.toScreen(from.x, 1.2, from.z);
     const v = INGREDIENTS[p.kind].value;
@@ -504,7 +529,7 @@ export class Game {
         if (r.burnt) this.particles.darkSmoke(this.x, 0.5, -this.d, 4, 0.25, 0.8);
         if (r.burnt) this.stackFloat(`BURNT x${r.burnt}!`, '#ff5a3a');
         else if (r.cooked) this.stackFloat(`COOKED x${r.cooked}!`, '#ffcf6a');
-        if (r.burnt) this.audio.play('gateBad');
+        if (r.burnt) this.audio.play('gate_bad');
         break;
       }
       case 'cheese': {
@@ -540,7 +565,7 @@ export class Game {
     const from = tmpV2.set(g.x, 2.2, -g.d);
     const info = Props.gateInfo(g.effect);
     const good = info.good;
-    this.audio.play(good ? 'gateGood' : 'gateBad');
+    this.audio.play(good ? 'gate_good' : 'gate_bad');
     this.world.flashGate(g);
     this.particles.sparkle(this.x, 1.5, -this.d, good ? '#5dff7a' : '#ff5a4a', 22, 4);
     this.particles.ring(this.x, 0.6, -this.d, good ? '#7dff96' : '#ff6a5a', 16, 4.5);
@@ -569,6 +594,7 @@ export class Game {
       this.stack.valueMultiplier += G.valueUp;
     } else if (e === 'lose') {
       if (this.stack.loseTop(G.loseCount, 6, 'pull')) {
+        this.audio.play('debris');
         this.hitStop = Math.max(this.hitStop, FEEL.hit.stopLose);
         this.kick(0, 1.6);
       }
@@ -589,6 +615,7 @@ export class Game {
     const cut = this.stack.cutAbove(BALANCE.obstacles.knifeCutHeight - PLATE_TOP, BALANCE.obstacles.knifeMinCut, 'slice', side);
     if (!cut) return;
     this.audio.play('slice');
+    this.audio.play('debris');
     const cy = BALANCE.obstacles.knifeCutHeight;
     this.particles.sparkle(this.x, cy, -this.d, '#ffffff', 18, 5);
     this.particles.ring(this.x, cy, -this.d, '#ffffff', 14, 5.5, 0.06);
@@ -634,6 +661,7 @@ export class Game {
     const n = slam ? this.stack.loseTop(Math.max(BALANCE.obstacles.pressLayers, this.countAbove(ramY)), 10, 'crush')
       : this.stack.cutAbove(ramY - PLATE_TOP, 1, 'crush');
     this.audio.play('press');
+    if (n > 0) this.audio.play('debris');
     this.particles.burst(this.x, Math.max(0.5, ramY), -this.d, '#ffffff', 10, 4, 0.07);
     this.particles.dust(this.x, Math.max(0.3, ramY - 0.2), -this.d, '#f4efe8', 12, 0.9, 0.18);
     this.stackFloat(`-${n} CRUSHED!`, '#ff5a4a', 30);
@@ -648,7 +676,20 @@ export class Game {
   }
 
   // ------------------------------------------------------------ finish
+  /** Grill ambience that swells while the burger passes a grill station. */
+  private updateGrillLoop(): void {
+    let near = Infinity;
+    for (const s of this.world.level.stations) {
+      if (s.type !== 'grill' && s.type !== 'hotgrill') continue;
+      const dist = Math.max(0, Math.abs(this.d - (s.d + s.len * 0.5)) - s.len * 0.5);
+      if (dist < near) near = dist;
+    }
+    const k = 1 - near / GRILL_LOOP_RANGE;
+    this.audio.loop('grill_loop', k > 0, k * k);
+  }
+
   private beginFinish(): void {
+    this.audio.stopLoops();
     this.state = 'finishing';
     this.platform.gameplayStop();
     this.finishT = 0;
@@ -695,7 +736,7 @@ export class Game {
       } else if (bt < 0.75) {
         if (!this.finishFlags.boxed) {
           this.finishFlags.boxed = true;
-          this.audio.play('land');
+          this.audio.play('box');
           this.particles.burst(this.x, 0.2, -this.d, '#ffb648', 14, 3, 0.1);
           this.particles.dust(this.x, 0.15, -this.d, '#fff4e0', 12, 1.3, 0.2);
           this.kick(0, -1.6);
@@ -715,6 +756,7 @@ export class Game {
         if (!this.finishFlags.lid) {
           // boxed! a small confetti pop from the closed lid
           this.finishFlags.lid = true;
+          this.audio.play('whoosh');
           const cy = Math.min(bh + 0.2, 3.5); // keep it in view even for very tall boxes
           this.particles.confettiBurst(this.x, cy, -this.d + bw * 0.5, 26, 5);
           this.particles.sparkle(this.x, cy, -this.d + bw * 0.5, '#fff3a0', 14, 4);
@@ -804,7 +846,7 @@ export class Game {
       onNext: () => this.nextLevel(),
       onTotalShown: (x, y) => {
         const coins = Math.min(14, 4 + Math.floor(r.total / 40));
-        this.ui.flyCoins(x, y, coins, r.total, () => this.audio.play('coin'), () => this.ui.setMoney(this.save.data.money));
+        this.ui.flyCoins(x, y, coins, r.total, () => this.audio.play('coin'), () => { this.ui.setMoney(this.save.data.money); this.audio.play('cash'); });
       },
     });
   }
@@ -817,11 +859,11 @@ export class Game {
     this.save.data.upgrades[id]++;
     this.save.write();
     this.ui.setMoney(this.save.data.money);
-    this.audio.play('gateGood');
+    this.audio.play('upgrade');
     if (this.buildKiosk(false)) {
       const kp = this.kiosk!.position;
       this.particles.sparkle(kp.x, 3, kp.z + 1, '#ffe066', 50, 7);
-      this.audio.play('complete');
+      this.audio.play('build');
       this.ui.toastTip('🏪 Kiosk upgraded!');
     }
     return true;

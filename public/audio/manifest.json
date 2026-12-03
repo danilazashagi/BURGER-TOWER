@@ -1,291 +1,264 @@
 {
   "sfx": {
     "collect": {
-      "files": [
-        "sfx/collect_1.mp3",
-        "sfx/collect_2.mp3",
-        "sfx/collect_3.mp3",
-        "sfx/collect_4.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 40
+      "files": ["sfx/collect_1.mp3", "sfx/collect_2.mp3", "sfx/collect_3.mp3", "sfx/collect_4.mp3"],
+      "gainsDb": [0.0, 2.5, -0.5, 1.5],
+      "volume": 0.5,
+      "cooldownMs": 40,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 4
     },
     "collect_bun": {
-      "files": [
-        "sfx/collect_bun_1.mp3",
-        "sfx/collect_bun_2.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 40
+      "files": ["sfx/collect_bun_1.mp3", "sfx/collect_bun_2.mp3"],
+      "gainsDb": [1.0, 6.0],
+      "volume": 0.38,
+      "cooldownMs": 90,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
     },
     "collect_meat": {
-      "files": [
-        "sfx/collect_meat_1.mp3",
-        "sfx/collect_meat_2.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 40
+      "files": ["sfx/collect_meat_1.mp3", "sfx/collect_meat_2.mp3"],
+      "gainsDb": [4.5, -2.0],
+      "volume": 0.38,
+      "cooldownMs": 90,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
     },
     "collect_cheese": {
-      "files": [
-        "sfx/collect_cheese_1.mp3",
-        "sfx/collect_cheese_2.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 40
+      "files": ["sfx/collect_cheese_1.mp3", "sfx/collect_cheese_2.mp3"],
+      "gainsDb": [0.5, 5.0],
+      "volume": 0.38,
+      "cooldownMs": 90,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
     },
     "collect_veg": {
-      "files": [
-        "sfx/collect_veg_1.mp3",
-        "sfx/collect_veg_2.mp3",
-        "sfx/collect_veg_3.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 40
+      "files": ["sfx/collect_veg_1.mp3", "sfx/collect_veg_2.mp3", "sfx/collect_veg_3.mp3"],
+      "gainsDb": [6.0, 1.0, 0.5],
+      "volume": 0.38,
+      "cooldownMs": 90,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
     },
     "collect_bacon": {
-      "files": [
-        "sfx/collect_bacon_1.mp3",
-        "sfx/collect_bacon_2.mp3"
-      ],
-      "volume": 0.55,
-      "cooldownMs": 40
+      "files": ["sfx/collect_bacon_1.mp3", "sfx/collect_bacon_2.mp3"],
+      "gainsDb": [6.0, -2.0],
+      "volume": 0.38,
+      "cooldownMs": 90,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
     },
     "collect_sauce": {
-      "files": [
-        "sfx/collect_sauce_1.mp3",
-        "sfx/collect_sauce_2.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 40
+      "files": ["sfx/collect_sauce_1.mp3", "sfx/collect_sauce_2.mp3"],
+      "gainsDb": [5.5, -2.0],
+      "volume": 0.38,
+      "cooldownMs": 90,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
     },
     "land": {
-      "files": [
-        "sfx/land_1.mp3",
-        "sfx/land_2.mp3",
-        "sfx/land_3.mp3"
-      ],
-      "volume": 0.4,
-      "cooldownMs": 50
+      "files": ["sfx/land_1.mp3", "sfx/land_2.mp3", "sfx/land_3.mp3"],
+      "gainsDb": [1.5, 1.0, 1.0],
+      "volume": 0.32,
+      "cooldownMs": 55,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 4
     },
     "sizzle": {
-      "files": [
-        "sfx/sizzle_1.mp3",
-        "sfx/sizzle_2.mp3",
-        "sfx/sizzle_3.mp3"
-      ],
+      "files": ["sfx/sizzle_1.mp3", "sfx/sizzle_2.mp3", "sfx/sizzle_3.mp3"],
+      "gainsDb": [-1.5, 2.5, 6.0],
       "volume": 0.5,
-      "cooldownMs": 400
+      "cooldownMs": 400,
+      "maxVoices": 2
     },
     "grill_loop": {
-      "files": [
-        "sfx/grill_loop.mp3"
-      ],
-      "volume": 0.3,
+      "files": ["sfx/grill_loop.mp3"],
+      "gainsDb": [1.5],
+      "volume": 0.22,
       "cooldownMs": 0,
       "loop": true
     },
     "cheese": {
-      "files": [
-        "sfx/cheese_1.mp3",
-        "sfx/cheese_2.mp3"
-      ],
-      "volume": 0.7,
-      "cooldownMs": 300
+      "files": ["sfx/cheese_1.mp3", "sfx/cheese_2.mp3"],
+      "gainsDb": [5.5, 5.5],
+      "volume": 0.6,
+      "cooldownMs": 300,
+      "maxVoices": 2
     },
     "sauce": {
-      "files": [
-        "sfx/sauce_1.mp3",
-        "sfx/sauce_2.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 200
+      "files": ["sfx/sauce_1.mp3", "sfx/sauce_2.mp3"],
+      "gainsDb": [4.5, 2.0],
+      "volume": 0.55,
+      "cooldownMs": 200,
+      "maxVoices": 2
     },
     "press": {
-      "files": [
-        "sfx/press_1.mp3",
-        "sfx/press_2.mp3"
-      ],
-      "volume": 0.8,
-      "cooldownMs": 150
+      "files": ["sfx/press_1.mp3", "sfx/press_2.mp3"],
+      "gainsDb": [0.0, -0.5],
+      "volume": 0.75,
+      "cooldownMs": 150,
+      "maxVoices": 2
     },
     "slice": {
-      "files": [
-        "sfx/slice_1.mp3",
-        "sfx/slice_2.mp3",
-        "sfx/slice_3.mp3"
-      ],
+      "files": ["sfx/slice_1.mp3", "sfx/slice_2.mp3", "sfx/slice_3.mp3"],
+      "gainsDb": [-3.0, -4.0, -0.5],
       "volume": 0.7,
-      "cooldownMs": 120
+      "cooldownMs": 120,
+      "maxVoices": 2
     },
     "mechanism": {
-      "files": [
-        "sfx/mechanism_1.mp3",
-        "sfx/mechanism_2.mp3",
-        "sfx/mechanism_3.mp3"
-      ],
-      "volume": 0.35,
+      "files": ["sfx/mechanism_1.mp3", "sfx/mechanism_2.mp3", "sfx/mechanism_3.mp3"],
+      "gainsDb": [0.0, 2.5, -1.5],
+      "volume": 0.3,
       "cooldownMs": 250
     },
     "toaster": {
-      "files": [
-        "sfx/toaster_1.mp3",
-        "sfx/toaster_2.mp3",
-        "sfx/toaster_3.mp3"
-      ],
-      "volume": 0.6,
+      "files": ["sfx/toaster_1.mp3", "sfx/toaster_2.mp3", "sfx/toaster_3.mp3"],
+      "gainsDb": [2.5, -1.5, -4.0],
+      "volume": 0.45,
       "cooldownMs": 300
     },
     "fan": {
-      "files": [
-        "sfx/fan_1.mp3"
-      ],
-      "volume": 0.4,
+      "files": ["sfx/fan_1.mp3"],
+      "gainsDb": [1.5],
+      "volume": 0.3,
       "cooldownMs": 600
     },
     "hit": {
-      "files": [
-        "sfx/hit_1.mp3",
-        "sfx/hit_2.mp3",
-        "sfx/hit_3.mp3",
-        "sfx/hit_4.mp3"
-      ],
-      "volume": 0.8,
-      "cooldownMs": 120
+      "files": ["sfx/hit_1.mp3", "sfx/hit_2.mp3", "sfx/hit_3.mp3", "sfx/hit_4.mp3"],
+      "gainsDb": [1.0, -1.5, -2.5, -1.0],
+      "volume": 0.7,
+      "cooldownMs": 120,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 3
     },
     "debris": {
-      "files": [
-        "sfx/debris_1.mp3",
-        "sfx/debris_2.mp3",
-        "sfx/debris_3.mp3"
-      ],
+      "files": ["sfx/debris_1.mp3", "sfx/debris_2.mp3", "sfx/debris_3.mp3"],
+      "gainsDb": [3.5, -2.0, -2.0],
       "volume": 0.45,
-      "cooldownMs": 80
+      "cooldownMs": 90,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 3
     },
     "gate_good": {
-      "files": [
-        "sfx/gate_good_1.mp3",
-        "sfx/gate_good_2.mp3"
-      ],
-      "volume": 0.7,
+      "files": ["sfx/gate_good_1.mp3", "sfx/gate_good_2.mp3"],
+      "gainsDb": [-4.0, -2.0],
+      "volume": 0.6,
       "cooldownMs": 150
     },
     "gate_bad": {
-      "files": [
-        "sfx/gate_bad_1.mp3",
-        "sfx/gate_bad_2.mp3"
-      ],
-      "volume": 0.7,
+      "files": ["sfx/gate_bad_1.mp3", "sfx/gate_bad_2.mp3"],
+      "gainsDb": [1.5, 0.0],
+      "volume": 0.6,
       "cooldownMs": 150
     },
     "recipe": {
-      "files": [
-        "sfx/recipe_1.mp3",
-        "sfx/recipe_2.mp3"
-      ],
-      "volume": 0.75,
-      "cooldownMs": 400
+      "files": ["sfx/recipe_1.mp3", "sfx/recipe_2.mp3"],
+      "gainsDb": [-0.5, 0.0],
+      "volume": 0.65,
+      "cooldownMs": 400,
+      "maxVoices": 2
     },
     "complete": {
-      "files": [
-        "sfx/complete_1.mp3",
-        "sfx/complete_2.mp3"
-      ],
-      "volume": 0.9,
-      "cooldownMs": 1000
+      "files": ["sfx/complete_1.mp3", "sfx/complete_2.mp3"],
+      "gainsDb": [-1.5, -0.5],
+      "volume": 0.8,
+      "cooldownMs": 1000,
+      "maxVoices": 1,
+      "duckMusic": true
     },
     "box": {
-      "files": [
-        "sfx/box_1.mp3",
-        "sfx/box_2.mp3"
-      ],
-      "volume": 0.7,
-      "cooldownMs": 300
+      "files": ["sfx/box_1.mp3", "sfx/box_2.mp3"],
+      "gainsDb": [-1.5, 3.5],
+      "volume": 0.6,
+      "cooldownMs": 300,
+      "maxVoices": 2
     },
     "whoosh": {
-      "files": [
-        "sfx/whoosh_1.mp3",
-        "sfx/whoosh_2.mp3"
-      ],
-      "volume": 0.6,
-      "cooldownMs": 200
+      "files": ["sfx/whoosh_1.mp3", "sfx/whoosh_2.mp3"],
+      "gainsDb": [-1.0, -1.5],
+      "volume": 0.45,
+      "cooldownMs": 200,
+      "maxVoices": 2
     },
     "coin": {
-      "files": [
-        "sfx/coin_1.mp3",
-        "sfx/coin_2.mp3",
-        "sfx/coin_3.mp3",
-        "sfx/coin_4.mp3"
-      ],
-      "volume": 0.45,
-      "cooldownMs": 45
+      "files": ["sfx/coin_1.mp3", "sfx/coin_2.mp3", "sfx/coin_3.mp3", "sfx/coin_4.mp3"],
+      "gainsDb": [-3.5, -2.5, -4.5, -2.5],
+      "volume": 0.4,
+      "cooldownMs": 45,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 4
     },
     "cash": {
-      "files": [
-        "sfx/cash_1.mp3"
-      ],
-      "volume": 0.8,
-      "cooldownMs": 500
+      "files": ["sfx/cash_1.mp3"],
+      "gainsDb": [-2.0],
+      "volume": 0.65,
+      "cooldownMs": 500,
+      "maxVoices": 1
     },
     "upgrade": {
-      "files": [
-        "sfx/upgrade_1.mp3",
-        "sfx/upgrade_2.mp3"
-      ],
-      "volume": 0.7,
+      "files": ["sfx/upgrade_1.mp3", "sfx/upgrade_2.mp3"],
+      "gainsDb": [-4.5, -1.0],
+      "volume": 0.6,
       "cooldownMs": 100
     },
     "build": {
-      "files": [
-        "sfx/build_1.mp3"
-      ],
-      "volume": 0.8,
-      "cooldownMs": 800
+      "files": ["sfx/build_1.mp3"],
+      "gainsDb": [-1.0],
+      "volume": 0.75,
+      "cooldownMs": 800,
+      "maxVoices": 1,
+      "duckMusic": true
     },
     "click": {
-      "files": [
-        "sfx/click_1.mp3",
-        "sfx/click_2.mp3"
-      ],
-      "volume": 0.5,
+      "files": ["sfx/click_1.mp3", "sfx/click_2.mp3"],
+      "gainsDb": [5.5, 5.5],
+      "volume": 0.6,
       "cooldownMs": 60
     },
     "open": {
-      "files": [
-        "sfx/open_1.mp3"
-      ],
-      "volume": 0.45,
+      "files": ["sfx/open_1.mp3"],
+      "gainsDb": [-4.0],
+      "volume": 0.4,
       "cooldownMs": 100
     },
     "close": {
-      "files": [
-        "sfx/close_1.mp3"
-      ],
-      "volume": 0.45,
+      "files": ["sfx/close_1.mp3"],
+      "gainsDb": [-4.5],
+      "volume": 0.4,
       "cooldownMs": 100
     },
     "unlock": {
-      "files": [
-        "sfx/unlock_1.mp3",
-        "sfx/unlock_2.mp3"
-      ],
-      "volume": 0.85,
-      "cooldownMs": 800
+      "files": ["sfx/unlock_1.mp3", "sfx/unlock_2.mp3"],
+      "volume": 0.75,
+      "cooldownMs": 800,
+      "maxVoices": 1,
+      "duckMusic": true
     },
     "error": {
-      "files": [
-        "sfx/error_1.mp3",
-        "sfx/error_2.mp3"
-      ],
-      "volume": 0.55,
+      "files": ["sfx/error_1.mp3", "sfx/error_2.mp3"],
+      "gainsDb": [6.0, -4.5],
+      "volume": 0.5,
       "cooldownMs": 250
     },
     "offline_claim": {
-      "files": [
-        "sfx/offline_claim_1.mp3"
-      ],
-      "volume": 0.75,
-      "cooldownMs": 1000
+      "files": ["sfx/offline_claim_1.mp3"],
+      "gainsDb": [1.0],
+      "volume": 0.7,
+      "cooldownMs": 1000,
+      "maxVoices": 1,
+      "duckMusic": true
     }
   },
   "music": [
@@ -294,7 +267,7 @@
       "file": "music/childhood_flavors.mp3",
       "title": "Childhood Flavors (Ice Cream Truck Theme)",
       "author": "Cleyton R. Xavier (CleytonKauffman)",
-      "volume": 0.7,
+      "volume": 0.55,
       "loop": true,
       "durationSec": 45.7143
     },
@@ -303,7 +276,7 @@
       "file": "music/apple_cider.mp3",
       "title": "Apple Cider (loop)",
       "author": "Zane Little Music",
-      "volume": 0.7,
+      "volume": 0.55,
       "loop": true,
       "durationSec": 86.4
     },
@@ -312,7 +285,7 @@
       "file": "music/sideways_city.mp3",
       "title": "Sideways City (loop)",
       "author": "Zane Little Music",
-      "volume": 0.7,
+      "volume": 0.55,
       "loop": true,
       "durationSec": 115.2
     },
@@ -321,7 +294,7 @@
       "file": "music/flowerbed_fields.mp3",
       "title": "Flowerbed Fields [Loop]",
       "author": "Zane Little Music",
-      "volume": 0.7,
+      "volume": 0.55,
       "loop": true,
       "durationSec": 105.931
     }

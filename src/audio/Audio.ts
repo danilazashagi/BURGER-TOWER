@@ -1,219 +1,584 @@
-// All sound effects and music are synthesized at runtime with WebAudio.
-// No external audio files, so there are no licensing concerns and nothing to download.
+// File-based audio player. All sounds are real CC0 recordings listed in public/audio/manifest.json
+// (sources/licenses: docs/AUDIO_LICENSES.md). WebAudio is only used to play and mix them; nothing is
+// synthesized.
+//
+// Loading: the manifest and all SFX bytes are fetched right after boot (~0.7 MB). Decoding needs an
+// AudioContext, which (iOS) may only be created/resumed inside a user gesture, so SFX are decoded on
+// unlock(). Music is decoded one track at a time; the next track is fetched while the current one
+// plays and decoded just before its crossfade. Decoded music of tracks not playing is dropped.
+//
+// Graph: voice -> sfxBus(user vol) ------------------------------\
+//        track -> trackGain -> musicBus(user vol) -> duckGain ----> master -> limiter -> destination
 
-type SfxName =
-  | 'collect' | 'land' | 'sizzle' | 'sauce' | 'cheese' | 'gateGood' | 'gateBad' | 'hit'
-  | 'recipe' | 'coin' | 'complete' | 'whoosh' | 'click' | 'slice' | 'press';
+export type SfxId =
+  | 'collect' | 'collect_bun' | 'collect_meat' | 'collect_cheese' | 'collect_veg' | 'collect_bacon' | 'collect_sauce'
+  | 'land' | 'sizzle' | 'grill_loop' | 'cheese' | 'sauce' | 'press' | 'slice' | 'mechanism' | 'toaster' | 'fan'
+  | 'hit' | 'debris' | 'gate_good' | 'gate_bad' | 'recipe' | 'complete' | 'box' | 'whoosh' | 'coin' | 'cash'
+  | 'upgrade' | 'build' | 'click' | 'open' | 'close' | 'unlock' | 'error' | 'offline_claim';
 
-const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+interface SfxDef {
+  files: string[];
+  /** Per-file trims (dB) that level the variations against each other. */
+  gainsDb?: number[];
+  volume: number;
+  cooldownMs: number;
+  /** Random playback-rate spread (0.04 = +-4 %). */
+  pitchJitter?: number;
+  /** Random gain spread in dB (+-). */
+  gainJitterDb?: number;
+  /** Polyphony cap for this event (default MAX_VOICES_PER_EVENT). */
+  maxVoices?: number;
+  loop?: boolean;
+  /** Briefly duck the music under this sound. */
+  duckMusic?: boolean;
+}
+
+interface TrackDef {
+  id: string;
+  file: string;
+  title: string;
+  author: string;
+  volume: number;
+  loop: boolean;
+  /** Musical loop length; the MP3 encoder padding after it is skipped by loopEnd. */
+  durationSec: number;
+}
+
+interface Manifest {
+  sfx: Record<string, SfxDef>;
+  music: TrackDef[];
+}
+
+interface Sfx {
+  def: SfxDef;
+  urls: string[];
+  bytes: Array<ArrayBuffer | null>;
+  buffers: Array<AudioBuffer | null>;
+  gains: number[];
+  last: number;
+  lastIdx: number;
+  plays: number;
+}
+
+/** One playing one-shot (pooled records; the WebAudio nodes themselves are one-shot by design). */
+interface Voice {
+  active: boolean;
+  id: string;
+  src: AudioBufferSourceNode | null;
+  gain: GainNode | null;
+  t0: number;
+  end: number;
+  vol: number;
+  onEnded: (e: Event) => void;
+}
+
+interface Track {
+  def: TrackDef;
+  url: string;
+  bytes: Promise<ArrayBuffer> | null;
+}
+
+interface MusicVoice {
+  track: Track;
+  src: AudioBufferSourceNode;
+  gain: GainNode;
+  /** ctx time at which this track should hand over to the next one. */
+  switchAt: number;
+}
+
+const MAX_VOICES = 24;
+const MAX_VOICES_PER_EVENT = 4;
+const COMBO_SEMITONE = 0.5;
+const COMBO_MAX_SEMITONES = 5;
+const CROSSFADE = 2;
+/** Target play time per track before moving on (whole loops). */
+const TRACK_TARGET_SEC = 150;
+/** Start decoding the next track this long before its crossfade. */
+const DECODE_AHEAD = 12;
+const DUCK_DB = -5;
+const DUCK_HOLD = 0.3;
+const MUSIC_POLL_MS = 500;
+
+const dbToGain = (db: number) => Math.pow(10, db / 20);
+/** Perceptual volume curve for the 0..1 user sliders. */
+const curve = (v: number) => { const c = Math.max(0, Math.min(1, v)); return c * c; };
 
 export class AudioSystem {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private sfxBus!: GainNode;
   private musicBus!: GainNode;
-  private noise!: AudioBuffer;
-  private lastPlay = new Map<SfxName, number>();
+  private duckGain!: GainNode;
+  private manifest: Manifest | null = null;
+  private manifestUrl = '';
+  private sfx = new Map<string, Sfx>();
+  private voices: Voice[] = [];
+  private activeVoices = 0;
+  private loops = new Map<string, { src: AudioBufferSourceNode; gain: GainNode; level: number }>();
+  private tracks: Track[] = [];
+  private trackIdx = -1;
+  private music: MusicVoice | null = null;
+  private fading: MusicVoice | null = null;
+  private nextBuffer: AudioBuffer | null = null;
+  private nextDecoding = false;
   private musicTimer: number | null = null;
-  private nextNoteTime = 0;
-  private step = 0;
-  sfxOn = true;
-  musicOn = true;
+  private musicStarting = false;
+  private preloadStarted = false;
+  private sfxDecodeStarted = false;
+  private hidden = false;
+  private fetchedCount = 0;
+  private failedCount = 0;
+  private sfxOn = true;
+  private musicOn = true;
+  private sfxVol = 1;
+  private musicVol = 1;
 
-  /** Must be called from a user gesture. Safe to call repeatedly. */
+  constructor() {
+    for (let i = 0; i < MAX_VOICES; i++) {
+      const v: Voice = { active: false, id: '', src: null, gain: null, t0: 0, end: 0, vol: 0, onEnded: () => {} };
+      v.onEnded = (e: Event) => { if (v.active && e.target === v.src) this.release(v); };
+      this.voices.push(v);
+    }
+  }
+
+  // ------------------------------------------------------------ loading
+
+  /** Fetches the manifest and every SFX file (no decoding). Call once at boot. */
+  preload(): void {
+    if (this.preloadStarted) return;
+    this.preloadStarted = true;
+    // Fallback gesture hooks (iOS needs touchend): unlock on the first gesture anywhere and
+    // re-resume a context the OS interrupted.
+    const onGesture = () => { if (!this.hidden) this.unlock(); };
+    for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) window.addEventListener(ev, onGesture, { capture: true, passive: true });
+    this.manifestUrl = new URL('audio/manifest.json', document.baseURI).href;
+    fetch(this.manifestUrl)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<Manifest>; })
+      .then((m) => this.onManifest(m))
+      .catch((e) => console.warn('[audio] manifest failed:', e));
+  }
+
+  private onManifest(m: Manifest): void {
+    this.manifest = m;
+    for (const id of Object.keys(m.sfx)) {
+      const def = m.sfx[id];
+      const s: Sfx = {
+        def,
+        urls: def.files.map((f) => new URL(f, this.manifestUrl).href),
+        bytes: def.files.map(() => null),
+        buffers: def.files.map(() => null),
+        gains: def.files.map((_, i) => dbToGain(def.gainsDb?.[i] ?? 0) * def.volume),
+        last: -1e9,
+        lastIdx: -1,
+        plays: 0,
+      };
+      this.sfx.set(id, s);
+      s.urls.forEach((url, i) => {
+        fetch(url)
+          .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })
+          .then((b) => {
+            this.fetchedCount++;
+            if (this.sfxDecodeStarted) this.decodeSfx(s, i, b);
+            else s.bytes[i] = b;
+          })
+          .catch((e) => { this.failedCount++; console.warn('[audio] failed to load', url, e); });
+      });
+    }
+    this.tracks = m.music.map((def) => ({ def, url: new URL(def.file, this.manifestUrl).href, bytes: null }));
+    if (this.tracks.length) this.trackIdx = Math.floor(Math.random() * this.tracks.length);
+    if (this.ctx) this.onContextReady();
+  }
+
+  private decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    const ctx = this.ctx!;
+    return new Promise((resolve, reject) => {
+      // Old Safari only has the callback form (returns undefined); modern browsers return a promise too.
+      const p = ctx.decodeAudioData(data, resolve, (e) => reject(e ?? new Error('decode failed'))) as Promise<AudioBuffer> | undefined;
+      if (p && typeof p.then === 'function') p.then(resolve, reject);
+    });
+  }
+
+  private decodeSfx(s: Sfx, i: number, bytes: ArrayBuffer): void {
+    s.bytes[i] = null;
+    this.decode(bytes)
+      .then((b) => { s.buffers[i] = b; })
+      .catch((e) => { this.failedCount++; console.warn('[audio] decode failed', s.urls[i], e); });
+  }
+
+  private fetchTrack(t: Track): Promise<ArrayBuffer> {
+    if (!t.bytes) {
+      t.bytes = fetch(t.url).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); });
+      t.bytes.catch(() => { t.bytes = null; });
+    }
+    return t.bytes;
+  }
+
+  // ------------------------------------------------------------ context
+
+  /** Creates/resumes the AudioContext. Must run inside a user gesture (safe to call repeatedly). */
   unlock(): void {
     if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
-      this.ctx = new AC();
-      this.master = this.ctx.createGain();
+      try { this.ctx = new AC({ latencyHint: 'interactive' }); } catch { try { this.ctx = new AC(); } catch { return; } }
+      const c = this.ctx;
+      this.master = c.createGain();
       this.master.gain.value = 0.9;
-      const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.ratio.value = 4;
-      this.master.connect(comp).connect(this.ctx.destination);
-      this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = this.sfxOn ? 0.75 : 0;
+      const limiter = c.createDynamicsCompressor();
+      limiter.threshold.value = -8;
+      limiter.knee.value = 4;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.2;
+      this.master.connect(limiter).connect(c.destination);
+      this.sfxBus = c.createGain();
       this.sfxBus.connect(this.master);
-      this.musicBus = this.ctx.createGain();
-      this.musicBus.gain.value = this.musicOn ? 0.16 : 0;
-      this.musicBus.connect(this.master);
-      const len = this.ctx.sampleRate;
-      this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const ch = this.noise.getChannelData(0);
-      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
-      this.startMusic();
+      this.duckGain = c.createGain();
+      this.duckGain.connect(this.master);
+      this.musicBus = c.createGain();
+      this.musicBus.connect(this.duckGain);
+      this.applyBusGains(true);
+      // iOS: a silent buffer started inside the gesture fully unlocks output.
+      const silent = c.createBufferSource();
+      silent.buffer = c.createBuffer(1, 1, 22050);
+      silent.connect(c.destination);
+      silent.start(0);
+      c.addEventListener('statechange', () => { if (c.state === 'running') this.updateMusic(); });
+      if (this.manifest) this.onContextReady();
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.ctx.state !== 'running' && !this.hidden) void this.ctx.resume().catch(() => {});
   }
 
-  setSfx(on: boolean): void {
-    this.sfxOn = on;
-    if (this.ctx) this.sfxBus.gain.setTargetAtTime(on ? 0.75 : 0, this.ctx.currentTime, 0.02);
+  private onContextReady(): void {
+    if (!this.sfxDecodeStarted) {
+      this.sfxDecodeStarted = true;
+      for (const s of this.sfx.values()) s.bytes.forEach((b, i) => { if (b) this.decodeSfx(s, i, b); });
+    }
+    if (this.musicTimer === null) this.musicTimer = window.setInterval(() => this.updateMusic(), MUSIC_POLL_MS);
+    this.updateMusic();
   }
-  setMusic(on: boolean): void {
-    this.musicOn = on;
-    if (this.ctx) this.musicBus.gain.setTargetAtTime(on ? 0.16 : 0, this.ctx.currentTime, 0.1);
-  }
+
+  /** Suspends everything while the page is hidden. */
   suspend(s: boolean): void {
+    this.hidden = s;
     if (!this.ctx) return;
-    if (s) void this.ctx.suspend(); else void this.ctx.resume();
+    if (s) void this.ctx.suspend().catch(() => {});
+    else void this.ctx.resume().catch(() => {});
   }
 
-  // ---------------------------------------------------------------- helpers
-  private tone(type: OscillatorType, f0: number, f1: number, t: number, dur: number, vol: number, dest: AudioNode = this.sfxBus, attack = 0.005): void {
-    const c = this.ctx!;
-    const o = c.createOscillator();
-    const g = c.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(f0, t);
-    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(dest);
-    o.start(t);
-    o.stop(t + dur + 0.02);
-  }
-  private noiseHit(t: number, dur: number, vol: number, filter: BiquadFilterType, f0: number, f1: number, q = 1, dest: AudioNode = this.sfxBus): void {
-    const c = this.ctx!;
-    const s = c.createBufferSource();
-    s.buffer = this.noise;
-    s.playbackRate.value = 1;
-    const f = c.createBiquadFilter();
-    f.type = filter;
-    f.Q.value = q;
-    f.frequency.setValueAtTime(f0, t);
-    f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f).connect(g).connect(dest);
-    s.start(t, Math.random() * 0.5);
-    s.stop(t + dur + 0.02);
-  }
-  private semis(base: number, n: number): number {
-    return base * Math.pow(2, n / 12);
-  }
+  // ------------------------------------------------------------ settings
 
-  /** Plays an effect. `level` modulates pitch for combo-based sounds. */
-  play(name: SfxName, level = 0): void {
-    if (!this.ctx || !this.sfxOn || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime;
-    const minGap: Partial<Record<SfxName, number>> = { land: 0.04, collect: 0.03, coin: 0.035, sizzle: 0.25, hit: 0.08 };
-    const last = this.lastPlay.get(name) ?? -1;
-    if (minGap[name] && now - last < minGap[name]!) return;
-    this.lastPlay.set(name, now);
-    const t = now + 0.005;
-    switch (name) {
-      case 'collect': {
-        const n = PENTA[Math.min(PENTA.length - 1, level)];
-        const f = this.semis(520, n);
-        this.tone('triangle', f, f * 1.5, t, 0.11, 0.22);
-        this.tone('sine', f * 2, f * 2.2, t, 0.07, 0.07);
-        break;
-      }
-      case 'land':
-        this.tone('sine', 190, 75, t, 0.1, 0.3);
-        this.noiseHit(t, 0.04, 0.08, 'lowpass', 1800, 600);
-        break;
-      case 'sizzle':
-        this.noiseHit(t, 0.9, 0.22, 'highpass', 3500, 5000, 0.7);
-        this.noiseHit(t + 0.05, 0.6, 0.1, 'bandpass', 6000, 4000, 2);
-        break;
-      case 'sauce':
-        this.noiseHit(t, 0.35, 0.3, 'bandpass', 900, 250, 4);
-        this.tone('sine', 220, 90, t + 0.05, 0.25, 0.15);
-        break;
-      case 'cheese':
-        this.tone('sine', 300, 600, t, 0.18, 0.15);
-        this.noiseHit(t, 0.25, 0.12, 'bandpass', 1200, 500, 3);
-        break;
-      case 'gateGood':
-        [0, 4, 7, 12].forEach((s, i) => this.tone('triangle', this.semis(660, s), this.semis(660, s), t + i * 0.05, 0.16, 0.16));
-        break;
-      case 'gateBad':
-        this.tone('sawtooth', 320, 110, t, 0.35, 0.12);
-        this.tone('square', 160, 70, t, 0.3, 0.06);
-        break;
-      case 'hit':
-        this.noiseHit(t, 0.25, 0.4, 'lowpass', 3000, 300);
-        this.tone('square', 180, 60, t, 0.2, 0.12);
-        break;
-      case 'slice':
-        this.noiseHit(t, 0.18, 0.3, 'highpass', 5000, 2500, 1);
-        this.tone('sine', 1800, 900, t, 0.12, 0.08);
-        break;
-      case 'press':
-        this.tone('sine', 120, 40, t, 0.35, 0.45);
-        this.noiseHit(t, 0.2, 0.3, 'lowpass', 1500, 200);
-        break;
-      case 'recipe':
-        this.tone('sine', 1046, 1046, t, 0.45, 0.2);
-        this.tone('sine', 2093, 2093, t, 0.25, 0.05);
-        this.tone('sine', 1568, 1568, t + 0.11, 0.55, 0.2);
-        this.tone('sine', 3136, 3136, t + 0.11, 0.3, 0.05);
-        break;
-      case 'coin': {
-        const f = 1400 + Math.random() * 300;
-        this.tone('square', f, f, t, 0.05, 0.05);
-        this.tone('square', f * 1.33, f * 1.33, t + 0.045, 0.08, 0.05);
-        break;
-      }
-      case 'complete':
-        [0, 4, 7, 12, 16].forEach((s, i) => {
-          this.tone('triangle', this.semis(523, s), this.semis(523, s), t + i * 0.09, 0.4, 0.17);
-          this.tone('sine', this.semis(1046, s), this.semis(1046, s), t + i * 0.09, 0.3, 0.05);
-        });
-        break;
-      case 'whoosh':
-        this.noiseHit(t, 0.4, 0.18, 'bandpass', 400, 2500, 1.5);
-        break;
-      case 'click':
-        this.tone('sine', 900, 700, t, 0.05, 0.12);
-        break;
-    }
-  }
+  setSfx(on: boolean): void { this.sfxOn = on; this.applyBusGains(); }
+  setMusic(on: boolean): void { this.musicOn = on; this.applyBusGains(); this.updateMusic(); }
+  /** 0..1 slider value (perceptual curve applied here). */
+  setSfxVolume(v: number): void { this.sfxVol = v; this.applyBusGains(); }
+  setMusicVolume(v: number): void { this.musicVol = v; this.applyBusGains(); this.updateMusic(); }
 
-  // ---------------------------------------------------------------- music
-  private startMusic(): void {
-    this.nextNoteTime = this.ctx!.currentTime + 0.2;
-    this.musicTimer = window.setInterval(() => this.scheduleMusic(), 40);
-  }
+  private get sfxLevel(): number { return this.sfxOn ? curve(this.sfxVol) : 0; }
+  private get musicWanted(): boolean { return this.musicOn && this.musicVol > 0.001; }
 
-  private scheduleMusic(): void {
+  private applyBusGains(instant = false): void {
     const c = this.ctx;
-    if (!c || c.state !== 'running') return;
-    const bpm = 112;
-    const sixteenth = 60 / bpm / 4;
-    // I - vi - IV - V in C major, two bars each 16 steps
-    const chords = [[0, 4, 7], [-3, 0, 4], [-7, -3, 0], [-5, -1, 2]];
-    const bassRoots = [0, -3, -7, -5];
-    const melody = [12, -1, 16, -1, 14, 12, -1, 9, 7, -1, 9, -1, 12, -1, -1, -1,
-                    9, -1, 12, -1, 7, -1, 4, -1, 5, -1, 7, -1, 9, -1, 7, -1,
-                    5, -1, 9, -1, 12, -1, 9, 7, 5, -1, 4, -1, 5, -1, -1, -1,
-                    7, -1, 11, -1, 14, -1, 12, -1, 11, -1, 7, -1, 2, -1, -1, -1];
-    while (this.nextNoteTime < c.currentTime + 0.15) {
-      const t = this.nextNoteTime;
-      const s = this.step % 64;
-      const bar = Math.floor(s / 16);
-      const inBar = s % 16;
-      const root = 262 * Math.pow(2, bassRoots[bar] / 12);
-      if (inBar % 4 === 0 || inBar === 10) this.tone('triangle', root / 2, root / 2, t, sixteenth * 1.8, 0.5, this.musicBus);
-      if (inBar === 4 || inBar === 12) {
-        for (const n of chords[bar]) this.tone('square', 262 * Math.pow(2, n / 12), 262 * Math.pow(2, n / 12), t, sixteenth * 1.5, 0.05, this.musicBus, 0.01);
-      }
-      if (inBar % 2 === 0) this.noiseHit(t, 0.03, inBar % 4 === 2 ? 0.12 : 0.05, 'highpass', 8000, 9000, 0.5, this.musicBus);
-      if (inBar === 4 || inBar === 12) this.noiseHit(t, 0.08, 0.12, 'bandpass', 1800, 1200, 1, this.musicBus);
-      const m = melody[s];
-      if (m >= 0) this.tone('sine', 523 * Math.pow(2, m / 12), 523 * Math.pow(2, m / 12), t, sixteenth * 1.7, 0.2, this.musicBus, 0.01);
-      this.nextNoteTime += sixteenth;
-      this.step++;
+    if (!c) return;
+    const sfx = this.sfxLevel;
+    const mus = this.musicOn ? curve(this.musicVol) : 0;
+    if (instant) { this.sfxBus.gain.value = sfx; this.musicBus.gain.value = mus; return; }
+    this.sfxBus.gain.setTargetAtTime(sfx, c.currentTime, 0.03);
+    this.musicBus.gain.setTargetAtTime(mus, c.currentTime, 0.05);
+  }
+
+  // ------------------------------------------------------------ SFX
+
+  /** Plays a one-shot. `combo` (0..) raises the pitch of collect sounds slightly per combo step. */
+  play(id: SfxId, combo = 0): void {
+    const c = this.ctx;
+    if (!c || c.state !== 'running' || this.sfxLevel <= 0) return;
+    const s = this.sfx.get(id);
+    if (!s || s.def.loop) return;
+    const now = c.currentTime;
+    if ((now - s.last) * 1000 < s.def.cooldownMs) return;
+    const idx = this.pickVariation(s);
+    if (idx < 0) return;
+    s.last = now;
+    s.lastIdx = idx;
+    s.plays++;
+    const buf = s.buffers[idx]!;
+    const pj = s.def.pitchJitter ?? 0;
+    const gj = s.def.gainJitterDb ?? 0;
+    let rate = 1 + (Math.random() * 2 - 1) * pj;
+    if (combo > 0 && id.startsWith('collect')) {
+      const semis = Math.min(COMBO_MAX_SEMITONES, combo * COMBO_SEMITONE) * (id === 'collect' ? 1 : 0.5);
+      rate *= Math.pow(2, semis / 12);
     }
+    const vol = s.gains[idx] * (gj ? dbToGain((Math.random() * 2 - 1) * gj) : 1);
+    const v = this.allocVoice(id, s.def.maxVoices ?? MAX_VOICES_PER_EVENT, now);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = c.createGain();
+    g.gain.value = vol;
+    src.connect(g).connect(this.sfxBus);
+    src.addEventListener('ended', v.onEnded);
+    v.active = true; v.id = id; v.src = src; v.gain = g; v.t0 = now; v.end = now + buf.duration / rate; v.vol = vol;
+    this.activeVoices++;
+    src.start(now);
+    if (s.def.duckMusic) this.duck(now, buf.duration);
+  }
+
+  /** Random variation, never the same one twice in a row; -1 if nothing is decoded yet. */
+  private pickVariation(s: Sfx): number {
+    const n = s.buffers.length;
+    let ready = 0;
+    for (let i = 0; i < n; i++) if (s.buffers[i] && i !== s.lastIdx) ready++;
+    if (ready === 0) return s.lastIdx >= 0 && s.buffers[s.lastIdx] ? s.lastIdx : -1;
+    let k = Math.floor(Math.random() * ready);
+    for (let i = 0; i < n; i++) {
+      if (!s.buffers[i] || i === s.lastIdx) continue;
+      if (k-- === 0) return i;
+    }
+    return -1;
+  }
+
+  /** Free voice record; steals the oldest of this event over its cap, else the quietest/oldest overall. */
+  private allocVoice(id: string, cap: number, now: number): Voice {
+    let sameCount = 0;
+    let oldestSame: Voice | null = null;
+    let free: Voice | null = null;
+    let weakest: Voice | null = null;
+    let weakestScore = Infinity;
+    for (const v of this.voices) {
+      if (!v.active) { if (!free) free = v; continue; }
+      if (v.end <= now) { this.release(v); if (!free) free = v; continue; }
+      if (v.id === id) {
+        sameCount++;
+        if (!oldestSame || v.t0 < oldestSame.t0) oldestSame = v;
+      }
+      // remaining loudness estimate: quieter and closer to its end = cheaper to drop
+      const score = v.vol * (v.end - now) / Math.max(0.05, v.end - v.t0);
+      if (score < weakestScore) { weakestScore = score; weakest = v; }
+    }
+    if (sameCount >= cap && oldestSame) { this.stopVoice(oldestSame, now); return oldestSame; }
+    if (free) return free;
+    this.stopVoice(weakest!, now);
+    return weakest!;
+  }
+
+  private stopVoice(v: Voice, now: number): void {
+    if (v.gain && v.src) {
+      v.gain.gain.cancelScheduledValues(now);
+      v.gain.gain.setValueAtTime(v.gain.gain.value, now);
+      v.gain.gain.linearRampToValueAtTime(0, now + 0.02);
+      try { v.src.stop(now + 0.03); } catch { /* already stopped */ }
+    }
+    this.release(v);
+  }
+
+  private release(v: Voice): void {
+    if (!v.active) return;
+    v.active = false;
+    v.src?.removeEventListener('ended', v.onEnded);
+    v.src = null;
+    v.gain = null;
+    this.activeVoices--;
+  }
+
+  /** Starts/stops (with a short fade) or re-levels a looping SFX. Cheap to call every frame. */
+  loop(id: SfxId, on: boolean, gain = 1): void {
+    const c = this.ctx;
+    const cur = this.loops.get(id);
+    const level = on ? Math.max(0, Math.min(1, gain)) : 0;
+    if (!c || c.state !== 'running') {
+      if (cur && !on) this.stopLoop(id);
+      return;
+    }
+    if (cur) {
+      if (!on || level <= 0.001) { this.stopLoop(id); return; }
+      if (Math.abs(cur.level - level) > 0.02) {
+        cur.level = level;
+        cur.gain.gain.setTargetAtTime(level * this.loopBase(id), c.currentTime, 0.12);
+      }
+      return;
+    }
+    if (!on || level <= 0.001) return;
+    const s = this.sfx.get(id);
+    const buf = s?.buffers[0];
+    if (!s || !buf) return;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = c.createGain();
+    g.gain.value = 0;
+    g.gain.setTargetAtTime(level * this.loopBase(id), c.currentTime, 0.12);
+    src.connect(g).connect(this.sfxBus);
+    src.start(c.currentTime, Math.random() * buf.duration);
+    this.loops.set(id, { src, gain: g, level });
+  }
+
+  private loopBase(id: string): number { return this.sfx.get(id)?.gains[0] ?? 1; }
+
+  private stopLoop(id: string): void {
+    const cur = this.loops.get(id);
+    if (!cur) return;
+    this.loops.delete(id);
+    const c = this.ctx;
+    if (!c) return;
+    cur.gain.gain.cancelScheduledValues(c.currentTime);
+    cur.gain.gain.setTargetAtTime(0, c.currentTime, 0.08);
+    try { cur.src.stop(c.currentTime + 0.5); } catch { /* already stopped */ }
+  }
+
+  /** Stops every looping SFX (pause, level end). */
+  stopLoops(): void {
+    for (const id of [...this.loops.keys()]) this.stopLoop(id);
+  }
+
+  private duck(now: number, dur: number): void {
+    const g = this.duckGain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.setTargetAtTime(dbToGain(DUCK_DB), now, 0.04);
+    g.setTargetAtTime(1, now + Math.max(DUCK_HOLD, Math.min(1.2, dur * 0.6)), 0.25);
+  }
+
+  // ------------------------------------------------------------ music
+
+  /** Playlist driver (polled; ctx time freezes while suspended, so a paused game never switches). */
+  private updateMusic(): void {
+    const c = this.ctx;
+    if (!c || !this.tracks.length) return;
+    if (!this.musicWanted) { this.stopMusic(); return; }
+    if (c.state !== 'running') return;
+    const now = c.currentTime;
+    if (!this.music) {
+      if (!this.musicStarting) this.startTrack(this.trackIdx, false);
+      return;
+    }
+    const nextIdx = (this.trackIdx + 1) % this.tracks.length;
+    if (this.tracks.length > 1 && !this.nextBuffer && !this.nextDecoding && now >= this.music.switchAt - DECODE_AHEAD) {
+      this.nextDecoding = true;
+      const t = this.tracks[nextIdx];
+      this.fetchTrack(t)
+        .then((bytes) => { t.bytes = null; return this.decode(bytes); })
+        .then((b) => { if (this.music) this.nextBuffer = b; })
+        .catch((e) => console.warn('[audio] music load failed', t.url, e))
+        .finally(() => { this.nextDecoding = false; });
+    }
+    if (this.nextBuffer && now >= this.music.switchAt) {
+      this.trackIdx = nextIdx;
+      this.playBuffer(this.tracks[nextIdx], this.nextBuffer, true);
+      this.nextBuffer = null;
+    } else if (this.tracks.length > 1 && now >= this.music.switchAt) {
+      // next track not ready yet (slow network): keep looping the current one a bit longer
+      this.music.switchAt = now + 1;
+    }
+  }
+
+  private startTrack(idx: number, crossfade: boolean): void {
+    const t = this.tracks[idx];
+    this.musicStarting = true;
+    this.fetchTrack(t)
+      .then((bytes) => { t.bytes = null; return this.decode(bytes); })
+      .then((b) => {
+        this.musicStarting = false;
+        if (!this.musicWanted || this.music) return;
+        this.playBuffer(t, b, crossfade);
+      })
+      .catch((e) => { this.musicStarting = false; console.warn('[audio] music load failed', t.url, e); });
+  }
+
+  private playBuffer(t: Track, buf: AudioBuffer, crossfade: boolean): void {
+    const c = this.ctx!;
+    const now = c.currentTime;
+    if (this.fading) this.killMusicVoice(this.fading);
+    this.fading = null;
+    const old = this.music;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const loopLen = Math.min(buf.duration, t.def.durationSec > 0 ? t.def.durationSec : buf.duration);
+    src.loop = t.def.loop !== false;
+    src.loopStart = 0;
+    src.loopEnd = loopLen;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(t.def.volume, now + (crossfade ? CROSSFADE : 0.6));
+    src.connect(g).connect(this.musicBus);
+    src.start(now);
+    const loops = Math.max(1, Math.round(TRACK_TARGET_SEC / loopLen));
+    this.music = { track: t, src, gain: g, switchAt: now + loops * loopLen - CROSSFADE };
+    if (old) {
+      old.gain.gain.cancelScheduledValues(now);
+      old.gain.gain.setValueAtTime(old.gain.gain.value, now);
+      old.gain.gain.linearRampToValueAtTime(0, now + CROSSFADE);
+      try { old.src.stop(now + CROSSFADE + 0.05); } catch { /* already stopped */ }
+      old.src.onended = () => { if (this.fading === old) this.fading = null; this.killMusicVoice(old); };
+      this.fading = old;
+    }
+  }
+
+  /** Disconnects a music voice and drops its decoded buffer. */
+  private killMusicVoice(m: MusicVoice): void {
+    try { m.src.stop(); } catch { /* already stopped */ }
+    m.src.onended = null;
+    m.src.disconnect();
+    m.gain.disconnect();
+    try { m.src.buffer = null; } catch { /* some engines reject resetting buffer; the node is unreferenced anyway */ }
+  }
+
+  private stopMusic(): void {
+    const c = this.ctx;
+    if (!c) return;
+    for (const m of [this.music, this.fading]) {
+      if (!m) continue;
+      const now = c.currentTime;
+      m.gain.gain.cancelScheduledValues(now);
+      m.gain.gain.setTargetAtTime(0, now, 0.1);
+      const dead = m;
+      dead.src.onended = () => this.killMusicVoice(dead);
+      try { dead.src.stop(now + 0.6); } catch { this.killMusicVoice(dead); }
+    }
+    this.music = null;
+    this.fading = null;
+    this.nextBuffer = null;
+  }
+
+  // ------------------------------------------------------------ debug
+
+  debugInfo(): Record<string, unknown> {
+    let files = 0;
+    let decoded = 0;
+    const plays: Record<string, number> = {};
+    for (const [id, s] of this.sfx) {
+      files += s.urls.length;
+      for (const b of s.buffers) if (b) decoded++;
+      if (s.plays) plays[id] = s.plays;
+    }
+    return {
+      manifest: !!this.manifest,
+      ctx: this.ctx?.state ?? 'none',
+      sampleRate: this.ctx?.sampleRate ?? 0,
+      sfxFiles: files,
+      fetched: this.fetchedCount,
+      decoded,
+      failed: this.failedCount,
+      voices: this.activeVoices,
+      loops: [...this.loops.keys()],
+      music: this.music ? {
+        track: this.music.track.def.id,
+        crossfading: !!this.fading,
+        nextReady: !!this.nextBuffer,
+        switchIn: +(this.music.switchAt - (this.ctx?.currentTime ?? 0)).toFixed(1),
+      } : null,
+      settings: { sfxOn: this.sfxOn, sfxVol: this.sfxVol, musicOn: this.musicOn, musicVol: this.musicVol },
+      plays,
+    };
   }
 
   dispose(): void {
-    if (this.musicTimer) clearInterval(this.musicTimer);
+    if (this.musicTimer !== null) clearInterval(this.musicTimer);
+    this.musicTimer = null;
+    this.stopLoops();
+    this.stopMusic();
+    void this.ctx?.close();
+    this.ctx = null;
   }
 }

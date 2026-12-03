@@ -1,0 +1,89 @@
+{
+ "props": {
+  "prop_customer_a": 362,
+  "prop_customer_b": 362,
+  "prop_customer_c": 362,
+  "prop_customer_d": 362,
+  "prop_customer_e": 362,
+  "prop_staff_chef": 478,
+  "prop_staff_cashier": 408,
+  "prop_staff_doorman": 430,
+  "prop_staff_worker": 438,
+  "prop_car_red": 562,
+  "prop_car_blue": 562,
+  "prop_car_green": 562,
+  "prop_car_yellow": 562,
+  "prop_car_van": 532,
+  "prop_car_delivery": 496,
+  "prop_burger_giant": 766,
+  "prop_burger_gold": 586,
+  "prop_airship": 318
+ },
+ "stand": {
+  "plot": 874,
+  "stages": [
+   2234,
+   2648,
+   3408,
+   4558,
+   8072
+  ]
+ },
+ "truck": {
+  "plot": 724,
+  "stages": [
+   1960,
+   2908,
+   4102,
+   7052
+  ]
+ },
+ "fastFood": {
+  "plot": 390,
+  "stages": [
+   1944,
+   2824,
+   3892,
+   7882
+  ]
+ },
+ "driveThru": {
+  "plot": 1028,
+  "stages": [
+   2820,
+   4356,
+   5645,
+   8083
+  ]
+ },
+ "premiumHouse": {
+  "plot": 816,
+  "stages": [
+   2964,
+   5124,
+   6638,
+   9416
+  ]
+ },
+ "factory": {
+  "plot": 184,
+  "stages": [
+   1992,
+   3200,
+   4560,
+   6534
+  ]
+ },
+ "franchise": {
+  "plot": 586,
+  "stages": [
+   1560,
+   2948,
+   4030,
+   5394
+  ]
+ },
+ "locked_plot": 1068,
+ "_max_total": 52433,
+ "_glb_kb": 768.6
+}

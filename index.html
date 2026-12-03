@@ -21,6 +21,10 @@
       @keyframes bootBob { 50% { transform: translateY(-8px) rotate(-4deg); } }
       @media (prefers-reduced-motion: reduce) { .boot-burger { animation: none; } }
     </style>
+    <!-- boot-critical models: start downloading in parallel with the JS bundle instead of after it runs
+         (same URL/credentials mode as GLTFLoader's fetch, so the request is reused) -->
+    <link rel="preload" href="./models/food.glb" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="./models/box.glb" as="fetch" crossorigin="anonymous" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍔</text></svg>" />
   </head>
   <body>

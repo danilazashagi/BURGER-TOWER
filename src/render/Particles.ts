@@ -1,6 +1,7 @@
 // Pooled particle systems: each is a single InstancedMesh with SoA state, zero per-frame allocation.
 
 import * as THREE from 'three';
+import { uploadInstances } from './geo';
 
 export interface EmitOpts {
   x: number; y: number; z: number;
@@ -112,8 +113,8 @@ export class ParticleSystem {
       k++;
     }
     m.count = k;
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.visible = k > 0; // empty systems: no state changes / uniform uploads in the render loop
+    if (k > 0) uploadInstances(m, k);
   }
 
   clear(): void {

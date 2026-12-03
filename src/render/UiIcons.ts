@@ -724,10 +724,20 @@ export class UiIcons {
     this.kit = new Kit(opts.food, this.foodMat);
   }
 
+  /** While true (gameplay running), idle warm-up waits: every icon render is a GPU readback (sync stall). */
+  busy: () => boolean = () => false;
+
   has(name: string): boolean { return name in BUILDERS; }
+
+  /** True if get(name, size) would be served from the cache (no render). */
+  ready(name: string, size = 192): boolean { return this.cache.has(`${name}@${UiIcons.bucket(size)}`); }
+
+  /** Requests up to 192 px share one 192 px render (CSS scales it down), larger ones (288) get their own. */
+  private static bucket(size: number): number { return size <= 192 ? 192 : size; }
 
   /** PNG data URL of the icon ('' if unknown or rendering failed). Rendered on first use, then cached. */
   get(name: string, size = 192): string {
+    size = UiIcons.bucket(size);
     const key = `${name}@${size}`;
     const hit = this.cache.get(key);
     if (hit !== undefined) return hit;
@@ -740,12 +750,17 @@ export class UiIcons {
     return url;
   }
 
-  /** Pre-renders icons a few at a time while the browser is idle (no frame hitches later). */
-  warm(names: string[], size = 192): void {
-    for (const n of names) if (!this.cache.has(`${n}@${size}`)) this.queue.push(n);
+  /** Pre-renders icons a few at a time while the browser is idle (no frame hitches later).
+   *  `first` puts them at the front of the queue (icons the current level is about to show). */
+  warm(names: string[], size = 192, first = false): void {
+    size = UiIcons.bucket(size);
+    const todo = names.filter((n) => !this.cache.has(`${n}@${size}`));
+    if (first) this.queue.unshift(...todo); else this.queue.push(...todo);
     if (this.warming) return;
     this.warming = true;
     const step = () => {
+      // never during gameplay: a render + readback + PNG encode would land between two game frames
+      if (this.busy()) { setTimeout(step, 250); return; }
       const t0 = performance.now();
       while (this.queue.length && performance.now() - t0 < 6) this.get(this.queue.shift()!, size);
       if (this.queue.length) setTimeout(step, 60);

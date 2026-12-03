@@ -11,6 +11,7 @@ import { col, type Particles } from '../render/Particles';
 import { Props, applyLift, type PropHandles } from '../render/Props';
 import { PropsKitchen, type KitchenHandles } from '../render/PropsKitchen';
 import type { Materials } from '../render/Materials';
+import { collectGeometries, disposeOrphanGeometries } from '../render/geo';
 import { drawVariant } from './drawVariant';
 import { levelDef } from './LevelComposer';
 import { expandLevel, validateLevel } from './LevelCheck';
@@ -80,13 +81,21 @@ export class World {
   /** Raises the finish arch out of the way during the finish sequence. */
   finishClear = 0;
   private time = 0;
+  /** First pickup index that can still be on screen (render cursor). */
+  private pickStart = 0;
   private flashGood = new THREE.MeshBasicMaterial({ color: '#7dff96', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   private flashBad = new THREE.MeshBasicMaterial({ color: '#ff5a4a', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
 
   private kprops: PropsKitchen;
 
-  constructor(scene: THREE.Scene, private props: Props, private particles: Particles, mats: Materials) {
+  constructor(private scene: THREE.Scene, private props: Props, private particles: Particles, mats: Materials) {
     scene.add(this.group);
+    // hidden holders so renderer.compile() at level load also builds the gate-flash programs (swapped in mid-run)
+    for (const m of [this.flashGood, this.flashBad]) {
+      const holder = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m);
+      holder.visible = false;
+      scene.add(holder);
+    }
     this.kprops = new PropsKitchen(mats);
   }
 
@@ -109,7 +118,9 @@ export class World {
   }
 
   build(index: number): BuiltLevel {
-    // dispose previous level objects (materials/geometries are shared & cached)
+    // remove the previous level; geometries only it used are freed below (GPU buffers)
+    const oldGeos = new Set<THREE.BufferGeometry>();
+    collectGeometries(this.group, oldGeos);
     this.group.clear();
     const def = levelDef(index);
     const { specs, length } = expandLevel(def);
@@ -220,7 +231,9 @@ export class World {
     this.lift = 0;
     this.finishClear = 0;
     this.level = lvl;
+    this.pickStart = 0;
     this.time = 0;
+    disposeOrphanGeometries(oldGeos, this.scene);
     return lvl;
   }
 
@@ -495,8 +508,12 @@ export class World {
   render(r: IngredientRenderer, playerD: number): void {
     const near = playerD - 3, far = playerD + 85;
     const t = this.time;
-    for (const p of this.level.pickups) {
-      if (p.taken || p.d < near) continue;
+    const list = this.level.pickups;
+    // pickups are sorted by d and the player only moves forward: skip everything already behind for good
+    while (this.pickStart < list.length && list[this.pickStart].d < near) this.pickStart++;
+    for (let i = this.pickStart; i < list.length; i++) {
+      const p = list[i];
+      if (p.taken) continue;
       if (p.d > far) break;
       const bob = Math.sin(t * 3 + p.phase) * 0.08;
       tmpP.set(p.x, 0.32 + bob, -p.d);

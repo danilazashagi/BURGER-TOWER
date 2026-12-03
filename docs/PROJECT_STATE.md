@@ -27,7 +27,7 @@ _Updated: 2026-12-03_
 | L4 | $441 | $190 | $251 |
 | L5 | $1129 | $252 | $135 |
 
-- Performance in the dev sim: CPU 0.65–0.8 ms/frame; L5 shows ~85 draw calls and ~270k triangles.
+- Performance pass (2026-12-03, `tools/perf.mjs`, SwiftShader CPU proxy): mid-run compile/icon spikes and the level-reload geometry leak fixed; numbers in ARCHITECTURE. Real-device FPS not measured.
 - Visual review by screenshots at 1280×720 and 375×812 (emulated) in the browser pane.
 
 ## Not tested yet
@@ -38,7 +38,7 @@ Real-device FPS and control feel (the pane was throttled), real phones/iOS Safar
 - Pickups at the 220-layer cap are consumed silently.
 - Unused config keys: `hitCooldown`, `baseSpeed`, `startDelay`, `grillCookValueBonus`.
 - Audio is placeholder synthesis.
-- JS is a single 683 KB chunk.
+- JS is a single 1,085 KB chunk (305 KB gz); first play downloads ~2.0 MB. A tip/toast icon can still render on demand (one readback) if a run starts before the idle icon warm-up finishes.
 - The tutorial hint hides via a real-time `setTimeout`.
 
 ## Next stage — proposed (needs approval)

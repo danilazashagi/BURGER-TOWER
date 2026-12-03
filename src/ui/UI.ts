@@ -295,6 +295,17 @@ export class UI {
     }
     return key;
   }
+  /** Pre-renders the 3D icons of the given tip keys (level load), so toastTip() mid-run is a cache hit. */
+  /** Moves this level's first-time tip icons to the front of the idle warm-up queue (rendered while the
+   *  "Drag to Start" screen is idle, not synchronously in loadLevel and not mid-run). */
+  prepareTipIcons(keys: string[]): void {
+    const names: string[] = [];
+    for (const k of keys) {
+      const n = this.keyIcon(k);
+      if (n && this.ui3d.has(n) && !this.ui3d.ready(n, 128)) names.push(n);
+    }
+    if (names.length) this.ui3d.warm(names, 128, true);
+  }
   private unlockIcon(u: UnlockEntry): string {
     const id = u.id.slice(2);
     switch (u.kind) {

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import type { KitchenId } from '../config/content';
-import { canvasTexture } from './geo';
+import { canvasTexture, uploadInstances } from './geo';
 import { Kit } from './kit';
 import { COUNTER_Y, FLOOR_Y, KITCHEN_ART, WALL_X, type KitchenArt, type Placer } from './EnvKitchens';
 import type { Materials } from './Materials';
@@ -52,7 +52,9 @@ export class Environment {
   private cur: KitchenRuntime | null = null;
   private kitMat: THREE.MeshStandardMaterial;
   private glowMat: THREE.MeshBasicMaterial;
-  private holoMat: THREE.MeshBasicMaterial;
+  /** Hologram material as an explicit back-face + front-face pair (see constructor). */
+  private holoBack: THREE.MeshBasicMaterial;
+  private holoFront: THREE.MeshBasicMaterial;
   private blobs: DecorSet;
   private winZ = Infinity;
   private hemi: THREE.HemisphereLight | null = null;
@@ -61,9 +63,17 @@ export class Environment {
 
   constructor(private scene: THREE.Scene, mats: Materials) {
     scene.add(this.group);
-    this.kitMat = mats.kit;
-    this.glowMat = mats.kitGlow;
-    this.holoMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    // Own copies (same look, same programs) for the instanced decor: a material drawn by both InstancedMesh and
+    // Mesh objects (the props use mats.kit) flips three's program selection on every switch, re-deriving the
+    // program parameters + cache key per draw (~300 KB of garbage per frame measured in L100).
+    this.kitMat = mats.kit.clone();
+    this.glowMat = mats.kitGlow.clone();
+    // Transparent DoubleSide = three's two-pass draw (back faces, then front faces), which flips the material's
+    // side + needsUpdate twice per frame and re-derives its program each time. Same result, no churn: two
+    // meshes per hologram set, a BackSide one created (and therefore sorted) right before a FrontSide one.
+    const holo = { vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false, toneMapped: false } as const;
+    this.holoBack = new THREE.MeshBasicMaterial({ ...holo, side: THREE.BackSide });
+    this.holoFront = new THREE.MeshBasicMaterial({ ...holo, side: THREE.FrontSide });
 
     this.belt = new THREE.Mesh(new THREE.PlaneGeometry(BALANCE.track.width, 1).rotateX(-Math.PI / 2), mats.belt);
     this.belt.receiveShadow = true;
@@ -139,7 +149,7 @@ export class Environment {
         group.add(m); meshes.push(m);
       };
       mk(g.lit, this.kitMat);
-      mk(g.glow, holo ? this.holoMat : this.glowMat);
+      if (holo) { mk(g.glow, this.holoBack); mk(g.glow, this.holoFront); } else mk(g.glow, this.glowMat);
       r!.sets.set(name, { meshes, list: [], n: 0, need: 0 });
     };
     for (const [name, b] of Object.entries(art.props)) addSet(name, b, false);
@@ -190,6 +200,19 @@ export class Environment {
       group.add(m);
       sets.set(`sign:${d.id}`, { meshes: [m], list: [], n: 0, need: 0 });
     });
+  }
+
+  /**
+   * Builds a kitchen's decor sets, materials and canvas textures ahead of time (idle time on the results
+   * screen) so the next level load only lays it out. Returns its textures for an early GPU upload.
+   */
+  prepare(kitchen: KitchenId): THREE.Texture[] {
+    const r = this.runtime(kitchen);
+    const out = new Set<THREE.Texture>();
+    const add = (m: THREE.Material | null) => { const map = (m as THREE.MeshStandardMaterial | null)?.map; if (map) out.add(map); };
+    add(r.floor); add(r.wall); add(r.belt); add(r.top);
+    r.group.traverse((o) => { const m = (o as THREE.Mesh).material; if (m && !Array.isArray(m)) add(m); });
+    return [...out];
   }
 
   /** Lays out the kitchen for a level of length L (track distance). */
@@ -301,6 +324,6 @@ export class Environment {
         t.n++;
       }
     }
-    for (const s of all) for (const m of s.meshes) { m.count = s.n; m.instanceMatrix.needsUpdate = true; }
+    for (const s of all) for (const m of s.meshes) { m.count = s.n; m.visible = s.n > 0; if (s.n > 0) uploadInstances(m, s.n); }
   }
 }

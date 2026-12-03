@@ -45,12 +45,15 @@ Single-page Vite app. `index.html` → `src/main.ts` boots the platform, audio, 
 - Tests: `npm run test` (`tests/meta.test.ts`, Node type stripping + `tests/ts-resolve.mjs`, no dependencies).
 
 ## Performance practices [I]
-- One InstancedMesh per ingredient variant (capacity 480) sharing one atlas material (Blender GLB, meshopt, ≈ 0.93 MB incl. WebP textures); instanced environment props with merged vertex-colored geometry and shared materials.
-- No per-frame allocations in hot paths (temp vectors reused); pooled particles in SoA arrays.
-- A single directional shadow follows the player. Decor props don't cast shadows.
-- Pickups render only within ~85 units ahead.
-- Measured (dev sim): ~85 draw calls and ~270k triangles in L5; CPU 0.65–0.8 ms/frame including 220 layers.
-- Bundle ≈ 972 KB JS / 267 KB gzip, one chunk.
+- One InstancedMesh per ingredient variant (capacity 480; the 220-layer cap peaks at 116 per variant) sharing one atlas material (Blender GLB, meshopt + WebP); instanced environment props with merged vertex-colored geometry. Instance buffers upload only the used range (`uploadInstances`); empty instanced meshes are hidden.
+- No program flips: a material is never shared between InstancedMesh and Mesh (kit/glow and Empire batch materials are cloned); instanced casters use `INSTANCED_DEPTH`. Transparent DoubleSide materials draw single-pass only where provably identical (additive no-depth-write, or planar non-instanced meshes); holograms use a Back+Front mesh pair.
+- Load-time warm-up (`warmGpu`): `renderer.compile` over the whole scene (hidden props, box, kiosk, flashes, particles) + `initTexture`, so nothing compiles or uploads mid-run. Shadows: explicit `PCFShadowMap` (same look as r187's PCFSoft fallback, no recompiles).
+- Level reload disposes only level-owned geometry (`disposeOrphanGeometries`, never shared kit/GLB geometry or materials). On the results screen, `prepareNext` builds the next kitchen in idle time.
+- UI 3D icons: one 192 px cache bucket for all small sizes; idle warm-up paused during runs; tip icons for the level are queued first on load. Ingredient icons render in one atlas pass + one readback.
+- A single directional shadow follows the player; decor doesn't cast. Pickups render ~85 units ahead and skip ones behind the player. Particles: pooled SoA, fixed capacity.
+- `index.html` preloads `food.glb`/`box.glb`; `empire.glb` and music load lazily.
+- Measured with `node tools/perf.mjs` (headless SwiftShader, CPU-submit proxy, 64x36 buffer; not FPS), 2026-12-03: L5/L86/L100/endless/220-layer capped: mean 1.4–2.5 ms/frame (update+prep+render), calls max 111–154, tris max 0.42–0.59M (0.82M at the 220-layer cap), programs 34–44. Empire max stage: open 55 ms, 116 calls, 168k tris. 40 level loads: geometries 324→299 (flat), heap 16.5–17 MB. Steady-state garbage ~70 KB/frame (L100).
+- Bundle 1,085 KB JS / 305 KB gzip, one chunk; first play downloads ~2.0 MB (food.glb 1.59 MB).
 
 ## Extension points
 - New level content: add chunks/milestones in `progression.ts` (the composer and validator pick them up).

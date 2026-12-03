@@ -10,7 +10,7 @@ import { BUSINESSES, type BusinessId } from '../config/economy';
 import type { BusinessInfo } from '../meta/Empire';
 import { Assets, loadEmpireAssets } from '../render/Assets';
 import { signTexture } from '../render/Materials';
-import { canvasTexture, merge, paint, rng } from '../render/geo';
+import { INSTANCED_DEPTH, canvasTexture, merge, paint, rng, uploadInstances, warmGpu } from '../render/geo';
 import { Particles } from '../render/Particles';
 
 export interface EmpireSceneDeps {
@@ -194,10 +194,16 @@ class Batcher {
 
   build(): void {
     this.built = true;
+    // instanced copies of the GLB materials: sharing one material between InstancedMesh and Mesh objects makes
+    // three re-select the program on every switch (per draw, per frame); a clone keeps the same look/program
+    const inst = new Map<THREE.Material, THREE.Material>();
     for (const s of this.slots.values()) {
-      const m = new THREE.InstancedMesh(s.geo, s.mat, Math.max(1, s.cap));
+      let mat = inst.get(s.mat);
+      if (!mat) { mat = s.mat.clone(); inst.set(s.mat, mat); }
+      const m = new THREE.InstancedMesh(s.geo, mat, Math.max(1, s.cap));
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.castShadow = true;
+      m.customDepthMaterial = INSTANCED_DEPTH;
       m.receiveShadow = true;
       m.frustumCulled = false; // instances span the whole district
       m.count = 0;
@@ -226,7 +232,7 @@ class Batcher {
       const m = s.mesh!;
       m.count = s.n;
       m.visible = s.n > 0;
-      m.instanceMatrix.needsUpdate = true;
+      if (s.n > 0) uploadInstances(m, s.n);
     }
   }
 }
@@ -384,6 +390,7 @@ export class EmpireScene {
     for (const [name, geo] of Object.entries(sceneryGeometries())) {
       const m = new THREE.InstancedMesh(geo, sceneryMat, name.startsWith('house') ? 24 : 420);
       m.castShadow = !name.startsWith('house');
+      m.customDepthMaterial = INSTANCED_DEPTH;
       m.receiveShadow = true;
       m.frustumCulled = false;
       m.count = 0;
@@ -433,6 +440,7 @@ export class EmpireScene {
     this.clampFocus(this.focusTarget);
     this.focus.copy(this.focusTarget);
     this.particles.clear();
+    this.warmGpu();
     if (!this.glbApplied) void loadEmpireAssets().then((root) => { if (root && !this.glbApplied) { this.applyGlb(root); this.setInfos(this.infos); } });
   }
 
@@ -978,7 +986,12 @@ export class EmpireScene {
       this.laneCars.forEach((a, k) => this.swapVisual(a, cars[(k + 2) % cars.length]));
     }
     this.batcher.build();
+    if (this.active) this.warmGpu();
   }
+
+  /** Compiles every program of the screen (hidden stages, pops, particles) and uploads its textures on open. */
+  private warmGpu(): void { warmGpu(this.deps.renderer, this.scene, this.camera); }
+
 
   private swapTile(p: PlotView, old: THREE.Object3D, src: THREE.Object3D): THREE.Object3D {
     const c = src.clone(true);

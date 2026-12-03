@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { EXT_VARIANTS, VARIANTS, type AnyVariant, type ExtVariant, type Variant } from '../config/ingredients';
 import { Assets } from './Assets';
 import { buildIngredientGeometries } from './IngredientModels';
+import { INSTANCED_DEPTH, uploadInstances } from './geo';
 
 const CAPACITY = 480;
 const WHITE = new THREE.Color(1, 1, 1);
@@ -44,6 +45,7 @@ export class IngredientRenderer {
       m.setColorAt(0, WHITE);
       m.instanceColor!.setUsage(THREE.DynamicDrawUsage);
       m.castShadow = true;
+      m.customDepthMaterial = INSTANCED_DEPTH;
       m.receiveShadow = true;
       m.frustumCulled = false; // instances span the whole level
       m.count = 0; // stays visible until the first end() so renderer.compile() sees it
@@ -79,8 +81,7 @@ export class IngredientRenderer {
       if (n === 0 && m.count === 0) { m.visible = false; continue; }
       m.count = n;
       m.visible = n > 0; // no draw call / shadow pass for empty variants
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      if (n > 0) uploadInstances(m, n);
     }
   }
 }

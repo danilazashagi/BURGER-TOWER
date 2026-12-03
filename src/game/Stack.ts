@@ -99,6 +99,7 @@ const easeOutBack = (k: number) => { const c = 1.9; const u = k - 1; return 1 + 
 
 export class Stack {
   layers: Layer[] = [];
+  private landedBuf: Layer[] = [];
   private flyers: Flyer[] = [];
   private flyerPool: Flyer[] = [];
   private debris: Debris[] = [];
@@ -548,7 +549,8 @@ export class Stack {
   update(dt: number, lateralVel: number): Layer[] {
     this.time += dt;
     const S = BALANCE.stack;
-    const landed: Layer[] = [];
+    const landed = this.landedBuf; // reused (valid until the next update)
+    landed.length = 0;
     // flyers
     let trail = FEEL.flight.trailBudget;
     for (let i = 0; i < this.flyers.length; i++) {

@@ -23,6 +23,7 @@ import { Environment } from '../render/Environment';
 import { IngredientRenderer } from '../render/IngredientRenderer';
 import { buildPlate, PLATE_TOP } from '../render/IngredientModels';
 import { Materials } from '../render/Materials';
+import { collectGeometries, disposeOrphanGeometries, warmGpu } from '../render/geo';
 import { Particles } from '../render/Particles';
 import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
@@ -93,6 +94,11 @@ const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpV3 = new THREE.Vector3();
 const UP_COLORS = ['#ffe066', '#fff3a0', '#ffffff'];
+/** Runs `fn` when the browser is idle (Safari has no requestIdleCallback: short timeout instead). */
+const idle = (fn: () => void): void => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 1500 });
+  else setTimeout(fn, 300);
+};
 const easeOutBack = (k: number) => { const c = 1.7; const u = k - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
 const easeInOutCubic = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
 
@@ -183,7 +189,9 @@ export class Game {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // r187 removed PCFSoftShadowMap and silently fell back to PCFShadowMap (now a soft 5-tap Vogel-disk PCF)
+    // at the first shadow render, which also invalidated every program compiled before it. Same look, set directly.
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.save = new Save(platform);
     this.economy = new Economy(this.save);
     this.empire = new Empire(this.save, this.economy);
@@ -194,7 +202,8 @@ export class Game {
       onCredit: (amount) => this.onPassiveCredit(amount),
       onExternalReload: () => this.onExternalReload(),
     });
-    this.seenTips = new Set(JSON.parse(platform.getItem('burgerTower.tips') ?? '[]') as string[]);
+    // Save already folded the legacy `burgerTower.tips` key in (safely, corrupt values ignored).
+    this.seenTips = new Set(this.save.data.tips);
     this.applyAudioSettings();
     this.audio.preload();
 
@@ -268,10 +277,10 @@ export class Game {
     this.ui.onPlay = () => { this.audio.unlock(); if (this.state === 'ready' && !this.ui.modalOpen) { this.audio.play('click'); this.onPlayerInput(); } };
     this.ui.incomeRate = () => this.passive.ratePerMin();
     this.empireUI = new EmpireUI(document.getElementById('ui')!, this.uiIcons);
+    // icon warm-up waits while a run is on screen (each icon render is a GPU readback)
+    this.uiIcons.busy = () => this.state === 'running' || this.state === 'finishing';
     this.ui.setMoney(this.save.data.money);
-    this.loadLevel(this.save.data.level);
-    // compile shaders up front to avoid hitches on first pickup
-    this.renderer.compile(this.scene, this.camera);
+    this.loadLevel(this.save.data.level); // also compiles all programs + uploads textures (warmGpu)
     // meta: offline income window, then anything unlocked but never announced
     seedSeenUnlocks(this.save);
     this.offerOffline(this.passive.start(!document.hidden));
@@ -501,22 +510,68 @@ export class Game {
     }
     this.valueDirty = true;
     this.snapCamera();
+    this.warmGpu();
+    this.prepareTipIcons();
+  }
+
+  /** Load-time GPU warm-up (all programs incl. hidden props/box/kiosk/particles/gate flashes + textures),
+   *  so nothing compiles or uploads mid-run. Repeated loads cost only lookups. */
+  private warmGpu(): void {
+    if (this.simulating || !this.ui) return;
+    warmGpu(this.renderer, this.scene, this.camera);
+  }
+
+  /** Idle time on the results screen: compose the next level and build + upload its kitchen if it is a new one,
+   *  so "Next" only lays things out (first visit of a kitchen was ~100-250 ms of CPU, see ARCHITECTURE perf). */
+  private prepareNext(): void {
+    if (this.state !== 'results') return;
+    const next = this.levelIndex + 1;
+    levelDef(next);
+    const k = kitchenOfLevel(next + 1).id;
+    if (k === this.kitchen) return;
+    for (const t of this.env.prepare(k)) this.renderer.initTexture(t);
+    this.uiIcons.warm([`k_${k}`]);
+  }
+
+  /** Queues the 3D icons of this level's first-time tips first in the idle warm-up (rendered on the ready screen,
+   *  not at first sight mid-run). */
+  private prepareTipIcons(): void {
+    if (this.simulating || !this.ui) return;
+    const lvl = this.world.level;
+    const keys = new Set<string>();
+    for (const s of lvl.stations) keys.add(s.type);
+    if (lvl.gates.length) keys.add('gate');
+    if (lvl.dividers.length) keys.add('fork');
+    for (const p of lvl.pickups) keys.add(`i:${p.kind}`);
+    for (const h of lvl.hazards) keys.add(h.type);
+    this.ui.prepareTipIcons([...keys].filter((k) => TIPS[k] && !this.seenTips.has(k)));
   }
 
   private buildKiosk(force: boolean): boolean {
     const tier = this.save.kioskTier;
     if (!force && tier === this.kioskTier) return false;
     const changed = tier !== this.kioskTier && this.kioskTier >= 0;
-    if (this.kiosk) this.scene.remove(this.kiosk);
+    const oldGeos = new Set<THREE.BufferGeometry>();
+    if (this.kiosk) {
+      // procedural fallback kiosks own their geometry; the GLB stand shares the cached model's (also used by Empire)
+      if (!this.kiosk.userData.glb) collectGeometries(this.kiosk, oldGeos);
+      this.scene.remove(this.kiosk);
+    }
     const g = this.ing.geometries;
     this.kiosk = this.props.kiosk(tier, { top: g.bunTop, patty: g.pattyCooked, bottom: g.bunBottom, cheese: g.cheese, lettuce: g.lettuce }, this.ing.matMatte);
     this.kiosk.position.set(0, 0, -(this.world.finishD + 19));
     this.scene.add(this.kiosk);
     this.kioskTier = tier;
+    disposeOrphanGeometries(oldGeos, this.scene);
     // Built before empire.glb arrived (procedural fallback): swap in the Burger Stand model once it loads.
     if (this.kiosk.userData.empireMissing) {
       void loadEmpireAssets().then((root) => {
-        if (root && this.kiosk?.userData.empireMissing && this.state !== 'finishing') this.buildKiosk(true);
+        if (!root || !this.kiosk?.userData.empireMissing || this.state === 'finishing') return;
+        this.buildKiosk(true);
+        // the swap can land mid-run: compile the stand's programs now, in parallel where the driver supports
+        // KHR_parallel_shader_compile, instead of stalling the frame the kiosk first comes into view
+        if (this.renderer.extensions.has('KHR_parallel_shader_compile')) void this.renderer.compileAsync(this.kiosk, this.camera, this.scene);
+        else this.renderer.compile(this.kiosk, this.camera, this.scene);
       });
     }
     return changed;
@@ -820,7 +875,7 @@ export class Game {
   private maybeTip(key: string, d: number): void {
     if (this.simulating || this.seenTips.has(key) || d - this.d > 22 || d < this.d) return;
     this.seenTips.add(key);
-    this.platform.setItem('burgerTower.tips', JSON.stringify([...this.seenTips]));
+    this.save.markTip(key);
     this.ui.toastTip(TIPS[key] ?? '', key);
   }
 
@@ -1354,6 +1409,7 @@ export class Game {
   private showResults(): void {
     this.state = 'results';
     if (this.simulating) return;
+    idle(() => this.prepareNext());
     const r = this.result!;
     this.passive.flush();
     this.ui.setMenuVisible(false);

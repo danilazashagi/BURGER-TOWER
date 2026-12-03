@@ -3,6 +3,7 @@
 import './style.css';
 import { RECIPES, type RecipeToken } from '../config/recipes';
 import { BALANCE, upgradeCost, type UpgradeId } from '../config/balance';
+import { FEEL } from '../config/feel';
 
 export type Icons = Record<string, string>;
 
@@ -45,7 +46,15 @@ export class UI {
   private floatState: Array<{ x: number; y: number; t: number; life: number; vy: number; active: boolean }> = [];
   private overlay: HTMLElement | null = null;
   private hudEls: HTMLElement[] = [];
+  /** Money as displayed (counts up smoothly toward targetMoney - pendingMoney). */
   private shownMoney = 0;
+  private shownText = '';
+  /** True balance (already saved). */
+  private targetMoney = 0;
+  /** Part of the balance still flying as coins; not shown until each coin arrives. */
+  private pendingMoney = 0;
+  private pendingAge = 0;
+  private vignette: HTMLElement;
   onPause: (() => void) | null = null;
 
   constructor(private icons: Icons) {
@@ -81,7 +90,8 @@ export class UI {
     this.toasts = el('div', 'toasts');
     this.hint = el('div', 'hint outline hidden', '<div class="track"><div class="arrows"></div><div class="hand">👆</div></div><div class="txt">Drag to Move</div>');
     this.hintText = this.hint.querySelector('.txt')!;
-    this.root.append(top, center, this.valueBox, this.recipeBox, this.toasts, this.hint);
+    this.vignette = el('div', 'vignette');
+    this.root.append(this.vignette, top, center, this.valueBox, this.recipeBox, this.toasts, this.hint);
     this.hudEls = [center, this.valueBox, this.recipeBox, pause];
     for (let i = 0; i < 24; i++) {
       const f = el('div', 'float outline');
@@ -98,14 +108,43 @@ export class UI {
   }
   setLevel(n: number): void { this.levelPill.textContent = `LEVEL ${n}`; }
   setProgress(f: number): void { this.progressBar.style.width = `${Math.max(0, Math.min(1, f)) * 100}%`; }
+  /** Sets the true balance. Coins still in flight stay excluded until they land. */
   setMoney(m: number, instant = true): void {
-    if (instant) this.shownMoney = m;
-    this.moneyText.textContent = fmt(this.shownMoney);
+    this.targetMoney = m;
+    // spending while coins are still flying: never hold back more than the balance
+    if (this.pendingMoney > m) this.pendingMoney = Math.max(0, m);
+    if (instant) this.shownMoney = Math.min(this.shownMoney, m - this.pendingMoney);
+    if (instant && this.pendingMoney <= 0) this.shownMoney = m;
+    this.renderMoney();
   }
-  addShownMoney(d: number): void {
-    this.shownMoney += d;
-    this.moneyText.textContent = fmt(this.shownMoney);
-    this.moneyBox.animate([{ transform: 'scale(1.15)' }, { transform: 'scale(1)' }], { duration: 120 });
+  /** Marks part of the (already saved) balance as arriving later via flyCoins. */
+  holdMoney(amount: number): void {
+    this.pendingMoney += amount;
+    this.pendingAge = 0;
+  }
+  private renderMoney(): void {
+    const t = fmt(this.shownMoney);
+    if (t !== this.shownText) { this.shownText = t; this.moneyText.textContent = t; }
+  }
+  private updateMoney(dt: number): void {
+    if (this.pendingMoney > 0) {
+      this.pendingAge += dt;
+      if (this.pendingAge > 4) this.pendingMoney = 0; // safety: coins never arrived (tab hidden)
+    }
+    const goal = this.targetMoney - this.pendingMoney;
+    if (this.shownMoney === goal) return;
+    const next = this.shownMoney + (goal - this.shownMoney) * (1 - Math.exp(-FEEL.money.countRate * dt));
+    this.shownMoney = Math.abs(goal - next) < 0.5 ? goal : next;
+    this.renderMoney();
+  }
+  private punchMoney(): void {
+    this.moneyBox.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.22)', offset: 0.35 }, { transform: 'scale(1)' }],
+      { duration: 180, easing: 'ease-out' });
+  }
+  /** Brief colored screen-edge flash (bad events). Never covers the center of the screen. */
+  flash(color = '#ff3b30', strength = 0.55): void {
+    this.vignette.style.setProperty('--vc', color);
+    this.vignette.animate([{ opacity: strength }, { opacity: 0 }], { duration: 320, easing: 'ease-out' });
   }
   private lastValue = -1;
   setValue(v: number, mult: number): void {
@@ -176,6 +215,7 @@ export class UI {
     s.x = x; s.y = y; s.t = 0; s.life = life; s.vy = -70; s.active = true;
   }
   updateFloats(dt: number): void {
+    this.updateMoney(dt);
     for (let i = 0; i < this.floats.length; i++) {
       const s = this.floatState[i];
       if (!s.active) continue;
@@ -190,26 +230,38 @@ export class UI {
     }
   }
 
-  /** Coins fly from a screen point to the money counter. */
-  flyCoins(fromX: number, fromY: number, count: number, perCoin: number, onCoin: () => void, done: () => void): void {
+  /** Coins burst from a screen point and fly to the money counter one by one, crediting `total`
+   *  (which must have been reserved with holdMoney) as they land. */
+  flyCoins(fromX: number, fromY: number, count: number, total: number, onCoin: () => void, done: () => void): void {
     const target = this.moneyBox.getBoundingClientRect();
     const tx = target.left + 18, ty = target.top + target.height / 2;
     let finished = 0;
+    let credited = 0;
     for (let i = 0; i < count; i++) {
       const c = el('div', 'coin flycoin', '$');
       this.root.append(c);
-      const sx = fromX + (Math.random() - 0.5) * 140, sy = fromY + (Math.random() - 0.5) * 80;
-      const delay = i * 45;
+      // burst outward, hang for a beat, then swoop to the counter along a curve
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+      const r = 50 + Math.random() * 60;
+      const sx = fromX + Math.cos(a) * r, sy = fromY + Math.sin(a) * r * 0.7;
+      const mx = sx + (tx - sx) * 0.45 + 60, my = Math.min(sy, ty) + (sy - ty) * 0.2 - 40;
+      const delay = i * 55;
       const anim = c.animate([
-        { transform: `translate(${fromX}px, ${fromY}px) scale(0.3)`, opacity: 0 },
-        { transform: `translate(${sx}px, ${sy}px) scale(1.25)`, opacity: 1, offset: 0.3 },
-        { transform: `translate(${tx}px, ${ty}px) scale(0.8)`, opacity: 1 },
-      ], { duration: 750, delay, easing: 'cubic-bezier(.5,0,.6,1)', fill: 'both' });
+        { transform: `translate(${fromX}px, ${fromY}px) scale(0.3) rotate(0deg)`, opacity: 0, easing: 'cubic-bezier(.2,.9,.3,1.3)' },
+        { transform: `translate(${sx}px, ${sy}px) scale(1.25) rotate(160deg)`, opacity: 1, offset: 0.32, easing: 'ease-in' },
+        { transform: `translate(${mx}px, ${my}px) scale(1.05) rotate(300deg)`, opacity: 1, offset: 0.68, easing: 'ease-in' },
+        { transform: `translate(${tx}px, ${ty}px) scale(0.7) rotate(360deg)`, opacity: 1 },
+      ], { duration: 820, delay, fill: 'both' });
       anim.onfinish = () => {
         c.remove();
-        this.addShownMoney(perCoin);
+        const last = ++finished === count;
+        const give = last ? total - credited : Math.floor(total / count);
+        credited += give;
+        this.pendingMoney = Math.max(0, this.pendingMoney - give);
+        this.pendingAge = 0;
+        this.punchMoney();
         onCoin();
-        if (++finished === count) done();
+        if (last) done();
       };
     }
   }

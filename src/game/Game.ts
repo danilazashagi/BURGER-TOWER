@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BALANCE, upgradeCost, type UpgradeId } from '../config/balance';
+import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
 import { INGREDIENTS, type CookState, type Kind } from '../config/ingredients';
 import { RECIPES } from '../config/recipes';
 import type { GateEffect } from '../config/segments';
@@ -24,11 +25,6 @@ import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, ty
 
 type State = 'ready' | 'running' | 'finishing' | 'results' | 'paused';
 
-const KIND_COLOR: Record<Kind, string> = {
-  bunBottom: '#ffb347', bunTop: '#ffb347', patty: '#ff8a7a', cheese: '#ffd23f', lettuce: '#8fe35a',
-  tomato: '#ff5a4a', bacon: '#ff8f6a', pickle: '#9ccc65',
-};
-
 const TIPS: Record<string, string> = {
   grill: '🔥 Grills cook raw patties',
   hotgrill: '⚠️ Hot grills burn cooked patties!',
@@ -44,7 +40,10 @@ const TIPS: Record<string, string> = {
 
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
+const tmpV3 = new THREE.Vector3();
 const UP_COLORS = ['#ffe066', '#fff3a0', '#ffffff'];
+const easeOutBack = (k: number) => { const c = 1.7; const u = k - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
+const easeInOutCubic = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
 
 export class Game {
   readonly renderer: THREE.WebGLRenderer;
@@ -78,6 +77,14 @@ export class Game {
   private combo = 0;
   private comboTimer = 0;
   private shake = 0;
+  /** Hit-stop: while > 0 the whole simulation is frozen (deterministic: gameplay just resumes later). */
+  private hitStop = 0;
+  /** Camera kick spring (directional impulse on hits/landings). */
+  private kickX = 0; private kickY = 0; private kickVX = 0; private kickVY = 0;
+  /** Game-time countdown before the first-level hint hides. */
+  private hintTimer = 0;
+  /** Seconds since the kiosk received a sold burger (bounce). */
+  private kioskPunch = 10;
   private zoomH = 0;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
@@ -85,7 +92,7 @@ export class Game {
   private valueTimer = 0;
   private recipeCounts: Record<string, number> = {};
   private finishT = 0;
-  private finishFlags = { bun: false, box: false, boxed: false, sold: false, results: false };
+  private finishFlags = { bun: false, box: false, boxed: false, lid: false, sold: false, results: false };
   private finishFrom = { d: 0, x: 0 };
   private result: { total: number; rows: Array<{ label: string; value: string; neg?: boolean }> } | null = null;
   private stackHidden = false;
@@ -139,6 +146,7 @@ export class Game {
     this.input = new Input(canvas);
     this.input.onFirstInput = () => this.onPlayerInput();
     this.stack.onLand = (l, i) => this.onLand(l, i);
+    this.stack.fx = this.particles;
 
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('keydown', (e) => this.onKey(e));
@@ -172,6 +180,9 @@ export class Game {
     this.stackHidden = false;
     this.d = 0; this.x = 0; this.targetX = 0; this.vx = 0;
     this.combo = 0; this.comboTimer = 0;
+    this.hitStop = 0; this.hintTimer = 0; this.kioskPunch = 10;
+    this.kickX = this.kickY = this.kickVX = this.kickVY = 0;
+    if (this.kiosk) this.kiosk.scale.setScalar(1);
     this.particles.clear();
     this.box.visible = false;
     this.result = null;
@@ -214,7 +225,7 @@ export class Game {
       this.state = 'running';
       this.platform.gameplayStart();
       const tut = this.levelIndex === 0;
-      if (tut) setTimeout(() => this.ui.showHint(false), 1600);
+      if (tut) this.hintTimer = FEEL.tutorialHintTime;
       else this.ui.showHint(false);
     }
   }
@@ -272,6 +283,12 @@ export class Game {
   };
 
   private update(dt: number): void {
+    if (this.hitStop > 0) {
+      // frozen frame: only the camera kick/shake keeps moving
+      this.hitStop -= dt;
+      this.updateCamera(dt);
+      return;
+    }
     const P = BALANCE.player;
     const lim = BALANCE.track.playerLimit;
     let delta = this.input.consume(dt);
@@ -299,6 +316,10 @@ export class Game {
     }
     this.comboTimer -= dt;
     if (this.comboTimer <= 0) this.combo = 0;
+    if (this.hintTimer > 0 && this.state === 'running') {
+      this.hintTimer -= dt;
+      if (this.hintTimer <= 0) this.ui.showHint(false);
+    }
     this.stack.base.set(this.x, 0, -this.d);
     this.plate.position.copy(this.stack.base);
     this.plate.rotation.z = -this.vx * 0.012;
@@ -309,6 +330,11 @@ export class Game {
     if (this.kiosk) {
       const big = this.kiosk.getObjectByName('bigBurger');
       if (big) big.rotation.y += dt * 0.8;
+      if (this.kioskPunch < 1) {
+        this.kioskPunch += dt;
+        const t = this.kioskPunch;
+        this.kiosk.scale.setScalar(t < 1 ? 1 + 0.1 * Math.exp(-t * 6) * Math.sin(t * 26) : 1);
+      }
     }
     this.updateCamera(dt);
     this.valueTimer -= dt;
@@ -435,12 +461,27 @@ export class Game {
     this.audio.play('land');
     const p = this.stack.layerWorldPos(index, tmpV);
     const big = this.combo >= 5;
-    this.particles.burst(p.x, p.y + l.h, p.z, KIND_COLOR[l.kind], big ? 7 : 4, 2.2, 0.06);
+    // crumbs/dust sized by the ingredient's weight
+    const w = INGREDIENTS[l.kind].height;
+    const y = p.y + w * 0.5;
+    this.particles.crumbs(p.x, y, p.z, KIND_COLOR[l.kind], 3 + Math.round(w * 14) + (big ? 2 : 0), 1.8 + w * 4, 0.04 + w * 0.06);
+    if (w >= 0.1) this.particles.dust(p.x, y, p.z, '#fff4e0', 4 + Math.round(w * 8), 0.55, 0.07 + w * 0.2);
     if (big) this.particles.sparkle(p.x, p.y + l.h, p.z, UP_COLORS[this.combo % 3], 5, 2.5);
     if (l.kind === 'bunTop' && this.state === 'finishing') {
-      this.particles.sparkle(p.x, p.y + 0.5, p.z, '#fff3a0', 26, 5);
+      // the "ding": ring + fountain of sparkles, warm screen glow, a tiny freeze and a downward kick
+      this.particles.ring(p.x, p.y + 0.4, p.z, '#fff3a0', 22, 5.5, 0.1);
+      this.particles.sparkle(p.x, p.y + 0.6, p.z, '#fff3a0', 26, 5);
+      this.particles.dust(p.x, p.y + 0.2, p.z, '#fff4e0', 10, 0.8, 0.16);
+      this.ui.flash('#fff2b0', 0.4);
+      this.hitStop = Math.max(this.hitStop, FEEL.hit.stopFinish);
+      this.kick(0, -1.4);
       this.audio.play('recipe');
     }
+  }
+
+  private kick(x: number, y: number): void {
+    this.kickVX += x;
+    this.kickVY += y;
   }
 
   private stackFloat(text: string, color: string, size = 26): void {
@@ -456,8 +497,11 @@ export class Game {
       case 'hotgrill': {
         const r = this.stack.cookAll(s.type === 'hotgrill');
         this.audio.play('sizzle');
-        for (let i = 0; i < 8; i++) this.particles.puff(this.x, 0.3 + Math.random() * top.y, -this.d, '#f0ebe6', 1, 0.3);
+        // the tower itself steams/sizzles layer by layer (Stack reveal sweep); here the grill flares up
+        for (let i = 0; i < 4; i++) this.particles.puff(this.x, 0.3 + Math.random() * 0.6, -this.d, '#f0ebe6', 1, 0.3);
         this.particles.sparkle(this.x, 0.4, -this.d, '#ff9a2a', 14, 3);
+        this.particles.grease(this.x, 0.35, -this.d, s.type === 'hotgrill' ? '#ff5a1a' : '#ffb347', 10, 3.5, 0.8);
+        if (r.burnt) this.particles.darkSmoke(this.x, 0.5, -this.d, 4, 0.25, 0.8);
         if (r.burnt) this.stackFloat(`BURNT x${r.burnt}!`, '#ff5a3a');
         else if (r.cooked) this.stackFloat(`COOKED x${r.cooked}!`, '#ffcf6a');
         if (r.burnt) this.audio.play('gateBad');
@@ -497,11 +541,18 @@ export class Game {
     const info = Props.gateInfo(g.effect);
     const good = info.good;
     this.audio.play(good ? 'gateGood' : 'gateBad');
+    this.world.flashGate(g);
     this.particles.sparkle(this.x, 1.5, -this.d, good ? '#5dff7a' : '#ff5a4a', 22, 4);
+    this.particles.ring(this.x, 0.6, -this.d, good ? '#7dff96' : '#ff6a5a', 16, 4.5);
+    if (!good) this.ui.flash('#ff3b30', 0.45);
     this.stackFloat(info.label, good ? '#5dff7a' : '#ff6a5a', 34);
     const e: GateEffect = g.effect;
     let stagger = 0;
-    const fly = (k: Kind, c: CookState) => { if (this.stack.fly(k, c, from, stagger)) stagger += BALANCE.stack.gateStagger; };
+    // items pop out of different spots on the gate panel and arc onto the stack
+    const fly = (k: Kind, c: CookState) => {
+      from.set(g.x + (Math.random() - 0.5) * (g.w - 0.9), 1.3 + Math.random() * 1.5, -g.d);
+      if (this.stack.fly(k, c, from, stagger)) stagger += BALANCE.stack.gateStagger;
+    };
     if (e === 'add5') {
       const mix: Array<[Kind, CookState]> = [['patty', 1], ['cheese', 0], ['lettuce', 0], ['tomato', 0], ['cheese', 0]];
       for (let i = 0; i < G.addCount; i++) fly(...mix[i % mix.length]);
@@ -517,24 +568,34 @@ export class Game {
     } else if (e === 'valueUp') {
       this.stack.valueMultiplier += G.valueUp;
     } else if (e === 'lose') {
-      this.stack.loseTop(G.loseCount);
+      if (this.stack.loseTop(G.loseCount, 6, 'pull')) {
+        this.hitStop = Math.max(this.hitStop, FEEL.hit.stopLose);
+        this.kick(0, 1.6);
+      }
       this.shake = 0.25;
     } else if (e === 'valueDown') {
       this.stack.valueMultiplier -= G.valueDown;
     } else if (e === 'burn') {
       this.stack.burnFraction(G.burnFraction);
       this.particles.puff(this.x, 1, -this.d, '#555', 6, 0.4);
+      this.particles.grease(this.x, 0.6, -this.d, '#ff5a1a', 8, 3, 0.7);
     }
     this.valueDirty = true;
   }
 
   private hitKnife(h: Hazard): void {
     h.done = true;
-    const cut = this.stack.cutAbove(BALANCE.obstacles.knifeCutHeight - PLATE_TOP, BALANCE.obstacles.knifeMinCut);
+    const side = this.x >= h.x ? 1 : -1; // layers slide off away from the blade
+    const cut = this.stack.cutAbove(BALANCE.obstacles.knifeCutHeight - PLATE_TOP, BALANCE.obstacles.knifeMinCut, 'slice', side);
     if (!cut) return;
     this.audio.play('slice');
-    this.particles.sparkle(this.x, BALANCE.obstacles.knifeCutHeight, -this.d, '#ffffff', 18, 5);
+    const cy = BALANCE.obstacles.knifeCutHeight;
+    this.particles.sparkle(this.x, cy, -this.d, '#ffffff', 18, 5);
+    this.particles.ring(this.x, cy, -this.d, '#ffffff', 14, 5.5, 0.06);
     this.stackFloat(`-${cut} SLICED!`, '#ff5a4a', 30);
+    this.ui.flash('#ff3b30', 0.4);
+    this.hitStop = Math.max(this.hitStop, FEEL.hit.stopKnife);
+    this.kick(side * 2.4, 0.6);
     this.shake = 0.2;
     this.valueDirty = true;
   }
@@ -544,7 +605,10 @@ export class Game {
     this.audio.play('sizzle');
     this.audio.play('hit');
     this.particles.puff(this.x, 0.5, -this.d, '#4a4a4a', 8, 0.4);
+    this.particles.grease(this.x, 0.3, -this.d, '#ff5a1a', 12, 3.5, 0.8);
     this.stackFloat(n ? `BURNED x${n}!` : 'HOT!', '#ff5a3a');
+    this.ui.flash('#ff7a1a', 0.3);
+    this.kick(0, -0.8);
     this.shake = 0.15;
     this.valueDirty = true;
   }
@@ -555,6 +619,9 @@ export class Game {
     this.particles.burst(h.x, 0.5, -h.d, '#8fbf3a', 14, 3, 0.1);
     this.particles.puff(h.x, 0.8, -h.d, '#9ccc3a', 5, 0.35);
     this.stackFloat(`SPOILED x${n}!`, '#9ccc3a');
+    this.ui.flash('#8fd13a', 0.35);
+    this.hitStop = Math.max(this.hitStop, FEEL.hit.stopSpoiled);
+    this.kick(0, -0.8);
     this.shake = 0.12;
     this.valueDirty = true;
   }
@@ -564,11 +631,15 @@ export class Game {
     if (ramY >= top) return; // passed under safely (keep checking while overlapping)
     h.done = true;
     const slam = ramY < 1.3;
-    const n = slam ? this.stack.loseTop(Math.max(BALANCE.obstacles.pressLayers, this.countAbove(ramY)), 10)
-      : this.stack.cutAbove(ramY - PLATE_TOP, 1);
+    const n = slam ? this.stack.loseTop(Math.max(BALANCE.obstacles.pressLayers, this.countAbove(ramY)), 10, 'crush')
+      : this.stack.cutAbove(ramY - PLATE_TOP, 1, 'crush');
     this.audio.play('press');
     this.particles.burst(this.x, Math.max(0.5, ramY), -this.d, '#ffffff', 10, 4, 0.07);
+    this.particles.dust(this.x, Math.max(0.3, ramY - 0.2), -this.d, '#f4efe8', 12, 0.9, 0.18);
     this.stackFloat(`-${n} CRUSHED!`, '#ff5a4a', 30);
+    this.ui.flash('#ff3b30', 0.5);
+    this.hitStop = Math.max(this.hitStop, FEEL.hit.stopPress);
+    this.kick(0, -3.2);
     this.shake = 0.3;
     this.valueDirty = true;
   }
@@ -581,7 +652,7 @@ export class Game {
     this.state = 'finishing';
     this.platform.gameplayStop();
     this.finishT = 0;
-    this.finishFlags = { bun: false, box: false, boxed: false, sold: false, results: false };
+    this.finishFlags = { bun: false, box: false, boxed: false, lid: false, sold: false, results: false };
     this.finishFrom = { d: this.d, x: this.x };
     this.ui.setHudVisible(false);
   }
@@ -602,7 +673,7 @@ export class Game {
       this.finishFlags.bun = true;
       this.audio.play('whoosh');
       const top = this.stack.topWorld(tmpV);
-      this.stack.fly('bunTop', 0, tmpV2.set(top.x, top.y + 4, top.z));
+      this.stack.fly('bunTop', 0, tmpV2.set(top.x, top.y + 4, top.z), 0, true);
     }
     const H = this.stack.height;
     if (!this.finishFlags.box && this.finishFlags.bun && this.stack.flyerCount === 0 && t > 1.7) {
@@ -626,21 +697,35 @@ export class Game {
           this.finishFlags.boxed = true;
           this.audio.play('land');
           this.particles.burst(this.x, 0.2, -this.d, '#ffb648', 14, 3, 0.1);
+          this.particles.dust(this.x, 0.15, -this.d, '#fff4e0', 12, 1.3, 0.2);
+          this.kick(0, -1.6);
           this.shake = 0.15;
         }
         this.box.position.y = 0;
-        const q = (bt - 0.45) / 0.3;
-        lid.rotation.x = -2.0 * (1 - q * q);
+        // landing squash of the box, lid slams shut with a small overshoot
+        const bq = bt - 0.45;
+        const sqz = 0.14 * Math.exp(-bq * 14) * Math.cos(bq * 40);
+        this.box.scale.set(bw * (1 + sqz * 0.5), bh * (1 - sqz), bw * (1 + sqz * 0.5));
+        const q = bq / 0.3;
+        lid.rotation.x = -2.0 * (1 - easeOutBack(q));
         this.stackHidden = bt > 0.5;
       } else if (bt < 1.4) {
         this.stackHidden = true;
         lid.rotation.x = 0;
+        if (!this.finishFlags.lid) {
+          // boxed! a small confetti pop from the closed lid
+          this.finishFlags.lid = true;
+          const cy = Math.min(bh + 0.2, 3.5); // keep it in view even for very tall boxes
+          this.particles.confettiBurst(this.x, cy, -this.d + bw * 0.5, 26, 5);
+          this.particles.sparkle(this.x, cy, -this.d + bw * 0.5, '#fff3a0', 14, 4);
+        }
         const q = (bt - 0.75) / 0.65;
-        const s = 1 - q * 0.75;
+        const e = easeInOutCubic(q);
+        const s = 1 - e * 0.75;
         const kz = -(F + 19);
         this.box.scale.set(bw * s, bh * s, bw * s);
-        this.box.position.set(this.x * (1 - q), Math.sin(q * Math.PI) * 4 + q * 1.6, -this.d + (kz + this.d) * q);
-        this.box.rotation.y = q * Math.PI * 2;
+        this.box.position.set(this.x * (1 - e), Math.sin(q * Math.PI) * 4 + e * 1.6, -this.d + (kz + this.d) * e);
+        this.box.rotation.y = e * Math.PI * 2;
       } else {
         this.finishFlags.sold = true;
         this.box.visible = false;
@@ -649,6 +734,8 @@ export class Game {
         this.platform.happyTime();
         const kp = tmpV.set(0, 2.5, -(F + 19));
         this.particles.sparkle(kp.x, kp.y, kp.z, '#ffe066', 40, 7);
+        this.particles.confettiBurst(kp.x, kp.y + 1, kp.z + 1.5, 60, 7);
+        this.kioskPunch = 0;
         for (let i = 0; i < 30; i++) {
           const a = Math.random() * Math.PI * 2;
           this.particles.solid.emit({ x: kp.x, y: kp.y, z: kp.z + 1, vx: Math.cos(a) * 4, vy: 5 + Math.random() * 5, vz: Math.sin(a) * 2 + 2, size: 0.14, color: i % 3 ? '#ffcf1f' : '#ff6a3a', life: 1.4, gravity: 12 });
@@ -699,7 +786,8 @@ export class Game {
   private showResults(): void {
     this.state = 'results';
     const r = this.result!;
-    this.ui.setMoney(this.save.data.money - r.total);
+    this.ui.holdMoney(r.total); // credited coin by coin as they reach the counter
+    this.ui.setMoney(this.save.data.money);
     this.ui.showResults({
       data: { rows: r.rows, total: r.total },
       money: () => this.save.data.money,
@@ -716,10 +804,7 @@ export class Game {
       onNext: () => this.nextLevel(),
       onTotalShown: (x, y) => {
         const coins = Math.min(14, 4 + Math.floor(r.total / 40));
-        const per = r.total / coins;
-        let given = 0;
-        this.ui.flyCoins(x, y, coins, per, () => { given++; this.audio.play('coin'); }, () => this.ui.setMoney(this.save.data.money));
-        void given;
+        this.ui.flyCoins(x, y, coins, r.total, () => this.audio.play('coin'), () => this.ui.setMoney(this.save.data.money));
       },
     });
   }
@@ -802,7 +887,16 @@ export class Game {
       this.camera.position.x += (Math.random() - 0.5) * s;
       this.camera.position.y += (Math.random() - 0.5) * s;
     }
-    this.camera.lookAt(this.camLook);
+    // directional kick: damped spring, shifts both eye and (half) target so the frame "punches"
+    const K = FEEL.hit;
+    this.kickVX += (-this.kickX * K.kickStiffness - this.kickVX * K.kickDamping) * dt;
+    this.kickVY += (-this.kickY * K.kickStiffness - this.kickVY * K.kickDamping) * dt;
+    this.kickX += this.kickVX * dt;
+    this.kickY += this.kickVY * dt;
+    this.camera.position.x += this.kickX;
+    this.camera.position.y += this.kickY;
+    tmpV3.set(this.camLook.x + this.kickX * 0.5, this.camLook.y + this.kickY * 0.5, this.camLook.z);
+    this.camera.lookAt(tmpV3);
     // shadow frustum follows the burger and grows with it
     const H = this.stack.height;
     const ext = 10 + H * 0.6;

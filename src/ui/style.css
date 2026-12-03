@@ -95,7 +95,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 .actions { display: flex; gap: 10px; justify-content: center; margin-top: 12px; }
 .actions .btn { font-size: 22px; padding: 14px 34px; }
 .menu-list { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
-.flycoin { position: absolute; left: 0; top: 0; z-index: 5; }
+.flycoin { position: absolute; left: 0; top: 0; z-index: 5; will-change: transform; }
+.vignette { position: absolute; inset: 0; opacity: 0; pointer-events: none; --vc: #ff3b30;
+  background: radial-gradient(ellipse at center, transparent 55%, var(--vc) 140%); }
 .tip { font-size: 13px; color: #8a6a4a; font-weight: 700; margin-top: 4px; }
 
 @media (max-height: 520px) and (orientation: landscape) {

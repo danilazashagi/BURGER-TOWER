@@ -1,15 +1,27 @@
 // The burger tower: layer data, fly-in animation, procedural sway/squash,
 // losing layers as debris, cooking transforms, value & recipe evaluation.
+//
+// Gameplay state (kind/cook/melt/sauce/spoiled/charred, y/h, height) changes instantly.
+// Everything under "visual" (shown* states, fx/spread timers, ripple, flyer paths, debris)
+// only drives rendering and particles and never feeds back into gameplay.
 
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
+import { FEEL, KIND_FX_COLOR } from '../config/feel';
 import {
   INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, variantFor,
   type CookState, type Kind, type Variant,
 } from '../config/ingredients';
 import { RECIPES, type RecipeToken } from '../config/recipes';
 import type { IngredientRenderer } from '../render/IngredientRenderer';
+import type { Particles } from '../render/Particles';
 import { PLATE_TOP } from '../render/IngredientModels';
+
+/** Visual transformation kinds (reveal effects). */
+const Fx = { None: 0, Cook: 1, Burn: 2, Spoil: 3, Quality: 4 } as const;
+type FxKind = (typeof Fx)[keyof typeof Fx];
+
+export type DebrisStyle = 'pop' | 'slice' | 'crush' | 'pull';
 
 export interface Layer {
   kind: Kind;
@@ -27,20 +39,33 @@ export interface Layer {
   /** Flash timer for cook/melt transitions. */
   flash: number;
   flashColor: THREE.Color;
+  // ---- visual only
+  shownCook: CookState;
+  shownSpoiled: boolean;
+  shownCharred: boolean;
+  /** Time since the last transformation was revealed (negative = waiting in the sweep). */
+  fxT: number;
+  fxKind: FxKind;
+  /** Spread timers for melted cheese / sauce (negative = waiting in the sweep). */
+  meltT: number;
+  sauceT: number;
 }
 
 interface Flyer {
   kind: Kind; cook: CookState;
   from: THREE.Vector3;
+  /** Last rendered world position (for trails). */
+  pos: THREE.Vector3;
   t: number; dur: number; delay: number;
   rotY: number; spin: number;
+  drop: boolean;
 }
 
 interface Debris {
   variant: Variant;
   pos: THREE.Vector3; vel: THREE.Vector3;
   rot: THREE.Euler; rotVel: THREE.Vector3;
-  life: number; tint: THREE.Color;
+  life: number; tint: THREE.Color; bounces: number; crumb: string;
 }
 
 export interface RecipeResult { counts: Record<string, number>; bonus: number }
@@ -54,41 +79,62 @@ const tmpC = new THREE.Color();
 const WHITE = new THREE.Color(1, 1, 1);
 const SPOILED_TINT = new THREE.Color(0.62, 0.95, 0.45);
 const CHAR_TINT = new THREE.Color(0.28, 0.24, 0.22);
+const TRAIL = new THREE.Color('#fff3c4');
+
+const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const easeOutBack = (k: number) => { const c = 1.9; const u = k - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
 
 export class Stack {
   layers: Layer[] = [];
   private flyers: Flyer[] = [];
+  private flyerPool: Flyer[] = [];
   private debris: Debris[] = [];
+  private debrisPool: Debris[] = [];
   private pool: Layer[] = [];
   /** Base position of the plate (world). */
   readonly base = new THREE.Vector3();
   /** Sway state: lateral displacement of the top per unit height. */
   private sway = 0;
   private swayVel = 0;
+  /** Lagging upper-tower sway (heavier, underdamped). */
+  private sway2 = 0;
+  private sway2Vel = 0;
   private squash = 0;
   private squashVel = 0;
   private time = 0;
+  /** Landing ripple: time since the last landing and its strength. */
+  private landT = 10;
+  private landAmp = 0;
+  /** Visual top of the tower (stack space, with squash/ripple), from the last render. */
+  private visTop = 0;
+  /** Particle density for the current transformation sweep (fewer per layer on huge towers). */
+  private fxDensity = 1;
   height = 0;
   /** Smoothed height used by camera (includes in-flight items). */
   pendingHeight = 0;
   valueMultiplier = 0; // from gates (additive %)
   saucePasses = 0;
   onLand: ((layer: Layer, index: number) => void) | null = null;
+  /** Optional particle sink for visual effects (set by Game). */
+  fx: Particles | null = null;
   /** True while the finish sequence holds the stack still. */
   frozen = false;
-  topBunDrop = -1; // >=0 while the finish top bun is dropping (0..1)
 
   reset(): void {
     for (const l of this.layers) this.pool.push(l);
     this.layers.length = 0;
+    for (const f of this.flyers) this.flyerPool.push(f);
     this.flyers.length = 0;
+    for (const d of this.debris) this.debrisPool.push(d);
     this.debris.length = 0;
     this.sway = this.swayVel = this.squash = this.squashVel = 0;
+    this.sway2 = this.sway2Vel = 0;
+    this.landT = 10; this.landAmp = 0;
     this.valueMultiplier = 0;
     this.saucePasses = 0;
     this.frozen = false;
-    this.topBunDrop = -1;
     this.addLayer('bunBottom', 0);
+    this.visTop = this.height;
   }
 
   private makeLayer(kind: Kind, cook: CookState): Layer {
@@ -96,6 +142,8 @@ export class Stack {
     l.kind = kind; l.cook = cook; l.melt = false; l.sauce = false; l.spoiled = false; l.charred = false;
     l.rotY = kind === 'bunBottom' || kind === 'bunTop' ? 0 : Math.random() * Math.PI * 2;
     l.age = 10; l.flash = 0; l.y = 0; l.h = INGREDIENTS[kind].height;
+    l.shownCook = cook; l.shownSpoiled = false; l.shownCharred = false;
+    l.fxT = 10; l.fxKind = Fx.None; l.meltT = 10; l.sauceT = 10;
     return l;
   }
 
@@ -112,13 +160,15 @@ export class Stack {
     return this.layers.length + this.flyers.length < BALANCE.stack.maxLayers;
   }
 
-  /** Launches an ingredient from a world position toward the top of the stack. */
-  fly(kind: Kind, cook: CookState, from: THREE.Vector3, delay = 0): boolean {
+  /** Launches an ingredient from a world position toward the top of the stack. `drop` = straight fall (finish bun). */
+  fly(kind: Kind, cook: CookState, from: THREE.Vector3, delay = 0, drop = false): boolean {
     if (!this.canAdd) return false;
-    this.flyers.push({
-      kind, cook, from: from.clone(), t: 0, dur: BALANCE.stack.flyDuration, delay,
-      rotY: Math.random() * Math.PI * 2, spin: (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 4),
-    });
+    const f = this.flyerPool.pop() ?? ({ from: new THREE.Vector3(), pos: new THREE.Vector3() } as Flyer);
+    f.kind = kind; f.cook = cook; f.from.copy(from); f.pos.copy(from);
+    f.t = 0; f.dur = BALANCE.stack.flyDuration; f.delay = delay; f.drop = drop;
+    f.rotY = drop ? 0 : Math.random() * Math.PI * 2;
+    f.spin = drop ? 0 : (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 4);
+    this.flyers.push(f);
     return true;
   }
 
@@ -132,21 +182,14 @@ export class Stack {
     this.height = y;
   }
 
-  /** Height the next flyer will land at (stack + earlier flyers). */
-  private flyerTargetY(index: number): number {
-    let y = this.height;
-    for (let i = 0; i < index; i++) y += INGREDIENTS[this.flyers[i].kind].height;
-    return y;
-  }
-
   // ------------------------------------------------------------ mutations
   /** Removes the top n layers (never the bottom bun). Returns removed count. */
-  loseTop(n: number, burst = 6): number {
+  loseTop(n: number, burst = 6, style: DebrisStyle = 'pop', side = 0): number {
     let removed = 0;
     while (removed < n && this.layers.length > 1) {
       const l = this.layers[this.layers.length - 1];
       if (l.kind === 'bunBottom') break;
-      this.spawnDebris(l, this.layers.length - 1, burst);
+      this.spawnDebris(l, this.layers.length - 1, burst, style, side, removed);
       this.layers.pop();
       this.pool.push(l);
       removed++;
@@ -156,35 +199,87 @@ export class Stack {
   }
 
   /** Removes every layer whose bottom is at or above `y` (stack space). */
-  cutAbove(y: number, minCut: number): number {
+  cutAbove(y: number, minCut: number, style: DebrisStyle = 'pop', side = 0): number {
     let count = 0;
     for (let i = this.layers.length - 1; i > 0; i--) {
       if (this.layers[i].y + this.layers[i].h * 0.5 > y) count++;
       else break;
     }
     if (count === 0) return 0;
-    return this.loseTop(Math.max(count, Math.min(minCut, this.layers.length - 1)), 9);
+    return this.loseTop(Math.max(count, Math.min(minCut, this.layers.length - 1)), 9, style, side);
   }
 
-  private spawnDebris(l: Layer, index: number, strength: number): void {
+  private takeDebris(): Debris {
+    return this.debrisPool.pop() ?? {
+      variant: 'pattyRaw', pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+      rot: new THREE.Euler(), rotVel: new THREE.Vector3(), life: 0, tint: new THREE.Color(), bounces: 0, crumb: '#fff',
+    };
+  }
+
+  private spawnDebris(l: Layer, index: number, strength: number, style: DebrisStyle, sideIn: number, order: number): void {
     const p = this.layerWorldPos(index, tmpP);
-    const side = Math.random() < 0.5 ? -1 : 1;
-    this.debris.push({
-      variant: variantFor(l.kind, l.cook),
-      pos: p.clone(),
-      vel: new THREE.Vector3(side * (2 + Math.random() * strength * 0.5), 3 + Math.random() * 3, 2 + Math.random() * 3),
-      rot: new THREE.Euler(0, l.rotY, 0),
-      rotVel: new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 12),
-      life: 1.2,
-      tint: (l.spoiled ? SPOILED_TINT : l.charred ? CHAR_TINT : WHITE).clone(),
-    });
-    if (l.melt) {
-      this.debris.push({
-        variant: 'melt', pos: p.clone().add(new THREE.Vector3(0, INGREDIENTS[l.kind].height, 0)),
-        vel: new THREE.Vector3(side * 3, 4, 2), rot: new THREE.Euler(0, l.rotY, 0),
-        rotVel: new THREE.Vector3(5, 1, 5), life: 1.2, tint: WHITE.clone(),
-      });
+    const side = sideIn !== 0 ? Math.sign(sideIn) : Math.random() < 0.5 ? -1 : 1;
+    const r = Math.random;
+    const d = this.takeDebris();
+    d.variant = variantFor(l.kind, l.shownCook);
+    d.pos.copy(p);
+    d.rot.set(0, l.rotY, 0);
+    d.life = FEEL.debris.life;
+    d.bounces = 0;
+    d.crumb = KIND_FX_COLOR[l.kind];
+    d.tint.copy(l.shownSpoiled ? SPOILED_TINT : l.shownCharred ? CHAR_TINT : WHITE);
+    const k = 1 + Math.min(6, order) * 0.08; // upper layers fly a bit further
+    switch (style) {
+      case 'slice': // knife: slides off sideways, spinning flat, then tumbles
+        d.vel.set(side * (3.2 + r() * 2.2) * k, 1.6 + r() * 1.8, (r() - 0.5) * 2.2);
+        d.rotVel.set((r() - 0.5) * 3, side * (7 + r() * 7), -side * (3 + r() * 4));
+        break;
+      case 'crush': { // press: squirts out radially
+        const a = r() * Math.PI * 2;
+        const sp = (3.5 + r() * 3) * k;
+        d.vel.set(Math.cos(a) * sp, 2.2 + r() * 2.5, Math.sin(a) * sp * 0.3 - 1.2); // biased away from the camera
+        d.rotVel.set((r() - 0.5) * 16, (r() - 0.5) * 8, (r() - 0.5) * 16);
+        break;
+      }
+      case 'pull': // bad gate: yanked up and away, spinning
+        d.vel.set(side * (1.4 + r() * 2.2), (6 + r() * 3) * k, -1.2 - r() * 2.2);
+        d.rotVel.set((r() - 0.5) * 18, (r() - 0.5) * 10, (r() - 0.5) * 18);
+        break;
+      default:
+        d.vel.set(side * (2 + r() * strength * 0.5), 3 + r() * 3, 2 + r() * 3);
+        d.rotVel.set((r() - 0.5) * 12, (r() - 0.5) * 6, (r() - 0.5) * 12);
     }
+    this.debris.push(d);
+    this.fx?.crumbs(p.x, p.y + l.h * 0.5, p.z, KIND_FX_COLOR[l.kind], 4, 2.6, 0.05);
+    if (l.melt) {
+      const m = this.takeDebris();
+      m.variant = 'melt';
+      m.pos.copy(p); m.pos.y += INGREDIENTS[l.kind].height;
+      m.vel.copy(d.vel).multiplyScalar(1.1); m.vel.y += 0.6;
+      m.rot.set(0, l.rotY, 0);
+      m.rotVel.set(5, 1, 5);
+      m.life = FEEL.debris.life; m.bounces = 0; m.crumb = '#ffd23f';
+      m.tint.copy(WHITE);
+      this.debris.push(m);
+    }
+  }
+
+  /** Sweep delay so transformations ripple through the tower (bottom -> top by default). */
+  private sweepDelay(index: number, fromTop = false): number {
+    const n = this.layers.length;
+    const total = Math.min(FEEL.fx.sweepMax, n * FEEL.fx.sweepPerLayer);
+    const f = n > 1 ? index / (n - 1) : 0;
+    return (fromTop ? 1 - f : f) * total;
+  }
+
+  private startFx(l: Layer, kind: FxKind, color: string, delay: number): void {
+    l.fxT = -delay;
+    l.fxKind = kind;
+    l.flashColor.set(color);
+  }
+
+  private setDensity(count: number): void {
+    this.fxDensity = Math.max(0.3, Math.min(1, 14 / Math.max(1, count)));
   }
 
   cookAll(hot: boolean): { cooked: number; burnt: number; indices: number[] } {
@@ -192,9 +287,10 @@ export class Stack {
     const indices: number[] = [];
     this.layers.forEach((l, i) => {
       if (l.kind !== 'patty' || l.spoiled) return;
-      if (l.cook === 0) { l.cook = 1; cooked++; indices.push(i); this.flashLayer(l, '#ffb35a', i); }
-      else if (l.cook === 1 && hot) { l.cook = 2; burnt++; indices.push(i); this.flashLayer(l, '#ff4010', i); }
+      if (l.cook === 0) { l.cook = 1; cooked++; indices.push(i); this.startFx(l, Fx.Cook, '#ffb35a', this.sweepDelay(i)); }
+      else if (l.cook === 1 && hot) { l.cook = 2; burnt++; indices.push(i); this.startFx(l, Fx.Burn, '#ff4010', this.sweepDelay(i)); }
     });
+    this.setDensity(indices.length);
     return { cooked, burnt, indices };
   }
 
@@ -212,9 +308,10 @@ export class Stack {
         if (l.charred) continue;
         l.charred = true;
       }
-      this.flashLayer(l, '#ff3a10', i);
+      this.startFx(l, Fx.Burn, '#ff3a10', done * 0.06);
       done++;
     }
+    this.setDensity(done);
     return done;
   }
 
@@ -224,8 +321,9 @@ export class Stack {
     let done = 0;
     for (let i = this.layers.length - 1; i >= 0 && done < n; i--) {
       const l = this.layers[i];
-      if (l.kind === 'patty' && l.cook !== 2) { l.cook = 2; this.flashLayer(l, '#ff3a10', i); done++; }
+      if (l.kind === 'patty' && l.cook !== 2) { l.cook = 2; this.startFx(l, Fx.Burn, '#ff3a10', this.sweepDelay(i, true)); done++; }
     }
+    this.setDensity(done);
     return done;
   }
 
@@ -235,9 +333,10 @@ export class Stack {
       const l = this.layers[i];
       if (l.spoiled) continue;
       l.spoiled = true;
-      this.flashLayer(l, '#8cff3a', i);
+      this.startFx(l, Fx.Spoil, '#8cff3a', done * 0.07);
       done++;
     }
+    this.setDensity(done);
     return done;
   }
 
@@ -248,16 +347,22 @@ export class Stack {
       let changed = false;
       if (l.kind === 'patty' && l.cook !== 1) { l.cook = 1; changed = true; }
       if (l.spoiled || l.charred) { l.spoiled = false; l.charred = false; changed = true; }
-      if (changed) { n++; this.flashLayer(l, '#fff6a0', i); }
+      if (changed) { n++; this.startFx(l, Fx.Quality, '#fff6a0', this.sweepDelay(i)); }
     });
+    this.setDensity(n);
     return n;
   }
 
   meltCheese(): number {
     let n = 0;
     this.layers.forEach((l, i) => {
-      if (INGREDIENTS[l.kind].meltable && !l.melt && !l.spoiled) { l.melt = true; n++; this.flashLayer(l, '#ffe066', i); }
+      if (INGREDIENTS[l.kind].meltable && !l.melt && !l.spoiled) {
+        l.melt = true; n++;
+        l.meltT = -this.sweepDelay(i);
+        l.flashColor.set('#ffe066');
+      }
     });
+    this.setDensity(n);
     if (n) this.relayout();
     return n;
   }
@@ -265,17 +370,16 @@ export class Stack {
   addSauce(): number {
     let n = 0;
     this.layers.forEach((l, i) => {
-      if (l.kind === 'patty' && !l.sauce) { l.sauce = true; n++; this.flashLayer(l, '#ff6a5a', i); }
+      if (l.kind === 'patty' && !l.sauce) {
+        l.sauce = true; n++;
+        l.sauceT = -this.sweepDelay(i, true);
+        l.flashColor.set('#ff6a5a');
+      }
     });
     if (this.saucePasses < BALANCE.stations.maxSaucePasses) this.saucePasses++;
+    this.setDensity(n);
     if (n) this.relayout();
     return n;
-  }
-
-  private flashLayer(l: Layer, color: string, index: number): void {
-    // stagger so transformations ripple upward through the tower
-    l.flash = 0.45 + index * 0.012;
-    l.flashColor.set(color);
   }
 
   count(pred: (l: Layer) => boolean): number {
@@ -356,23 +460,35 @@ export class Stack {
     const S = BALANCE.stack;
     const landed: Layer[] = [];
     // flyers
+    let trail = FEEL.flight.trailBudget;
     for (let i = 0; i < this.flyers.length; i++) {
       const f = this.flyers[i];
       if (f.delay > 0) { f.delay -= dt; continue; }
       f.t += dt;
+      const ft = f.t / f.dur;
+      if (this.fx && trail > 0 && ft > 0.12 && ft < 0.9 && Math.random() < dt * FEEL.flight.trailRate) {
+        trail--;
+        this.fx.glow.emitRaw(f.pos.x, f.pos.y + 0.1, f.pos.z, (Math.random() - 0.5) * 0.6, 0.3, (Math.random() - 0.5) * 0.6, 0.045, TRAIL, 0.26, 0, 2);
+      }
       if (f.t >= f.dur && i === 0) {
         this.flyers.shift();
+        this.flyerPool.push(f);
         i--;
         const l = this.addLayer(f.kind, f.cook);
         if (l) {
           l.rotY = f.rotY + f.spin * f.dur;
           this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.height / 8)) * 9;
+          const amp = f.drop ? FEEL.land.finishAmp : FEEL.land.rippleAmp * (0.6 + l.h * 2.5);
+          // a new landing restarts the ripple; keep the stronger of the two if one is still ringing
+          this.landAmp = this.landT < 0.15 ? Math.max(this.landAmp, amp) : amp;
+          this.landT = 0;
           landed.push(l);
           this.onLand?.(l, this.layers.length - 1);
         }
       }
     }
-    // sway spring (top displacement per unit height)
+    this.landT += dt;
+    // sway: base lean spring + a softer, underdamped upper section that lags behind (weight)
     if (!this.frozen) {
       const target = -lateralVel * S.swayFromVelocity;
       this.swayVel += ((target - this.sway) * S.swayStiffness - this.swayVel * S.swayDamping) * dt;
@@ -380,25 +496,76 @@ export class Stack {
       const lim = S.swayMaxPerUnit;
       if (this.sway > lim) { this.sway = lim; this.swayVel *= -0.3; }
       if (this.sway < -lim) { this.sway = -lim; this.swayVel *= -0.3; }
+      const W = FEEL.sway;
+      const soft = Math.max(W.lagMinSoft, Math.min(1, W.lagRefHeight / Math.max(1, this.height)));
+      this.sway2Vel += ((this.sway - this.sway2) * S.swayStiffness * W.lagStiffness * soft - this.sway2Vel * W.lagDamping * Math.sqrt(soft)) * dt;
+      this.sway2 += this.sway2Vel * dt;
+      const d2 = this.sway2 - this.sway;
+      if (d2 > lim) { this.sway2 = this.sway + lim; this.sway2Vel *= 0.5; }
+      if (d2 < -lim) { this.sway2 = this.sway - lim; this.sway2Vel *= 0.5; }
     } else {
-      this.sway *= Math.exp(-4 * dt);
+      const k = Math.exp(-4 * dt);
+      this.sway *= k; this.sway2 *= k; this.sway2Vel *= k;
     }
     // squash spring
     this.squashVel += (-this.squash * 260 - this.squashVel * 14) * dt;
     this.squash += this.squashVel * dt;
     this.squash = Math.max(-0.12, Math.min(0.1, this.squash));
-    for (const l of this.layers) {
+    // per-layer timers, transformation reveals, lingering steam/smoke
+    let budget = FEEL.fx.steamBudget;
+    for (let i = 0; i < this.layers.length; i++) {
+      const l = this.layers[i];
       l.age += dt;
       if (l.flash > 0) l.flash = Math.max(0, l.flash - dt);
+      if (l.fxT < 10) {
+        const prev = l.fxT;
+        l.fxT += dt;
+        if (prev < 0 && l.fxT >= 0) this.reveal(l, i);
+        else if (l.fxT > 0 && this.fx && budget > 0) {
+          if (l.fxKind === Fx.Cook && l.fxT < FEEL.fx.steamTime && Math.random() < dt * 5 * this.fxDensity) {
+            budget--;
+            const p = this.layerWorldPos(i, tmpP);
+            this.fx.steam(p.x, p.y + l.h, p.z, 1, 0.14, 0.75);
+          } else if (l.fxKind === Fx.Burn && l.fxT < FEEL.fx.smokeTime && Math.random() < dt * 4 * this.fxDensity) {
+            budget--;
+            const p = this.layerWorldPos(i, tmpP);
+            this.fx.darkSmoke(p.x, p.y + l.h, p.z, 1, 0.16, 0.7);
+          }
+        }
+      }
+      if (l.fxT >= 0) { l.shownCook = l.cook; l.shownSpoiled = l.spoiled; l.shownCharred = l.charred; }
+      if (l.meltT < 10) {
+        const prev = l.meltT;
+        l.meltT += dt;
+        if (prev < 0 && l.meltT >= 0) this.revealSpread(l, i, '#ffc21f', '#ffe066');
+      }
+      if (l.sauceT < 10) {
+        const prev = l.sauceT;
+        l.sauceT += dt;
+        if (prev < 0 && l.sauceT >= 0) this.revealSpread(l, i, '#d9261a', '#ff6a5a');
+      }
     }
     // debris
+    const B = FEEL.debris.bounce;
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.life -= dt;
-      if (d.life <= 0) { this.debris.splice(i, 1); continue; }
+      if (d.life <= 0) {
+        this.debrisPool.push(d);
+        this.debris[i] = this.debris[this.debris.length - 1];
+        this.debris.pop();
+        continue;
+      }
       d.vel.y -= 22 * dt;
       d.pos.addScaledVector(d.vel, dt);
-      if (d.pos.y < 0.1 && Math.abs(d.pos.x) < 3.6) { d.pos.y = 0.1; d.vel.y *= -0.35; d.vel.x *= 0.7; d.vel.z *= 0.7; }
+      if (d.pos.y < 0.1 && d.vel.y < 0 && Math.abs(d.pos.x) < 3.6) {
+        d.pos.y = 0.1;
+        if (d.bounces < 1 && d.vel.y < -3) this.fx?.crumbs(d.pos.x, 0.12, d.pos.z, d.crumb, 3, 1.8, 0.045);
+        d.bounces++;
+        d.vel.y = d.vel.y < -1.2 ? d.vel.y * -B : 0;
+        d.vel.x *= 0.7; d.vel.z *= 0.7;
+        d.rotVel.multiplyScalar(0.6);
+      }
       d.rot.x += d.rotVel.x * dt; d.rot.y += d.rotVel.y * dt; d.rot.z += d.rotVel.z * dt;
     }
     let pend = this.height;
@@ -407,15 +574,54 @@ export class Stack {
     return landed;
   }
 
+  /** A layer's transformation becomes visible: switch look, flash, sizzle particles. */
+  private reveal(l: Layer, i: number): void {
+    l.flash = 0.45;
+    const fx = this.fx;
+    if (!fx) return;
+    const p = this.layerWorldPos(i, tmpP);
+    const y = p.y + l.h * 0.6;
+    const dens = this.fxDensity;
+    switch (l.fxKind) {
+      case Fx.Cook:
+        if (Math.random() < dens) fx.steam(p.x, y, p.z, 2, 0.15, 0.8);
+        if (Math.random() < dens) fx.grease(p.x, y, p.z, '#ffc25a', 4, 2.6, 0.75);
+        break;
+      case Fx.Burn:
+        if (Math.random() < dens) fx.darkSmoke(p.x, y, p.z, 2, 0.2, 0.7);
+        if (Math.random() < dens) fx.grease(p.x, y, p.z, '#ff5a1a', 5, 3, 0.75);
+        break;
+      case Fx.Spoil:
+        fx.puff(p.x, y, p.z, '#9ccc3a', 1, 0.22);
+        fx.crumbs(p.x, y, p.z, '#8fbf3a', 3, 1.6, 0.05);
+        break;
+      case Fx.Quality:
+        if (Math.random() < dens) fx.sparkle(p.x, y, p.z, '#fff6a0', 4, 2.2);
+        break;
+    }
+  }
+
+  private revealSpread(l: Layer, i: number, drip: string, glint: string): void {
+    l.flash = Math.max(l.flash, 0.3);
+    const fx = this.fx;
+    if (!fx || Math.random() > this.fxDensity) return;
+    const p = this.layerWorldPos(i, tmpP);
+    fx.drips(p.x, p.y + l.h, p.z, drip, 3, 0.78, 0.05);
+    fx.sparkle(p.x, p.y + l.h + 0.05, p.z, glint, 2, 1.5);
+  }
+
   /** Horizontal offset and tilt of the tower at stack-space height y. */
   private bend(y: number, out: { x: number; tilt: number }): void {
     const H = Math.max(1.5, this.height);
-    const idle = Math.sin(this.time * 2.1) * 0.006 * Math.min(1, H / 6);
+    const W = FEEL.sway;
+    const hk = Math.min(1, H / 6);
+    const idle = (Math.sin(this.time * 2.1) + Math.sin(this.time * 1.27 + 1.3) * 0.6) * W.idleAmp * hk;
     const s = this.sway + idle;
+    const lag = (this.sway2 - this.sway) * W.lagWeight * clamp01((H - 2) / (W.lagFullHeight - 2));
     const k = Math.min(1.6, H / 5);
     const n = y / H;
-    out.x = s * H * k * n * n;
-    out.tilt = -Math.atan(s * k * 2 * n);
+    out.x = H * k * (s * n * n + lag * n * n * n);
+    out.tilt = -Math.atan(k * (2 * s * n + 3 * lag * n * n));
   }
 
   private bendOut = { x: 0, tilt: 0 };
@@ -435,53 +641,104 @@ export class Stack {
   // ------------------------------------------------------------ rendering
   render(r: IngredientRenderer): void {
     const sq = 1 - this.squash;
-    const sxz = 1 + this.squash * 0.6;
+    const sxzG = 1 + this.squash * 0.6;
     const baseY = this.base.y + PLATE_TOP;
-    for (let i = 0; i < this.layers.length; i++) {
+    const L = FEEL.land;
+    const fxT = FEEL.fx;
+    const n = this.layers.length;
+    const H = this.height;
+    let yv = 0; // visual (accumulated) bottom of the current layer
+    for (let i = 0; i < n; i++) {
       const l = this.layers[i];
-      this.bend(l.y, this.bendOut);
-      const punch = l.age < 0.25 ? 1 + Math.sin((l.age / 0.25) * Math.PI) * 0.14 : 1;
-      tmpP.set(this.base.x + this.bendOut.x, baseY + l.y * sq, this.base.z);
+      const baseH = INGREDIENTS[l.kind].height;
+      // landing ripple travelling down from the top
+      const depth = Math.max(0, H - l.y - l.h);
+      const rt = this.landT - depth * L.rippleDelayPerUnit;
+      let w = 0;
+      if (rt > 0 && rt < 0.6) w = this.landAmp * Math.exp(-rt * L.rippleDecay - depth * L.rippleFalloff) * Math.sin(rt * L.rippleFreq);
+      // squash & stretch of the freshly landed layer
+      if (l.age < 0.45) w += L.squash * Math.exp(-l.age * L.squashDecay) * Math.cos(l.age * L.squashFreq);
+      // reveal shiver / pulse
+      let jitter = 0, pulse = 0;
+      if (l.fxT >= 0 && l.fxT < fxT.revealTime && l.fxKind !== Fx.None) {
+        const e = 1 - l.fxT / fxT.revealTime;
+        pulse = 0.13 * e * e;
+        jitter = Math.sin(l.fxT * 95 + i) * 0.035 * e * e;
+      }
+      const sy = sq * (1 - w) * (1 + pulse * 0.35);
+      const sxz = sxzG * (1 + w * 0.55) * (1 + pulse);
+      this.bend(yv, this.bendOut);
+      tmpP.set(this.base.x + this.bendOut.x + jitter, baseY + yv, this.base.z);
       tmpQ.setFromEuler(tmpE.set(0, l.rotY, this.bendOut.tilt, 'ZYX'));
-      tmpS.set(sxz * punch, sq * (punch > 1 ? 1 + (punch - 1) * 0.3 : 1), sxz * punch);
+      tmpS.set(sxz, sy, sxz);
       tmpM.compose(tmpP, tmpQ, tmpS);
-      const tint = l.spoiled ? SPOILED_TINT : l.charred ? CHAR_TINT : WHITE;
+      const tint = l.shownSpoiled ? SPOILED_TINT : l.shownCharred ? CHAR_TINT : WHITE;
       tmpC.copy(tint);
       if (l.flash > 0) tmpC.lerp(l.flashColor, Math.min(1, l.flash / 0.25) * 0.8).multiplyScalar(1 + l.flash);
       if (l.age < 0.12) tmpC.multiplyScalar(1 + (0.12 - l.age) * 5);
-      r.push(variantFor(l.kind, l.cook), tmpM, tmpC);
-      const baseH = INGREDIENTS[l.kind].height;
-      if (l.melt) {
-        tmpP.y = baseY + (l.y + baseH) * sq;
+      r.push(variantFor(l.kind, l.shownCook), tmpM, tmpC);
+      let top = baseH;
+      if (l.melt && l.meltT >= 0) {
+        const k = clamp01(l.meltT / fxT.spreadTime);
+        const spread = 0.25 + 0.75 * easeOutBack(k);
+        tmpP.y = baseY + yv + top * sy;
+        tmpS.set(sxz * spread, sy * (0.4 + 0.6 * k), sxz * spread);
         tmpM.compose(tmpP, tmpQ, tmpS);
-        r.push('melt', tmpM, l.spoiled ? SPOILED_TINT : WHITE);
+        r.push('melt', tmpM, l.shownSpoiled ? SPOILED_TINT : WHITE);
+        top += MELT_HEIGHT * k;
       }
-      if (l.sauce) {
-        tmpP.y = baseY + (l.y + baseH + (l.melt ? MELT_HEIGHT : 0)) * sq;
-        tmpQ.setFromEuler(tmpE.set(0, l.rotY * 1.7, this.bendOut.tilt, 'ZYX'));
+      if (l.sauce && l.sauceT >= 0) {
+        const k = clamp01(l.sauceT / fxT.spreadTime);
+        const spread = 0.2 + 0.8 * easeOutBack(k);
+        tmpP.y = baseY + yv + top * sy;
+        tmpQ.setFromEuler(tmpE.set(0, l.rotY * 1.7 + (1 - k) * 1.2, this.bendOut.tilt, 'ZYX'));
+        tmpS.set(sxz * spread, sy * (0.5 + 0.5 * k), sxz * spread);
         tmpM.compose(tmpP, tmpQ, tmpS);
         r.push('sauce', tmpM, WHITE);
+        top += SAUCE_HEIGHT * k;
       }
+      yv += top * sy;
     }
-    // flyers: arc from origin to (moving) top
+    this.visTop = yv;
+    // flyers: launch pop, arc onto the (moving) top, spin settling flat before landing
+    const F = FEEL.flight;
+    let extra = 0;
     for (let i = 0; i < this.flyers.length; i++) {
       const f = this.flyers[i];
+      const ty = this.visTop + extra;
+      extra += INGREDIENTS[f.kind].height;
       if (f.delay > 0) continue;
       const t = Math.min(1, f.t / f.dur);
-      const e = t * t * (3 - 2 * t);
-      const ty = this.flyerTargetY(i);
       this.bend(ty, this.bendOut);
       const tx = this.base.x + this.bendOut.x;
       const tz = this.base.z;
-      const arc = Math.sin(t * Math.PI) * BALANCE.stack.flyArc;
-      tmpP.set(
-        f.from.x + (tx - f.from.x) * e,
-        f.from.y + (baseY + ty - f.from.y) * e + arc,
-        f.from.z + (tz - f.from.z) * e,
-      );
-      tmpQ.setFromEuler(tmpE.set(Math.sin(t * Math.PI) * 0.9, f.rotY + f.spin * f.t, Math.sin(t * Math.PI * 2) * 0.3));
-      const s = 0.85 + 0.15 * e;
-      tmpS.set(s, s, s);
+      const y1 = baseY + ty;
+      let sy = 1, sxz = 1;
+      if (f.drop) {
+        const a = Math.min(1, t * 4);
+        tmpP.set(f.from.x + (tx - f.from.x) * a, f.from.y + (y1 - f.from.y) * t * t, f.from.z + (tz - f.from.z) * a);
+        tmpQ.identity();
+        sy = 1 + 0.16 * t; sxz = 1 - 0.05 * t;
+      } else {
+        const u = 1 - t;
+        const eh = 1 - u * u * Math.sqrt(u); // fast out, gentle in
+        const y0 = f.from.y;
+        const yc = Math.max(y0, y1) + BALANCE.stack.flyArc * F.arcBoost;
+        tmpP.set(
+          f.from.x + (tx - f.from.x) * eh,
+          u * u * y0 + 2 * t * u * yc + t * t * y1,
+          f.from.z + (tz - f.from.z) * eh,
+        );
+        const a = Math.sin(Math.PI * Math.min(1, t / F.settleAt)) * F.tumble;
+        const yaw = f.rotY + f.spin * f.dur * (1 - u * u);
+        tmpQ.setFromEuler(tmpE.set(a, yaw, a * 0.45 * Math.sin(t * 7 + f.rotY)));
+        if (t < F.popTime) { const p = t / F.popTime; sy = 0.7 + 0.5 * p; sxz = 1.18 - 0.22 * p; }
+        else { const p = (t - F.popTime) / (1 - F.popTime); const st = 0.2 * (1 - p) * (1 - p); sy = 1 + st; sxz = 1 - st * 0.4; }
+        const grow = 0.62 + 0.38 * easeOutBack(Math.min(1, t / 0.4));
+        sy *= grow; sxz *= grow;
+      }
+      f.pos.copy(tmpP);
+      tmpS.set(sxz, sy, sxz);
       tmpM.compose(tmpP, tmpQ, tmpS);
       r.push(variantFor(f.kind, f.cook), tmpM);
     }

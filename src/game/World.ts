@@ -7,13 +7,13 @@ import { SEGMENTS, type EntitySpec, type GateEffect, type StationType } from '..
 import { BALANCE } from '../config/balance';
 import { variantFor, type CookState, type Kind } from '../config/ingredients';
 import type { IngredientRenderer } from '../render/IngredientRenderer';
-import type { Particles } from '../render/Particles';
+import { col, type Particles } from '../render/Particles';
 import { Props, applyLift, type PropHandles } from '../render/Props';
 
 export interface Pickup { kind: Kind; cook: CookState; x: number; d: number; taken: boolean; phase: number }
 interface Base { x: number; d: number; done: boolean; props: PropHandles }
 export interface Station extends Base { type: StationType; w: number; len: number; active: number }
-export interface Gate extends Base { effect: GateEffect; w: number; pair?: Gate }
+export interface Gate extends Base { effect: GateEffect; w: number; pair?: Gate; /** Seconds since passed (-1 = not passed). */ flash: number; good: boolean }
 export interface Hazard extends Base { type: 'knife' | 'hotplate' | 'spoiled' | 'press'; w: number; len: number; r: number; phase: number; hitTimer: number }
 export interface Divider { d: number; len: number; props: PropHandles }
 
@@ -34,6 +34,14 @@ const tmpE = new THREE.Euler();
 const tmpP = new THREE.Vector3();
 const tmpS = new THREE.Vector3(1, 1, 1);
 const SPOIL_COLOR = new THREE.Color(1, 1, 1);
+const GATE_FLASH = 0.32;
+const C_EMBER = col('#ff9a2a');
+const C_EMBER_HOT = col('#ff3a10');
+const C_PLATE = col('#ff4a1a');
+const C_PLATE_HAZE = col('#ffd2a0');
+const C_SMOKE = col('#e8e2dc');
+const C_SMOKE_HOT = col('#8a817b');
+const C_SPOIL = col('#9ccc3a');
 
 export function levelDef(index: number): LevelDef {
   return LEVELS[index % LEVELS.length];
@@ -84,9 +92,29 @@ export class World {
   /** Raises the finish arch out of the way during the finish sequence. */
   finishClear = 0;
   private time = 0;
+  private flashGood = new THREE.MeshBasicMaterial({ color: '#7dff96', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  private flashBad = new THREE.MeshBasicMaterial({ color: '#ff5a4a', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
 
   constructor(scene: THREE.Scene, private props: Props, private particles: Particles) {
     scene.add(this.group);
+  }
+
+  /** Passed-gate feedback: the panel flashes and bursts into sparkles. */
+  flashGate(g: Gate): void {
+    const panel = g.props.panel;
+    if (!panel) return;
+    g.flash = 0;
+    panel.userData.mat ??= panel.material;
+    panel.material = g.good ? this.flashGood : this.flashBad;
+    const color = g.good ? '#7dff96' : '#ff6a5a';
+    const h = panel.scale.y;
+    const pr = this.particles;
+    const c = col(color);
+    for (let i = 0; i < 26; i++) {
+      const x = g.x + (Math.random() - 0.5) * (g.w - 0.4);
+      const y = 0.3 + Math.random() * h;
+      pr.glow.emitRaw(x, y, -g.d, (x - g.x) * 1.6, (Math.random() - 0.3) * 2, 1.5 + Math.random() * 2.5, 0.07 + Math.random() * 0.06, c, 0.35 + Math.random() * 0.2, 0, 3.5);
+    }
   }
 
   build(index: number, speedScale = 1): BuiltLevel {
@@ -118,7 +146,7 @@ export class World {
         case 'gate': {
           const h = this.props.gate(s.effect, s.w);
           place(h, s.x, s.d);
-          const g: Gate = { effect: s.effect, x: s.x, d: s.d, w: s.w, done: false, props: h };
+          const g: Gate = { effect: s.effect, x: s.x, d: s.d, w: s.w, done: false, props: h, flash: -1, good: Props.gateInfo(s.effect).good };
           if (lastGate && Math.abs(lastGate.d - s.d) < 0.01) { g.pair = lastGate; lastGate.pair = g; }
           lastGate = g;
           lvl.gates.push(g);
@@ -208,10 +236,17 @@ export class World {
       liftOf(s.props, s.d + s.len * 0.5 + 0.6);
       const dist = s.d - playerD;
       if ((s.type === 'grill' || s.type === 'hotgrill') && dist < 45 && Math.random() < dt * (s.type === 'hotgrill' ? 22 : 12)) {
+        const hot = s.type === 'hotgrill';
         const x = s.x + (Math.random() - 0.5) * (s.w - 0.6);
         const z = -(s.d + Math.random() * s.len);
-        this.particles.glow.emit({ x, y: 0.2, z, vy: 1.5 + Math.random() * 1.5, vx: (Math.random() - 0.5) * 0.5, size: 0.07 + Math.random() * 0.08, color: s.type === 'hotgrill' ? '#ff3a10' : '#ff9a2a', life: 0.5 + Math.random() * 0.4, drag: 1 });
-        if (Math.random() < 0.3) this.particles.puff(x, 0.3, z, '#e8e2dc', 1, 0.25);
+        const pr = this.particles;
+        // rising embers
+        pr.glow.emitRaw(x, 0.2, z, (Math.random() - 0.5) * 0.5, 1.5 + Math.random() * 1.5, 0, 0.07 + Math.random() * 0.08, hot ? C_EMBER_HOT : C_EMBER, 0.5 + Math.random() * 0.4, 0, 1);
+        const r = Math.random();
+        // grease spit: a quick arcing spark
+        if (r < 0.25) pr.glow.emitRaw(x, 0.25, z, (Math.random() - 0.5) * 2.4, 2.5 + Math.random() * 2, (Math.random() - 0.5) * 1.2, 0.035, C_EMBER, 0.35, 12, 0.5);
+        // smoke wisps (darker over the hot grill)
+        else if (r < 0.55) pr.smoke.emitRaw(x, 0.3, z, (Math.random() - 0.5) * 0.3, 1.1 + Math.random() * 0.6, (Math.random() - 0.5) * 0.3, 0.2 + Math.random() * 0.12, hot ? C_SMOKE_HOT : C_SMOKE, 1 + Math.random() * 0.5, -0.3, 1, 1.8, 1);
       }
       if (s.props.stream) {
         s.active = Math.max(0, s.active - dt);
@@ -225,7 +260,18 @@ export class World {
         const m = g.props.panel.material as THREE.MeshBasicMaterial;
         m.opacity = 0.26 + Math.sin(this.time * 4) * 0.06;
       }
-      if (g.done) g.props.group.scale.y = Math.max(0.01, g.props.group.scale.y - dt * 4);
+      if (g.flash >= 0) {
+        g.flash += dt;
+        const k = Math.min(1, g.flash / GATE_FLASH);
+        const panel = g.props.panel;
+        if (panel) {
+          (panel.material as THREE.MeshBasicMaterial).opacity = 0.75 * (1 - k) * (1 - k);
+          panel.scale.x = 1 + 0.18 * Math.sin(k * Math.PI);
+          if (k >= 1) { panel.material = panel.userData.mat as THREE.Material; panel.scale.x = 1; g.flash = -2; }
+        }
+      }
+      // passed gates hold for the flash, then fold away (missed ones fold immediately)
+      if (g.done && (g.flash < 0 || g.flash > GATE_FLASH * 0.6)) g.props.group.scale.y = Math.max(0.01, g.props.group.scale.y - dt * 4);
     }
     for (const h of this.level.hazards) {
       if (!vis(h.d, h.len, h.props.group)) continue;
@@ -239,13 +285,17 @@ export class World {
           (h.props.shadow.material as THREE.MeshBasicMaterial).opacity = 0.1 + k * 0.45;
         }
       }
-      if (h.type === 'hotplate' && Math.random() < dt * 14) {
+      if (h.type === 'hotplate' && Math.random() < dt * 16) {
         const x = h.x + (Math.random() - 0.5) * h.w;
         const z = -(h.d + Math.random() * h.len);
-        this.particles.glow.emit({ x, y: 0.1, z, vy: 1.8, size: 0.08, color: '#ff4a1a', life: 0.6, drag: 0.5 });
+        const r = Math.random();
+        if (r < 0.7) this.particles.glow.emitRaw(x, 0.1, z, 0, 1.8, 0, 0.08, C_PLATE, 0.6, 0, 0.5);
+        // heat shimmer: faint, fast-rising pale streaks
+        else if (r < 0.92) this.particles.glow.emitRaw(x, 0.15, z, 0, 3.2 + Math.random(), 0, 0.05, C_PLATE_HAZE, 0.4, 0, 0.3, 0, 0);
+        else this.particles.smoke.emitRaw(x, 0.2, z, 0, 0.9, 0, 0.16, C_SMOKE_HOT, 0.9, -0.3, 1, 1.6, 1);
       }
       if (h.type === 'spoiled' && !h.done && Math.random() < dt * 5) {
-        this.particles.smoke.emit({ x: h.x + (Math.random() - 0.5) * 0.6, y: 0.6, z: -h.d, vy: 0.8, size: 0.12, color: '#9ccc3a', life: 1.2, grow: 1.5 });
+        this.particles.smoke.emitRaw(h.x + (Math.random() - 0.5) * 0.6, 0.6, -h.d, 0, 0.8, 0, 0.12, C_SPOIL, 1.2, 0, 0, 1.5);
       }
     }
     for (const dv of this.level.dividers) vis(dv.d, dv.len, dv.props.group);

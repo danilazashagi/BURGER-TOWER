@@ -17,7 +17,7 @@ export interface FoodAssets {
   extras: Map<string, THREE.BufferGeometry>;
 }
 
-export const Assets: { food: FoodAssets | null; box: THREE.Object3D | null } = { food: null, box: null };
+export const Assets: { food: FoodAssets | null; box: THREE.Object3D | null; empire: THREE.Object3D | null } = { food: null, box: null, empire: null };
 
 const FLOAT_ATTRS = ['position', 'normal', 'tangent'];
 
@@ -90,4 +90,25 @@ export async function loadAssets(onProgress?: (fraction: number) => void): Promi
   else console.warn('Food models failed to load, using procedural fallback:', food.reason);
   if (box.status === 'fulfilled') Assets.box = box.value;
   else console.warn('Box model failed to load, using procedural fallback:', box.reason);
+}
+
+// ---------------------------------------------------------------- optional, lazy: empire.glb
+// Restaurant Empire models (node contract in docs/ART_DIRECTION.md). Not part of boot: loaded in the
+// background after boot or when the Empire screen first opens. Missing file => null (placeholders).
+let empirePromise: Promise<THREE.Object3D | null> | null = null;
+
+export function loadEmpireAssets(): Promise<THREE.Object3D | null> {
+  if (empirePromise) return empirePromise;
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('procedural')) return (empirePromise = Promise.resolve(null));
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  empirePromise = loader.loadAsync(`${import.meta.env.BASE_URL}models/empire.glb`)
+    .then((gltf) => {
+      Assets.empire = gltf.scene;
+      return gltf.scene as THREE.Object3D;
+    })
+    .catch((e: unknown) => {
+      console.info('empire.glb not available, Empire uses placeholder models:', e instanceof Error ? e.message : e);
+      return null;
+    });
+  return empirePromise;
 }

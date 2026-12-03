@@ -5,6 +5,7 @@ import { Save, SAVE_KEYS, defaultSave, v1KioskTier } from '../src/core/Save';
 import { Economy, payoutMultiplier, protectedLoss, applyPayoutMultiplier } from '../src/meta/Economy';
 import { Empire } from '../src/meta/Empire';
 import { Passive, LOCK_KEY } from '../src/meta/Passive';
+import { allUnlocks, markUnlocksSeen, pendingUnlocks, seedSeenUnlocks } from '../src/meta/Unlocks';
 import { UPGRADES_V2, upgradeCostV2, BUSINESSES, PASSIVE, type UpgradeIdV2 } from '../src/config/economy';
 import { upgradeCost } from '../src/config/balance';
 
@@ -581,6 +582,49 @@ test('two tabs: only the lock holder accrues; takeover on hide and when stale', 
   // B crashes (no hide, no updates): after 20 s the lock is stale and A takes it
   for (let i = 0; i < 250; i++) { clock.mono += 100; clock.wall += 100; A.p.update(); }
   ok(A.p.hasLock, 'stale lock taken over');
+});
+
+// ---------------------------------------------------------------- Unlocks
+
+test('unlock list: level-gated only, sorted, ids by kind', () => {
+  const all = allUnlocks();
+  ok(all.length > 30, 'has content');
+  ok(all.every((u) => u.level > 1), 'nothing at level 1');
+  for (let i = 1; i < all.length; i++) ok(all[i - 1].level <= all[i].level, 'sorted by level');
+  const by = (id: string) => all.find((u) => u.id === id);
+  eq(by('k:diner')?.level, 21);
+  eq(by('b:truck')?.level, 8);
+  eq(by('i:onion')?.level, 7);
+  eq(by('h:knife')?.level, 2);
+  eq(by('u:protection')?.level, 3);
+  ok(!by('b:stand') && !by('k:classic'), 'start content is not announced');
+  eq(all.filter((u) => u.level === 21)[0].kind, 'kitchen', 'kitchen first at its level');
+});
+
+test('unlocks: fresh save announces by level reached, once', () => {
+  const s = new Save(new MemStore());
+  ok(seedSeenUnlocks(s));
+  ok(!seedSeenUnlocks(s), 'seeds once');
+  eq(pendingUnlocks(s).length, 0);
+  s.data.level = 2;
+  s.write(); // maxLevelReached -> 3
+  const p = pendingUnlocks(s).map((u) => u.id);
+  ok(p.includes('h:knife') && p.includes('h:hotplate') && p.includes('u:protection'), p.join(','));
+  ok(!p.includes('i:bacon'), 'level 4 not reached yet');
+  markUnlocksSeen(s, pendingUnlocks(s));
+  eq(pendingUnlocks(s).length, 0);
+});
+
+test('unlocks: an existing save is not flooded (older unlocks seeded as seen)', () => {
+  const st = new MemStore();
+  const s0 = new Save(st);
+  s0.data.level = 20; // finished L20 -> reached L21 (Diner)
+  s0.write();
+  const s = new Save(st);
+  seedSeenUnlocks(s);
+  const p = pendingUnlocks(s);
+  ok(p.length > 0 && p.every((u) => u.level === 21), p.map((u) => u.id).join(','));
+  ok(p.some((u) => u.id === 'k:diner'));
 });
 
 // ---------------------------------------------------------------- report

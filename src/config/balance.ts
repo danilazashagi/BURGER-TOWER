@@ -74,7 +74,6 @@ export const BALANCE = {
     burgerValue: { max: 15, baseCost: 150, growth: 1.45, perLevel: 0.15 },
     multiplier: { max: 10, baseCost: 200, growth: 1.5, perLevel: 0.1 },
   },
-  kioskTiers: [0, 3, 7, 12, 18], // total upgrade levels needed per kiosk tier
 } as const;
 
 export type UpgradeId = keyof typeof BALANCE.upgrades;

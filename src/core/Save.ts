@@ -3,7 +3,6 @@
 // v1 saves (`burgerTower.save.v1`) are migrated once; the v1 key is left untouched.
 
 import type { Platform } from '../platform/Platform';
-import { BALANCE } from '../config/balance';
 import { BUSINESSES, PASSIVE, UPGRADES_V2, type BusinessId, type UpgradeIdV2 } from '../config/economy';
 
 /** Offline income waiting for the player to press "Claim". */
@@ -101,10 +100,13 @@ export function defaultSave(): SaveData {
   };
 }
 
-/** v1 kiosk tier from total upgrade levels (kioskTiers [0,3,7,12,18]). */
+/** Legacy v0.1 rule, used only to migrate v1 saves: total upgrade levels needed per kiosk tier. */
+const V1_KIOSK_TIERS = [0, 3, 7, 12, 18] as const;
+
+/** v1 kiosk tier from total upgrade levels (migration only; v0.2 kiosk = Burger Stand stage). */
 export function v1KioskTier(totalUpgradeLevels: number): number {
   let tier = 0;
-  BALANCE.kioskTiers.forEach((need, i) => { if (totalUpgradeLevels >= need) tier = i; });
+  V1_KIOSK_TIERS.forEach((need, i) => { if (totalUpgradeLevels >= need) tier = i; });
   return tier;
 }
 

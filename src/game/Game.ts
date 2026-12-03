@@ -3,14 +3,18 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BALANCE, KITCHEN_HAZARDS as KH, KITCHEN_STATIONS as KS, upgradeCost, type UpgradeId } from '../config/balance';
+import { BALANCE, KITCHEN_HAZARDS as KH, KITCHEN_STATIONS as KS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
 import { BUN_SKINS, INGREDIENTS, KIND_BY_ID, isTopBun, type CookState, type Kind } from '../config/ingredients';
 import { activeRecipes, type RecipeDef, type RecipeToken } from '../config/recipes';
 import { HAZARDS_V2, INGREDIENTS_V2, KITCHENS, STATIONS_V2, type KitchenId } from '../config/content';
-import type { UpgradeIdV2 } from '../config/economy';
+import { PASSIVE, PAYOUT, UPGRADES_V2, type BusinessId, type UpgradeIdV2 } from '../config/economy';
+import { ENDLESS } from '../config/progression';
 import type { GateEffect } from '../config/segments';
-import { Economy, payoutMultiplier } from '../meta/Economy';
+import { Economy, applyPayoutMultiplier, isPayoutMilestone, kitchenMenuMultiplier } from '../meta/Economy';
+import { Empire } from '../meta/Empire';
+import { Passive, type OfflineResult } from '../meta/Passive';
+import { allUnlocks, markUnlocksSeen, pendingUnlocks, seedSeenUnlocks } from '../meta/Unlocks';
 import { AudioSystem, type SfxId } from '../audio/Audio';
 import { Input } from '../core/Input';
 import { Save } from '../core/Save';
@@ -22,12 +26,21 @@ import { Materials } from '../render/Materials';
 import { Particles } from '../render/Particles';
 import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
-import { UI, fmt, type UpgradeView } from '../ui/UI';
+import { loadEmpireAssets } from '../render/Assets';
+import { UI, fmt, type VolumeSetting } from '../ui/UI';
+import { EmpireUI } from '../ui/EmpireUI';
+import { EmpireScene } from './EmpireScene';
 import { Stack, type Layer } from './Stack';
 import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, type Pickup, type Station } from './World';
 import { kitchenOfLevel } from './LevelComposer';
 
-type State = 'ready' | 'running' | 'finishing' | 'results' | 'paused';
+type State = 'ready' | 'running' | 'finishing' | 'results' | 'paused' | 'empire';
+
+/** One row of debugCampaign(): a simulated results screen with the "buy cheapest" policy. */
+export interface CampaignRow {
+  run: number; level: number; payout: number; passive: number; cumulative: number; money: number;
+  incomePerMin: number; bought: string[];
+}
 
 const TIPS: Record<string, string> = {
   grill: '🔥 Grills cook raw patties',
@@ -98,7 +111,14 @@ export class Game {
   private input: Input;
   readonly save: Save;
   readonly economy: Economy;
+  readonly empire: Empire;
+  readonly passive: Passive;
   private ui!: UI;
+  private empireUI!: EmpireUI;
+  private empireScene: EmpireScene | null = null;
+  private empireFrom: 'ready' | 'results' = 'ready';
+  /** Offline claim seq already shown in a window (never two windows for one token). */
+  private claimShownSeq = 0;
   private plate: THREE.Mesh;
   private kiosk: THREE.Group | null = null;
   private kioskTier = -1;
@@ -163,6 +183,14 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.save = new Save(platform);
     this.economy = new Economy(this.save);
+    this.empire = new Empire(this.save, this.economy);
+    this.passive = new Passive({
+      save: this.save,
+      incomePerMin: () => this.empire.incomePerMin(),
+      storage: platform,
+      onCredit: (amount) => this.onPassiveCredit(amount),
+      onExternalReload: () => this.onExternalReload(),
+    });
     this.seenTips = new Set(JSON.parse(platform.getItem('burgerTower.tips') ?? '[]') as string[]);
     this.applyAudioSettings();
     this.audio.preload();
@@ -202,9 +230,17 @@ export class Game {
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('keydown', (e) => this.onKey(e));
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { if (this.state === 'running') this.pause(); this.audio.suspend(true); }
-      else this.audio.suspend(false);
+      if (document.hidden) {
+        if (this.state === 'running') this.pause();
+        this.audio.suspend(true);
+        this.passive.onHide();
+      } else {
+        this.audio.suspend(false);
+        this.offerOffline(this.passive.onShow());
+      }
     });
+    // pagehide also fires on unload/bfcache: credit + stamp lastSeen + release the tab lock
+    window.addEventListener('pagehide', () => this.passive.onHide());
     this.resize();
   }
 
@@ -214,11 +250,188 @@ export class Game {
     this.ui = new UI(icons);
     this.ui.onPause = () => { this.audio.unlock(); this.pause(); };
     this.ui.onSfx = (id) => this.audio.play(id);
+    this.ui.onMenu = (item) => {
+      this.audio.unlock();
+      if (this.state !== 'ready' || this.ui.modalOpen) return;
+      this.audio.play('click');
+      if (item === 'empire') this.openEmpire();
+      else if (item === 'levels') this.showLevels();
+      else this.showSettings();
+    };
+    this.empireUI = new EmpireUI(document.getElementById('ui')!);
     this.ui.setMoney(this.save.data.money);
     this.loadLevel(this.save.data.level);
     // compile shaders up front to avoid hitches on first pickup
     this.renderer.compile(this.scene, this.camera);
+    // meta: offline income window, then anything unlocked but never announced
+    seedSeenUnlocks(this.save);
+    this.offerOffline(this.passive.start(!document.hidden));
+    this.showPendingUnlocks();
+    // Empire models are optional and not needed for boot: fetch them in the background
+    setTimeout(() => { void loadEmpireAssets(); }, 2500);
     requestAnimationFrame(this.frame);
+  }
+
+  // ------------------------------------------------------------ meta: passive income, unlocks, empire
+  private onPassiveCredit(amount: number): void {
+    if (!this.ui) return;
+    this.ui.setMoney(this.save.data.money, false);
+    // no "+$" spam during runs: the counter just counts up quietly
+    if (this.state === 'ready' || this.state === 'results' || this.state === 'paused') this.ui.moneyTick(amount);
+    if (this.state === 'results') this.ui.refreshResults();
+  }
+
+  private onExternalReload(): void {
+    if (!this.ui) return;
+    this.ui.setMoney(this.save.data.money);
+    if (this.state !== 'running' && this.state !== 'finishing') this.buildKiosk(false);
+    if (this.state === 'empire') { this.empireScene?.setInfos(this.empire.infos()); this.empireUI.refresh(); }
+  }
+
+  /** Shows the offline claim window once per token. */
+  private offerOffline(r: OfflineResult): void {
+    if (!this.ui) return;
+    if (r.kind === 'silent' && r.amount > 0 && this.state !== 'running') this.ui.moneyTick(r.amount);
+    if (r.kind !== 'claim' || r.seq === undefined || r.seq <= this.claimShownSeq) return;
+    const seq = r.seq;
+    this.claimShownSeq = seq;
+    this.ui.showOffline({
+      awayMs: r.awayMs, amount: r.amount, ratePerMin: this.passive.ratePerMin(), capHours: PASSIVE.offline.offlineCapHours,
+      onClaim: () => {
+        const got = this.passive.claim(seq);
+        if (got > 0) { this.audio.play('offline_claim'); this.ui.setMoney(this.save.data.money); }
+        else this.ui.setMoney(this.save.data.money);
+        return got;
+      },
+      onCoin: () => this.audio.play('coin'),
+      onDone: () => { this.audio.play('cash'); this.refreshMetaViews(); },
+    });
+  }
+
+  /** Re-reads money-dependent views (results cards, empire). */
+  private refreshMetaViews(): void {
+    if (this.state === 'results') this.ui.refreshResults();
+    if (this.state === 'empire') this.empireUI.refresh();
+  }
+
+  /** "NEW!" popup for everything reached but not yet announced (results screen / boot). */
+  private showPendingUnlocks(): void {
+    if (this.simulating) return;
+    const list = pendingUnlocks(this.save);
+    if (!list.length) return;
+    this.audio.play('unlock');
+    this.ui.showUnlocks(list, () => markUnlocksSeen(this.save, list));
+  }
+
+  private showLevels(): void {
+    this.ui.showLevelSelect({
+      current: this.save.data.level,
+      maxReached: this.save.data.maxLevelReached,
+      onPick: (i) => this.loadLevel(i),
+    });
+  }
+
+  private onVolume = (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean): void => {
+    const d = this.save.data;
+    if (kind === 'sfx') { d.sound = v.on; d.settings.sfxVolume = v.volume; } else { d.music = v.on; d.settings.musicVolume = v.volume; }
+    this.applyAudioSettings();
+    if (commit) this.save.write();
+  };
+
+  private showSettings(): void {
+    const d = this.save.data;
+    this.ui.showSettings({ sfx: { on: d.sound, volume: d.settings.sfxVolume }, music: { on: d.music, volume: d.settings.musicVolume }, onVolume: this.onVolume });
+  }
+
+  private ensureEmpireScene(): EmpireScene {
+    if (this.empireScene) return this.empireScene;
+    const g = this.ing.geometries;
+    this.empireScene = new EmpireScene({
+      renderer: this.renderer,
+      environment: this.scene.environment,
+      standModel: (tier) => this.props.kiosk(tier, { top: g.bunTop, patty: g.pattyCooked, bottom: g.bunBottom, cheese: g.cheese, lettuce: g.lettuce }, this.ing.matMatte),
+    });
+    this.empireScene.onPick = (id) => {
+      if (id) this.audio.play('click');
+      this.empireUI.select(id);
+      this.empireScene!.select(id);
+    };
+    return this.empireScene;
+  }
+
+  /** Most relevant plot to look at first: something affordable, else the next one for sale, else the stand. */
+  private empireFocus(): BusinessId {
+    const infos = this.empire.infos();
+    return (infos.find((b) => b.affordable) ?? infos.find((b) => b.unlocked && !b.owned) ?? infos[0]).id;
+  }
+
+  openEmpire(focus?: BusinessId): void {
+    if (this.state !== 'ready' && this.state !== 'results') return;
+    this.empireFrom = this.state;
+    this.state = 'empire';
+    this.audio.stopLoops();
+    this.audio.play('open');
+    this.passive.flush();
+    const es = this.ensureEmpireScene();
+    es.resize(window.innerWidth, window.innerHeight);
+    es.setInfos(this.empire.infos());
+    es.open(focus ?? this.empireFocus());
+    this.ui.setOverlayHidden(true);
+    this.ui.setHudVisible(false);
+    this.ui.setTopVisible(false);
+    this.ui.setMenuVisible(false);
+    this.ui.showHint(false);
+    this.empireUI.show({
+      infos: () => this.empire.infos(),
+      money: () => this.save.data.money,
+      incomePerMin: () => this.passive.ratePerMin(),
+      incomeMult: () => this.economy.businessIncomeMultiplier(),
+      onBuy: (id) => this.buyBusiness(id),
+      onSelect: (id) => es.select(id),
+      onBack: () => this.closeEmpire(),
+      onSfx: (id) => this.audio.play(id),
+      project: (i, out) => es.projectPlot(i, out),
+    });
+  }
+
+  closeEmpire(): void {
+    if (this.state !== 'empire') return;
+    this.empireScene?.close();
+    this.empireUI.hide();
+    this.state = this.empireFrom;
+    this.input.reset();
+    this.last = performance.now();
+    this.ui.setTopVisible(true);
+    this.ui.setMoney(this.save.data.money);
+    if (this.state === 'results') {
+      this.ui.setOverlayHidden(false);
+      this.ui.refreshResults();
+    } else {
+      this.ui.setHudVisible(true);
+      this.ui.setMenuVisible(true);
+      this.ui.showHint(true, this.levelIndex === 0 ? 'Drag to Move' : 'Drag to Start');
+    }
+    if (this.buildKiosk(false)) {
+      // the finish kiosk is the Burger Stand: show its new stage right away
+      const kp = this.kiosk!.position;
+      this.particles.sparkle(kp.x, 3, kp.z + 1, '#ffe066', 50, 7);
+      this.particles.confettiBurst(kp.x, 4, kp.z + 1.5, 40, 6);
+      this.kioskPunch = 0;
+    }
+  }
+
+  private buyBusiness(id: BusinessId): boolean {
+    const before = this.empire.ownedCount();
+    const name = this.empire.spec(id).name;
+    const stage = this.empire.buy(id);
+    if (!stage) return false;
+    this.audio.play('build');
+    this.ui.setMoney(this.save.data.money);
+    const es = this.empireScene;
+    if (es) { es.setInfos(this.empire.infos()); es.playBuild(id); }
+    this.ui.toastTip(stage === 1 ? `🎉 ${name} opened!` : `⬆️ ${name}: stage ${stage}!`);
+    if (before < 2 && this.empire.ownedCount() >= 2 && this.economy.isUnlocked('businessIncome')) this.ui.toastTip('📈 New upgrade: Business Income');
+    return true;
   }
 
   // ------------------------------------------------------------ level flow
@@ -251,13 +464,15 @@ export class Game {
     // starting ingredients: level-defined + upgrade
     const starts: Array<[Kind, CookState]> = (lvl.def.start ?? []).map((k) => [k, 0] as [Kind, CookState]);
     const cyc: Array<[Kind, CookState]> = [['cheese', 0], ['patty', 1], ['lettuce', 0], ['tomato', 0]];
-    for (let i = 0; i < this.save.data.upgrades.startIngredients; i++) starts.push(cyc[i % cyc.length]);
+    for (let i = 0; i < this.economy.startIngredients(); i++) starts.push(cyc[i % cyc.length]);
     starts.forEach(([k, c], i) => this.stack.fly(k, c, tmpV.set((Math.random() - 0.5) * 2, 5 + Math.random(), -1), 0.25 + i * 0.1));
     this.state = 'ready';
     this.ui.closeOverlay();
     this.ui.setRecipes(this.recipeList);
     this.ui.resetRun();
     this.ui.setHudVisible(true);
+    this.ui.setTopVisible(true);
+    this.ui.setMenuVisible(true);
     this.ui.setLevel(index + 1);
     this.ui.setMoney(this.save.data.money);
     this.ui.setProgress(0);
@@ -287,8 +502,9 @@ export class Game {
 
   private onPlayerInput(): void {
     this.audio.unlock();
-    if (this.state === 'ready' && !this.ui.overlayOpen) {
+    if (this.state === 'ready' && !this.ui.overlayOpen && !this.ui.modalOpen) {
       this.state = 'running';
+      this.ui.setMenuVisible(false);
       this.platform.gameplayStart();
       const tut = this.levelIndex === 0;
       if (tut) this.hintTimer = FEEL.tutorialHintTime;
@@ -297,6 +513,14 @@ export class Game {
   }
 
   private onKey(e: KeyboardEvent): void {
+    if (this.ui.modalOpen) {
+      if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); this.ui.modalPrimary(); }
+      return;
+    }
+    if (this.state === 'empire') {
+      if (e.code === 'Escape') { this.audio.play('close'); this.closeEmpire(); }
+      return;
+    }
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (this.state === 'running') this.pause();
       else if (this.state === 'paused') { this.audio.play('close'); this.ui.closeOverlay(); this.resume(); }
@@ -316,11 +540,7 @@ export class Game {
       music: { on: d.music, volume: d.settings.musicVolume },
       onResume: () => this.resume(),
       onRestart: () => { this.audio.play('click'); this.loadLevel(this.levelIndex); },
-      onVolume: (kind, v, commit) => {
-        if (kind === 'sfx') { d.sound = v.on; d.settings.sfxVolume = v.volume; } else { d.music = v.on; d.settings.musicVolume = v.volume; }
-        this.applyAudioSettings();
-        if (commit) this.save.write();
-      },
+      onVolume: this.onVolume,
     });
   }
 
@@ -341,7 +561,8 @@ export class Game {
 
   nextLevel(): void {
     this.audio.play('click');
-    this.save.data.level = this.levelIndex + 1;
+    // replaying an earlier level never moves the saved progress back
+    this.save.data.level = Math.max(this.save.data.level, this.levelIndex + 1);
     this.save.write();
     this.loadLevel(this.levelIndex + 1);
   }
@@ -353,7 +574,9 @@ export class Game {
     this.last = now;
     this.fpsAcc += raw; this.fpsFrames++;
     if (this.fpsAcc > 0.5) { this.fps = this.fpsFrames / this.fpsAcc; this.fpsAcc = 0; this.fpsFrames = 0; }
-    if (this.state === 'paused') { this.renderer.render(this.scene, this.camera); return; }
+    this.passive.update(); // online passive income accrues in every state
+    if (this.state === 'empire') { this.drawEmpire(raw); return; }
+    if (this.state === 'paused') { this.renderer.render(this.scene, this.camera); this.ui.updateFloats(raw); return; }
     const dt = Math.min(raw, 1 / 20) * this.timeScale;
     const steps = Math.max(1, Math.ceil(dt / (1 / 60)));
     for (let i = 0; i < steps; i++) this.update(dt / steps);
@@ -427,6 +650,14 @@ export class Game {
     this.ui.setProgress(this.d / this.world.finishD);
   }
 
+  private drawEmpire(raw: number): void {
+    const es = this.empireScene!;
+    es.update(Math.min(raw, 1 / 20));
+    this.empireUI.update();
+    es.render();
+    this.ui.updateFloats(raw);
+  }
+
   private draw(): void {
     this.ing.begin();
     this.world.render(this.ing, this.d);
@@ -438,7 +669,7 @@ export class Game {
 
   // ------------------------------------------------------------ value & recipes
   private upgradeMult(): number {
-    return 1 + this.save.data.upgrades.burgerValue * BALANCE.upgrades.burgerValue.perLevel;
+    return this.economy.valueMultiplier();
   }
 
   /** Obstacle Protection: the single gate every hazard layer loss goes through (never red gates).
@@ -451,7 +682,9 @@ export class Game {
       this.savedLayers += saved;
       if (!this.simulating) {
         const t = this.stack.topWorld(tmpV3);
+        this.ui.shield();
         this.particles.ring(t.x, t.y + 0.3, t.z, '#6ad1ff', 18, 4.5, 0.09);
+        this.particles.sparkle(t.x, t.y + 0.5, t.z, '#bfeaff', 12, 3);
         const sc = this.toScreen(t.x, t.y + 1.8, t.z);
         this.ui.float(sc.x, sc.y - 34, `🛡️ Saved ${saved}!`, '#6ad1ff', 24, 1.0);
       }
@@ -573,7 +806,7 @@ export class Game {
     p.taken = true;
     const from = tmpV2.set(p.x, 0.35, -p.d);
     if (!this.stack.fly(p.kind, p.cook, from)) { this.capLost++; return; }
-    const chance = this.save.data.upgrades.multiplier * BALANCE.upgrades.multiplier.perLevel;
+    const chance = this.economy.doubleChance();
     let bonus = false;
     if (Math.random() < chance && this.stack.fly(p.kind, p.cook, from, 0.07)) bonus = true;
     this.combo++;
@@ -1071,8 +1304,9 @@ export class Game {
     const mult = s.multiplier() * this.upgradeMult();
     const v01 = Math.max(1, Math.round((ingredients + rec.bonus + quality + height) * mult));
     // v0.2: kitchen menu x milestone (x endless) multiplier; exactly 1 for levels 1-5
-    const menu = payoutMultiplier(this.levelIndex);
-    const total = Math.max(1, Math.round(v01 * menu));
+    const total = applyPayoutMultiplier(v01, this.levelIndex);
+    const level = this.levelIndex + 1;
+    const menu = kitchenMenuMultiplier(level);
     const recNames = this.recipeList.filter((r) => rec.counts[r.id]).map((r) => `${r.name.replace(' Burger', '').replace('Cheeseburger', 'Cheese')} x${rec.counts[r.id]}`).join(', ');
     const rows = [
       { label: `🍔 Ingredients (${s.layers.length})`, value: `$${fmt(ingredients)}` },
@@ -1081,69 +1315,52 @@ export class Game {
       { label: '📏 Tower height', value: `+$${fmt(height)}` },
       { label: '✖️ Value multiplier', value: `x${mult.toFixed(2)}`, neg: mult < 1 },
     ];
-    if (this.savedLayers > 0) rows.push({ label: `🛡️ Protected layers (${this.savedLayers})`, value: '✓', neg: false });
-    if (Math.abs(menu - 1) > 1e-9) rows.push({ label: '🏪 Kitchen menu', value: `x${+menu.toFixed(2)}`, neg: false });
+    if (this.savedLayers > 0) rows.push({ label: '🛡️ Protected layers', value: `${this.savedLayers} saved`, neg: false });
+    if (Math.abs(menu - 1) > 1e-9) {
+      const name = level > ENDLESS.startsAfterLevel ? 'Endless' : (KITCHENS.find((k) => k.id === this.kitchen)?.name ?? 'Kitchen');
+      rows.push({ label: `🏪 ${name} menu`, value: `x${+menu.toFixed(2)}`, neg: false });
+    }
+    if (isPayoutMilestone(level)) rows.push({ label: `${this.world.level.def.boss ? '👑 Boss' : '⭐ Milestone'} bonus`, value: `x${PAYOUT.milestoneMult}`, neg: false });
     this.result = { total, rows };
     this.lastV01Payout = v01;
     if (this.simulating) return;
-    this.save.data.money += total;
-    this.save.data.totalEarned += total;
-    this.save.data.level = this.levelIndex + 1; // progress is kept even if the tab closes now
-    this.save.write();
-  }
-
-  private upgradeViews(): UpgradeView[] {
-    const u = this.save.data.upgrades;
-    const U = BALANCE.upgrades;
-    return [
-      { id: 'startIngredients', name: 'Starting Ingredients', icon: '🥬', level: u.startIngredients, effect: `+${u.startIngredients * U.startIngredients.perLevel}` },
-      { id: 'burgerValue', name: 'Burger Value', icon: '💰', level: u.burgerValue, effect: `+${Math.round(u.burgerValue * U.burgerValue.perLevel * 100)}%` },
-      { id: 'multiplier', name: 'Ingredient Multiplier', icon: '✖️', level: u.multiplier, effect: `${Math.round(u.multiplier * U.multiplier.perLevel * 100)}% x2` },
-    ];
+    // progress is kept even if the tab closes now; replays never move it back
+    this.save.data.level = Math.max(this.save.data.level, this.levelIndex + 1);
+    this.save.recordRun(total, this.runTime + this.finishT, s.layers.length);
   }
 
   private showResults(): void {
     this.state = 'results';
     if (this.simulating) return;
     const r = this.result!;
+    this.passive.flush();
+    this.ui.setMenuVisible(false);
     this.ui.holdMoney(r.total); // credited coin by coin as they reach the counter
     this.ui.setMoney(this.save.data.money);
     this.ui.showResults({
       data: { rows: r.rows, total: r.total },
       money: () => this.save.data.money,
-      upgrades: () => this.upgradeViews(),
-      kiosk: () => {
-        const tiers = BALANCE.kioskTiers;
-        const tier = this.save.kioskTier;
-        const lv = this.save.totalUpgradeLevels;
-        if (tier >= tiers.length - 1) return { tier, progress: 1, next: null };
-        const a = tiers[tier], b = tiers[tier + 1];
-        return { tier, progress: (lv - a) / (b - a), next: b - lv };
-      },
-      onBuy: (id: UpgradeId) => this.buy(id),
+      upgrades: () => this.economy.infos(),
+      goal: () => this.empire.nextGoal(),
+      onBuy: (id: UpgradeIdV2) => this.buy(id),
       onNext: () => this.nextLevel(),
+      onEmpire: () => this.openEmpire(),
+      onLevels: () => this.showLevels(),
       onTotalShown: (x, y) => {
         const coins = Math.min(14, 4 + Math.floor(r.total / 40));
-        this.ui.flyCoins(x, y, coins, r.total, () => this.audio.play('coin'), () => { this.ui.setMoney(this.save.data.money); this.audio.play('cash'); });
+        this.ui.flyCoins(x, y, coins, r.total, () => this.audio.play('coin'), () => {
+          this.ui.setMoney(this.save.data.money);
+          this.audio.play('cash');
+          this.showPendingUnlocks();
+        });
       },
     });
   }
 
-  private buy(id: UpgradeId): boolean {
-    const lvl = this.save.data.upgrades[id];
-    const cost = upgradeCost(id, lvl);
-    if (lvl >= BALANCE.upgrades[id].max || this.save.data.money < cost) return false;
-    this.save.data.money -= cost;
-    this.save.data.upgrades[id]++;
-    this.save.write();
+  private buy(id: UpgradeIdV2): boolean {
+    if (!this.economy.buy(id)) return false;
     this.ui.setMoney(this.save.data.money);
     this.audio.play('upgrade');
-    if (this.buildKiosk(false)) {
-      const kp = this.kiosk!.position;
-      this.particles.sparkle(kp.x, 3, kp.z + 1, '#ffe066', 50, 7);
-      this.audio.play('build');
-      this.ui.toastTip('🏪 Kiosk upgraded!');
-    }
     return true;
   }
 
@@ -1236,6 +1453,7 @@ export class Game {
     this.camera.aspect = w / h;
     this.camera.fov = this.camera.aspect < 1 ? BALANCE.camera.fovPortrait : BALANCE.camera.fovLandscape;
     this.camera.updateProjectionMatrix();
+    this.empireScene?.resize(w, h);
   }
 
   private toScreen(x: number, y: number, z: number): { x: number; y: number } {
@@ -1377,5 +1595,79 @@ export class Game {
       this.simulating = false;
       this.autoplay = autoplay;
     }
+  }
+
+  /** Dev: pretend the player was away `minutes` (moves lastSeen/highWater back) and opens the claim window. */
+  debugOffline(minutes: number): OfflineResult {
+    const p = this.save.data.passive;
+    const t = Date.now() - minutes * 60000;
+    p.lastSeenWallMs = t;
+    p.highWaterWallMs = t;
+    this.save.write();
+    const r = this.passive.onShow();
+    this.offerOffline(r);
+    return r;
+  }
+
+  /** Dev: adds money (saved). */
+  debugMoney(amount: number): number {
+    this.save.addMoney(amount);
+    this.save.write();
+    this.ui.setMoney(this.save.data.money);
+    if (this.state === 'results') this.ui.refreshResults();
+    if (this.state === 'empire') this.empireUI.refresh();
+    return this.save.data.money;
+  }
+
+  /** Dev: shows the unlock popup for one 1-based level (does not mark anything seen). */
+  debugUnlocks(level: number): number {
+    const list = allUnlocks().filter((u) => u.level === level);
+    if (list.length) { this.audio.play('unlock'); this.ui.showUnlocks(list, () => undefined); }
+    return list.length;
+  }
+
+  /**
+   * Dev: simulated campaign from a fresh save (scratch storage, the real save is untouched).
+   * Each run = debugSim(level, 'bot', current upgrades) × `skill`, plus passive income for `minPerRun`
+   * minutes; then the "buy the cheapest available item" policy repeats until nothing is affordable.
+   */
+  debugCampaign(runs = 30, skill = 0.8, minPerRun = 1.1): CampaignRow[] {
+    const mem = new Map<string, string>();
+    const save = new Save({ getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); } });
+    const eco = new Economy(save);
+    const emp = new Empire(save, eco);
+    const rows: CampaignRow[] = [];
+    for (let run = 1; run <= runs; run++) {
+      const level = save.data.level; // 0-based
+      const sim = this.debugSim(level, 'bot', { ...save.data.upgrades });
+      const payout = Math.max(1, Math.round(sim.payout * skill));
+      const passive = Math.floor(emp.incomePerMin() * minPerRun);
+      save.data.level = level + 1;
+      save.recordRun(payout, sim.runSeconds, sim.layers);
+      save.addMoney(passive);
+      const bought: string[] = [];
+      for (;;) {
+        let best: { cost: number; buy: () => void; name: string } | null = null;
+        for (const u of eco.infos()) {
+          if (!u.unlocked || u.cost === null || (best && u.cost >= best.cost)) continue;
+          const id = u.id;
+          best = { cost: u.cost, name: `${UPGRADES_V2[id].name} ${u.level + 1}`, buy: () => eco.buy(id) };
+        }
+        for (const b of emp.infos()) {
+          if (!b.unlocked || b.nextCost === null || (best && b.nextCost >= best.cost)) continue;
+          const id = b.id;
+          best = { cost: b.nextCost, name: `${b.name} S${b.stage + 1}`, buy: () => emp.buy(id) };
+        }
+        if (!best || best.cost > save.data.money) break;
+        best.buy();
+        bought.push(best.name);
+      }
+      save.write();
+      rows.push({
+        run, level: level + 1, payout, passive, cumulative: save.data.totalEarned, money: save.data.money,
+        incomePerMin: Math.round(emp.incomePerMin()), bought,
+      });
+    }
+    return rows;
   }
 }

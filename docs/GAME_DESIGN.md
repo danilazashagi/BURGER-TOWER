@@ -1,8 +1,8 @@
 # Game Design (v0.2 spec)
 
 Legend: **[I]** implemented · **[A]** approved (user-confirmed or user-requested scope) · **[P]** proposed, needs approval.
-v0.1 rules are **[I][A]** and stay. v0.2 items were requested by the user (2026-12-03) and are **[A]**; those marked **[I]** are implemented (meta screens not wired yet).
-Exact numbers live in `src/config/`. v0.1: `balance.ts`, `ingredients.ts`, `recipes.ts`, `segments.ts`, `levels.ts`. v0.2 (data only, not wired yet): `content.ts`, `economy.ts`, `progression.ts`. All money and time figures in the v0.2 sections are **estimates**: they come from a hand-calculated model based on the measured v0.1 payouts, not from a simulation.
+v0.1 rules are **[I][A]** and stay. v0.2 items were requested by the user (2026-12-03) and are **[A]**; those marked **[I]** are implemented.
+Exact numbers live in `src/config/`. v0.1: `balance.ts`, `ingredients.ts`, `recipes.ts`, `segments.ts`, `levels.ts`. v0.2: `content.ts`, `economy.ts`, `progression.ts`. All money and time figures in the v0.2 sections are **estimates**: they come from a hand-calculated model based on the measured v0.1 payouts, not from a simulation.
 
 ## Core loop [I][A]
 The burger moves forward automatically. The player steers it, picks up food, passes stations, chooses gates and dodges hazards. At the finish the burger is closed, boxed and sold. The money buys upgrades and businesses, then the next level starts.
@@ -151,12 +151,14 @@ Starts after L100. All content is unlocked. The visual kitchen rotates every 5 l
 | Starting Ingredients [I] | 12 | 120 | 1.42 | +1 item | L1 | layers fly in at start |
 | Burger Value [I] | 15 | 150 | 1.45 | +15% | L1 | HUD multiplier |
 | Ingredient Multiplier [I] | 10 | 200 | 1.5 | +10% chance ×2 | L1 | "x2" pops |
-| Obstacle Protection | 8 | 300 | 1.6 | −5% of the layers lost to hazards (max −40%, always ≥ 1 lost; red gates unaffected) | L3 | shield flash, "Saved N!" |
-| Business Income | 10 | 1000 | 1.75 | +5% of all passive income | own 2 businesses | $/min counter |
+| Obstacle Protection [I] | 8 | 300 | 1.6 | −5% of the layers lost to hazards (max −40%, always ≥ 1 lost; red gates unaffected) | L3 | shield flash, "Saved N!" |
+| Business Income [I] | 10 | 1000 | 1.75 | +5% of all passive income | own 2 businesses | $/min counter |
 
 Totals to max (est.): v0.1 three ≈ $129k, Protection ≈ $21k, Business Income ≈ $357k.
 
-**Restaurant empire.** This is an Empire screen with 7 cards: Buy, or Upgrade to the next stage. Each stage adds visible details. The Burger Stand is the v0.1 finish kiosk.
+**Restaurant empire [I].** A 3D Empire screen with 7 plots (drag to pan; locked plots show their unlock level). Tapping a plot opens its card: Buy, or Upgrade to the next stage. Each stage adds visible details. The Burger Stand is the v0.1 finish kiosk.
+- Level select [I]: tabs per kitchen + Endless; any level ≤ the highest reached can be replayed (payout as normal).
+- Unlock popups [I]: one popup per newly reached level lists its unlocks (bigger "NEW KITCHEN" variant); seen ids are saved.
 | Business | Unlock | Stage costs (S1 = buy) | Base $/min per stage |
 |---|---|---|---|
 | Burger Stand | owned | 0 / 400 / 1.2k / 2.8k / 6k | 15 / 40 / 70 / 110 / 160 |
@@ -169,7 +171,7 @@ Totals to max (est.): v0.1 three ≈ $129k, Protection ≈ $21k, Business Income
 
 Each business costs about 2–6 runs of payout at its unlock level. Franchise stages 2–4 are long-term goals for endless mode.
 
-**Passive and offline income**
+**Passive and offline income [I]**
 - Rate = Σ owned stage $/min × (1 + 5% × Business Income level).
 - Online income accrues on a monotonic clock while the tab is visible, in every state including runs. Each step is clamped to 2 s. The game credits it automatically every 5 s.
 - Offline income = 20% of the online rate, capped at **4 h**. An absence of 2 min or more opens a claim window that shows the time away and the amount. Absences under 30 s pay nothing.
@@ -233,7 +235,7 @@ The first upgrade is affordable after run 1, even after a careless run. Every ru
 | 1 h | L50 | Drive-Thru, Diner boss, Premium kitchen, slicer, flambé, wagyu, Premium House card |
 | Day 2 | L25–60 | offline claim (4 h ≈ 3–6 runs of payout at that stage), the next-goal strip, the next kitchen within 5–15 levels |
 
-**Next-goal rule [A]:** the results screen always shows one strip with the nearest goal: the next unlock (level N), the next business or stage (with "≈ k runs"), or the next kitchen.
+**Next-goal rule [A][I]:** the results screen always shows one strip with the nearest goal: the next unlock (level N), the next business or stage (with "≈ k runs"), or the next kitchen.
 
 ## Variety after 20–30 runs
 - L1–20 add a new unlock or combo every 1–3 levels. L21 changes the kitchen look, prices and 4 ingredients.

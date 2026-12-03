@@ -2,7 +2,7 @@
 // so HUD icons always match the in-game art.
 
 import * as THREE from 'three';
-import type { Variant } from '../config/ingredients';
+import type { AnyVariant } from '../config/ingredients';
 import type { IngredientRenderer } from './IngredientRenderer';
 
 export function renderIcons(renderer: THREE.WebGLRenderer, ing: IngredientRenderer): Record<string, string> {
@@ -47,16 +47,26 @@ export function renderIcons(renderer: THREE.WebGLRenderer, ing: IngredientRender
   // Separate materials: sharing the in-game ones would compile them for this
   // shadowless scene and break the instanced draw calls afterwards.
   const mat = ing.matMatte.clone();
-  const add = (g: THREE.Group, v: Variant, y = 0, rx = 0.35) => {
-    const m = new THREE.Mesh(ing.geometries[v], mat);
+  const geos = ing.geometries as Partial<Record<AnyVariant, THREE.BufferGeometry>>;
+  const add = (g: THREE.Group, v: AnyVariant, y = 0, rx = 0.35) => {
+    const geo = geos[v]!;
+    const m = new THREE.Mesh(geo, mat);
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const r = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z);
+    if (r < 0.68) m.scale.setScalar(0.8 / r); // tiny scatters (jalapeño) stay readable in chips
     m.position.y = y;
     m.rotation.x = rx;
     g.add(m);
   };
-  const singles: Variant[] = ['pattyRaw', 'pattyCooked', 'pattyBurnt', 'cheese', 'lettuce', 'tomato', 'bacon', 'pickle', 'bunTop', 'bunBottom'];
-  for (const v of singles) shoot(v, (g) => { add(g, v); return 0.3; });
+  // One icon per drawable variant (v0.1 + every v0.2 model in food.glb), keyed by variant name.
+  // Same camera for all singles so icons keep their relative sizes (buns/patties fill the frame).
+  for (const v of ing.variants) {
+    if (v === 'melt' || v === 'spoiled') continue;
+    shoot(v, (g) => { add(g, v); return 0.3; });
+  }
   shoot('burger', (g) => {
-    const seq: Array<[Variant, number]> = [['bunBottom', 0], ['pattyCooked', 0.34], ['cheese', 0.59], ['lettuce', 0.65], ['tomato', 0.75], ['bunTop', 0.86]];
+    const seq: Array<[AnyVariant, number]> = [['bunBottom', 0], ['pattyCooked', 0.34], ['cheese', 0.59], ['lettuce', 0.65], ['tomato', 0.75], ['bunTop', 0.86]];
     for (const [v, y] of seq) add(g, v, y, 0);
     return 1.5;
   });

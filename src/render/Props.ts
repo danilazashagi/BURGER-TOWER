@@ -16,7 +16,6 @@ function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeom
   return g;
 }
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const tmpBadge = new THREE.Matrix4();
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 18);
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, shadow = true): THREE.Mesh {
@@ -391,7 +390,13 @@ export class Props {
     return g;
   }
 
-  /** Blender box (public/models/box.glb). The front badge keeps its aspect when the box is stretched tall. */
+  /**
+   * Blender box (public/models/box.glb), 9-slice style. Callers scale the group to (width, height, width);
+   * the model is drawn at uniform width scale and rebuilt to the requested height: base band and rim
+   * (with its print) keep their size, only the striped wall stretches, the lid stays a flat lid on a
+   * hinge at the top, and the badge stays round and centred on the wall. Unit-model bands: base 0..0.1,
+   * wall 0.1..0.83, rim 0.83..1 (art/blender/bt/props.py BOX_BASE / BOX_RIM).
+   */
   private modelBox(template: THREE.Object3D): THREE.Group {
     const g = new THREE.Group();
     const inst = template.clone(true);
@@ -399,23 +404,67 @@ export class Props {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; }
     });
+    const wall = inst.getObjectByName('box_body');
+    const rim = inst.getObjectByName('box_rim');
+    const hinge = inst.getObjectByName('lid');
     const logo = inst.getObjectByName('box_logo') as THREE.Mesh | undefined;
-    if (logo) {
-      logo.castShadow = false;
-      logo.frustumCulled = false;
-      // matrixWorld is final here (modelView/normal matrices are derived right after this hook)
-      logo.onBeforeRender = () => {
-        const k = g.scale.y > 1e-4 ? g.scale.x / g.scale.y : 1;
-        logo.matrixWorld.multiply(tmpBadge.makeScale(1, k, 1));
-      };
-    }
+    if (logo) logo.castShadow = false;
     g.add(inst);
+    if (!wall || !rim || !hinge) return g; // older box.glb: plain non-uniform scaling
+    const BASE = 0.1, RIM = 0.83, LOGO_Y = 0.56;
+    // node transforms carry the meshopt dequantization (offset/scale): compose with them, don't replace
+    const w0 = { y: wall.position.y, sy: wall.scale.y };
+    const r0 = rim.position.y, h0 = hinge.position.y;
+    const l0 = logo ? { y: logo.position.y, sx: logo.scale.x, sy: logo.scale.y } : null;
+    const layout = () => {
+      const sx = g.scale.x, sy = g.scale.y;
+      if (sx < 1e-5 || sy < 1e-5) return;
+      const k = Math.max(0.4, sy / sx); // height in units of width
+      inst.scale.set(1, sx / sy, 1);
+      const s = (k - BASE - (1 - RIM)) / (RIM - BASE);
+      wall.scale.y = w0.sy * s;
+      wall.position.y = BASE + (w0.y - BASE) * s;
+      rim.position.y = r0 + k - 1;
+      hinge.position.y = h0 + k - 1;
+      if (logo && l0) {
+        const hm = k - BASE - (1 - RIM);
+        const b = Math.min(1, Math.max(0.45, hm / 0.8));
+        logo.scale.set(l0.sx * b, l0.sy * b, logo.scale.z);
+        logo.position.y = BASE + hm * 0.5 + (l0.y - LOGO_Y) * b;
+      }
+    };
+    const update = g.updateMatrixWorld.bind(g);
+    g.updateMatrixWorld = (force?: boolean) => { layout(); update(force); };
     return g;
   }
 
   /** Burger kiosk that visually grows with progression tier (0..4). */
   kiosk(tier: number, burgerGeos: { top: THREE.BufferGeometry; patty: THREE.BufferGeometry; bottom: THREE.BufferGeometry; cheese: THREE.BufferGeometry; lettuce: THREE.BufferGeometry }, ingMat: THREE.Material): THREE.Group {
     const g = new THREE.Group();
+    // Preferred: the Empire "Burger Stand" model (empire.glb) at stage tier+1, the same building the
+    // player owns on the Empire screen. The procedural kiosk below stays as the fallback.
+    g.userData.empireMissing = !Assets.empire;
+    const stand = Assets.empire?.getObjectByName('stand');
+    if (stand?.getObjectByName(`stand_s${tier + 1}`)) {
+      const c = stand.clone(true);
+      c.position.set(0, -0.13, 0.5); // plot-tile lift (0.15) removed; counter front under the box landing point
+      c.rotation.set(0, 0, 0);
+      c.scale.setScalar(2.1); // reads like the old kiosk from the finish camera (~15 m away)
+      c.getObjectByName('stand_plot')?.removeFromParent(); // the conveyor end is the base here
+      for (let k = 1; k <= 9; k++) {
+        const s = c.getObjectByName(`stand_s${k}`);
+        if (s && k !== tier + 1) s.removeFromParent();
+      }
+      let spin: THREE.Object3D | null = null;
+      c.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; }
+        if (!spin && /burger_spin/i.test(o.name)) spin = o;
+      });
+      if (spin) (spin as THREE.Object3D).name = 'bigBurger'; // Game spins the node with this name
+      g.add(c);
+      g.userData.glb = true;
+      return g;
+    }
     const m = this.mats;
     const scale = 1 + tier * 0.12;
     const W = 5 * scale;

@@ -9,6 +9,7 @@ Blender -> glTF: (x, y, z) -> (x, z, -y), so three +z (front) is Blender -y.
 import math
 import os
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -221,14 +222,24 @@ def _rounded_rect(hw, hd, rad, steps=4):
     return pts
 
 
+# 9-slice heights (unit box): the runtime keeps base and rim at fixed size and stretches only the wall
+# (its print is vertical stripes, so stretching doesn't show). See Props.modelBox in src/render/Props.ts.
+BOX_BASE = 0.1
+BOX_RIM = 0.83
+
+
 def box_body(mat):
+    """Returns three parts: box_base (y 0..0.1), box_body (wall 0.1..0.83), box_rim (0.83..1 + top lip)."""
     outer = _rounded_rect(0.5, 0.5, 0.07)
     t = 0.035
     inner = _rounded_rect(0.5 - t, 0.5 - t, 0.07 - t * 0.8)
     n = len(outer)
     rim = 0.025
-    # rings: outer bottom, outer below rim, outer top, inner top, inner bottom (closed back to ring 0)
-    rings = [(outer, 0.0), (outer, 1.0 - rim), (outer, 1.0), (inner, 1.0), (inner, 0.0)]
+    rings = [(outer, 0.0), (outer, BOX_BASE), (outer, BOX_RIM), (outer, 1.0 - rim), (outer, 1.0), (inner, 1.0),
+             (inner, BOX_RIM), (inner, BOX_BASE), (inner, 0.0)]
+    part_of_band = ['box_base', 'box_body', 'box_rim', 'box_rim', 'box_rim', 'box_rim', 'box_body', 'box_base',
+                    'box_base']
+    outer_bands = (0, 1, 2, 3)
     verts = []
     for pts, z in rings:
         verts += [(x, y, z) for x, y in pts]
@@ -240,28 +251,44 @@ def box_body(mat):
     def kraft(vi):
         x, y, _ = verts[vi]
         return (0.02 + 0.46 * (x + 0.5), 0.02 + 0.46 * (y + 0.5))
-    faces, uvs = [], []
+    faces, uvs, tags = [], [], []
     for r in range(len(rings)):
         a, b = r * n, ((r + 1) % len(rings)) * n
         for i in range(n):
             j = (i + 1) % n
-            faces.append((a + i, a + j, b + j, b + i))
-            if r in (0, 1):  # outer wall: u along the perimeter, v = height
+            f = (a + i, a + j, b + j, b + i)
+            faces.append(f)
+            tags.append(part_of_band[r])
+            if r in outer_bands:  # outer wall: u along the perimeter, v = height
                 uvs.append({a + i: (per[i] / tot, 0.5 + 0.5 * verts[a + i][2]),
                             a + j: (per[i + 1] / tot, 0.5 + 0.5 * verts[a + j][2]),
                             b + j: (per[i + 1] / tot, 0.5 + 0.5 * verts[b + j][2]),
                             b + i: (per[i] / tot, 0.5 + 0.5 * verts[b + i][2])})
             else:
-                uvs.append({k: kraft(k) for k in (a + i, a + j, b + j, b + i)})
-    o = M.obj_from('box_body', verts, faces, smooth=True)
-    M.recalc_normals(o)
-    uvl = o.data.uv_layers.new(name='UVMap')
-    for poly in o.data.polygons:
+                uvs.append({k: kraft(k) for k in f})
+    full = M.obj_from('box_full', verts, faces, smooth=True)
+    M.recalc_normals(full)  # closed shell: outward normals; parts below keep this winding
+    uvl = full.data.uv_layers.new(name='UVMap')
+    for poly in full.data.polygons:
         m = uvs[poly.index]
         for li in poly.loop_indices:
-            uvl.data[li].uv = m[o.data.loops[li].vertex_index]
-    o.data.materials.append(mat)
-    return o
+            uvl.data[li].uv = m[full.data.loops[li].vertex_index]
+    objs = []
+    for name in ('box_base', 'box_body', 'box_rim'):
+        o = full.copy()
+        o.data = full.data.copy()
+        o.name = o.data.name = name
+        bpy.context.scene.collection.objects.link(o)
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if tags[f.index] != name], context='FACES')
+        bm.to_mesh(o.data)
+        bm.free()
+        o.data.materials.append(mat)
+        objs.append(o)
+    M.delete_obj(full)
+    return objs
 
 
 def box_lid(mat):
@@ -339,7 +366,8 @@ def box(build, tex, lows):
     root = bpy.data.objects.new('box', None)
     bpy.context.scene.collection.objects.link(root)
     body = box_body(mat)
-    body.parent = root
+    for o in body:
+        o.parent = root
     logo = box_logo(mat)
     logo.parent = root
     hinge = bpy.data.objects.new('lid', None)
@@ -348,7 +376,7 @@ def box(build, tex, lows):
     hinge.location = (0, 0.5, 1.0)
     lid = box_lid(mat)
     lid.parent = hinge
-    return [root, body, logo, hinge, lid]
+    return [root] + body + [logo, hinge, lid]
 
 
 def build_all(build, tex, lows):

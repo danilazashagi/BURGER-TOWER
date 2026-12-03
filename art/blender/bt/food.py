@@ -17,19 +17,32 @@ from .nodes import Shader, register
 
 TAU = math.pi * 2
 
-# Heights mirror src/config/ingredients.ts (approved balance, do not change here alone).
+# Heights come from the game config (src/config/ingredients.ts + content.ts), see bt/config.py.
+from .config import HEIGHTS  # noqa: E402
+
 H = {
-    'bunBottom': 0.34, 'bunTop': 0.62, 'patty': 0.25, 'cheese': 0.06, 'lettuce': 0.10,
-    'tomato': 0.11, 'bacon': 0.10, 'pickle': 0.07, 'melt': 0.035, 'sauce': 0.025,
+    'bunBottom': HEIGHTS['bunBottom'], 'bunTop': HEIGHTS['bunTop'], 'patty': HEIGHTS['pattyCooked'],
+    'cheese': HEIGHTS['cheese'], 'lettuce': HEIGHTS['lettuce'], 'tomato': HEIGHTS['tomato'],
+    'bacon': HEIGHTS['bacon'], 'pickle': HEIGHTS['pickle'], 'melt': HEIGHTS['melt'], 'sauce': HEIGHTS['sauce'],
 }
 
 HIGH_SEG = 256
 HIGH_DS = 0.005
 
 
+# Footprint radius ranges (checked by the build). BURGER_RADIUS = 0.78 in src/config/ingredients.ts:
+# buns must match each other so any bun skin closes any stack; fillings may overhang a little.
+R_BUN = (0.79, 0.87)
+R_PATTY = (0.85, 1.06)
+R_LAYER = (0.6, 1.16)
+
+
 class Food:
-    def __init__(self, name, height, build, tris, ao=0.55, extrusion=0.03, max_dist=0.1, contract=True):
+    def __init__(self, name, height, build, tris, ao=0.55, extrusion=0.03, max_dist=0.1, contract=True,
+                 radius=R_LAYER, min_bottom=-0.0065):
         self.name = name
+        self.radius = radius          # allowed footprint radius range
+        self.min_bottom = min_bottom  # lowest allowed vertex (drapes/drips may hang below the layer)
         self.height = height
         self.build = build
         self.tris = tris          # runtime triangle budget (decimation target)
@@ -73,10 +86,23 @@ def top_mask(sh, lo=0.45, hi=0.8):
 
 
 # =================================================================== buns
-def bun_bottom(name):
-    h = H['bunBottom']
-    prof = M.chaikin([(0, -0.006), (0.6, -0.006), (0.72, 0.008), (0.795, 0.07), (0.818, 0.16), (0.805, 0.262),
-                      (0.775, 0.318), (0.735, 0.34), (0.66, 0.34), (0, 0.34)], 3)
+BUN_BOTTOM_PROF = [(0, -0.006), (0.6, -0.006), (0.72, 0.008), (0.795, 0.07), (0.818, 0.16), (0.805, 0.262),
+                   (0.775, 0.318), (0.735, 0.34), (0.66, 0.34), (0, 0.34)]
+
+# Palettes: classic values are the approved v0.1/v0.2 sesame bun; skins only swap colours/gloss.
+BUN_BOTTOM_PAL = {
+    'classic': dict(crust=[(0.0, '#f7d391'), (0.1, '#efae5c'), (0.42, '#d9822f'), (0.78, '#e1913c'), (1.0, '#f0b464')],
+                    blot='#b9661f', fleck='#f7cf8a', crumb=('#fadb9a', '#e2b26a', '#dcb06c'), ring='#f1b45c',
+                    rough=(0.45, 0.62), crumb_rough=0.86),
+}
+
+
+def bun_bottom(name, h=None, pal='classic', prof_pts=None):
+    h = h or H['bunBottom']
+    P = BUN_BOTTOM_PAL[pal]
+    pts = prof_pts or BUN_BOTTOM_PROF
+    zk = h / 0.34
+    prof = M.chaikin([(r, z * zk) for r, z in pts], 3)
 
     def shape(co, n):
         r = math.hypot(co.x, co.y)
@@ -86,33 +112,34 @@ def bun_bottom(name):
                 + 0.006 * M.n1((math.cos(a) * 3, math.sin(a) * 3, co.z * 6), 1, 2)
             co.x *= k
             co.y *= k
-        if co.z > 0.3 and r < 0.72:
+        if co.z > h - 0.04 and r < 0.72:
             co.z -= 0.006 * (0.5 + 0.5 * M.fbm(co, 4.0, 2, 3)) * M.smoothstep(0.0, 0.2, 0.72 - r)
         return co
 
     def detail(co, n):
-        top = co.z > 0.33 and n.z > 0.8
+        top = co.z > h - 0.01 and n.z > 0.8
         amp = 0.0015 if top else 0.004
         return co + n * amp * M.fbm(co, 14.0, 3, 4)
 
-    sh = Shader('m_bunBottom')
+    sh = Shader(f'm_{name}')
     S = sh
     _, _, z = S.xyz(S.co())
     r, _ = polar(S)
     zf = S.m('DIVIDE', z, h)
-    crust = S.ramp(zf, [(0.0, '#f7d391'), (0.1, '#efae5c'), (0.42, '#d9822f'), (0.78, '#e1913c'), (1.0, '#f0b464')])
+    crust = S.ramp(zf, P['crust'])
     blot = S.noise(scale=3.5, detail=3)
-    crust = S.mixc(crust, '#b9661f', S.mul(S.smooth(0.52, 0.72, blot), 0.45))
+    crust = S.mixc(crust, P['blot'], S.mul(S.smooth(0.52, 0.72, blot), 0.45))
     fleck = S.noise(scale=40, detail=1)
-    crust = S.mixc(crust, '#f7cf8a', S.mul(S.smooth(0.62, 0.72, fleck), 0.35))
+    crust = S.mixc(crust, P['fleck'], S.mul(S.smooth(0.62, 0.72, fleck), 0.35))
     pores = S.voronoi(scale=70, rand=1.0)
     pores2 = S.voronoi(scale=28, rand=1.0)
-    crumb = S.mixc('#fadb9a', '#e2b26a', S.mul(S.smooth(0.22, 0.0, pores), 0.75))
-    crumb = S.mixc(crumb, '#dcb06c', S.mul(S.smooth(0.2, 0.0, pores2), 0.5))
-    crumb = S.mixc(crumb, '#f1b45c', S.smooth(0.56, 0.74, r))  # toasted ring at the cut edge
-    tm = S.mul(top_mask(S, 0.6, 0.85), S.smooth(0.3, 0.335, z))
+    c0, c1, c2 = P['crumb']
+    crumb = S.mixc(c0, c1, S.mul(S.smooth(0.22, 0.0, pores), 0.75))
+    crumb = S.mixc(crumb, c2, S.mul(S.smooth(0.2, 0.0, pores2), 0.5))
+    crumb = S.mixc(crumb, P['ring'], S.smooth(0.56, 0.74, r))  # toasted ring at the cut edge
+    tm = S.mul(top_mask(S, 0.6, 0.85), S.smooth(h - 0.04, h - 0.005, z))
     col = S.mixc(crust, crumb, tm)
-    rough = S.mixf(S.remap(blot, 0, 1, 0.45, 0.62), 0.86, tm)
+    rough = S.mixf(S.remap(blot, 0, 1, P['rough'][0], P['rough'][1]), P['crumb_rough'], tm)
     hc = S.add(S.mul(S.noise(scale=45, detail=2), 0.35), S.mul(S.noise(scale=12, detail=2), 0.65))
     hcrumb = S.add(S.mul(S.smooth(0.0, 0.25, pores), 0.8), S.mul(S.smooth(0.0, 0.2, pores2), 0.6))
     height = S.mixf(hc, hcrumb, tm)
@@ -139,10 +166,24 @@ def _profile_eval(prof, t):
         d -= s
 
 
-def bun_top(name):
-    h = H['bunTop']
-    prof = M.chaikin([(0, 0.0), (0.7, 0.0), (0.785, 0.012), (0.835, 0.05), (0.852, 0.11), (0.842, 0.19), (0.8, 0.3),
-                      (0.71, 0.41), (0.565, 0.51), (0.37, 0.585), (0.16, 0.616), (0, 0.62)], 3)
+BUN_TOP_PROF = [(0, 0.0), (0.7, 0.0), (0.785, 0.012), (0.835, 0.05), (0.852, 0.11), (0.842, 0.19), (0.8, 0.3),
+                (0.71, 0.41), (0.565, 0.51), (0.37, 0.585), (0.16, 0.616), (0, 0.62)]
+
+BUN_TOP_PAL = {
+    'classic': dict(base=[(0.0, '#f8dca2'), (0.06, '#f6cd86'), (0.16, '#f0a24a'), (0.42, '#df7f2c'),
+                          (0.78, '#c9621f'), (1.0, '#c05a1c')],
+                    blot_dark=('#ad4f17', 0.4), blot_light=('#f7b65e', 0.25),
+                    crumb=('#fde5ad', '#e8c27f'), rough=(0.24, 0.42), base_rough=0.5,
+                    seeds=34, seed_col=('#e9cf98', '#fff6dc'), seed_rough=0.38, glaze=None, split=None),
+}
+
+
+def bun_top(name, h=None, pal='classic', prof_pts=None):
+    h = h or H['bunTop']
+    P = BUN_TOP_PAL[pal]
+    pts = prof_pts or BUN_TOP_PROF
+    zk = h / pts[-1][1]
+    prof = M.chaikin([(r, z * zk) for r, z in pts], 3)
 
     def shape_xyz(co):
         r = math.hypot(co.x, co.y)
@@ -164,66 +205,81 @@ def bun_top(name):
         return co + n * 0.0025 * M.fbm(co, 16.0, 3, 7)
 
     # --- dome material
-    sh = Shader('m_bunTop')
+    sh = Shader(f'm_{name}')
     S = sh
     _, _, z = S.xyz(S.co())
     zf = S.m('DIVIDE', z, h)
-    base = S.ramp(zf, [(0.0, '#f8dca2'), (0.06, '#f6cd86'), (0.16, '#f0a24a'), (0.42, '#df7f2c'), (0.78, '#c9621f'),
-                       (1.0, '#c05a1c')])
+    base = S.ramp(zf, P['base'])
     blot = S.noise(scale=2.6, detail=3)
-    base = S.mixc(base, '#ad4f17', S.mul(S.smooth(0.5, 0.75, blot), 0.4))
-    base = S.mixc(base, '#f7b65e', S.mul(S.smooth(0.45, 0.25, blot), 0.25))
+    base = S.mixc(base, P['blot_dark'][0], S.mul(S.smooth(0.5, 0.75, blot), P['blot_dark'][1]))
+    base = S.mixc(base, P['blot_light'][0], S.mul(S.smooth(0.45, 0.25, blot), P['blot_light'][1]))
+    rough = S.remap(S.noise(scale=6, detail=2), 0.3, 0.7, P['rough'][0], P['rough'][1])
+    if P['glaze']:
+        # egg-wash: soft streaks of extra gloss and a warm sheen following the dome
+        gl_col, gl_rough = P['glaze']
+        streak = S.noise(S.mapping(S.co(), scale=(2.5, 2.5, 9.0)), scale=4, detail=2)
+        g = S.smooth(0.45, 0.7, streak)
+        base = S.mixc(base, gl_col, S.mul(g, 0.12))
+        rough = S.mixf(rough, gl_rough, g)
+    if P['split']:
+        # pale oven-spring tear around the lower side (brioche)
+        sp_col, z0, z1 = P['split']
+        band = S.mul(S.smooth(z0 - 0.03, z0, z), S.smooth(z1 + 0.03, z1, z))
+        tear = S.mul(band, S.smooth(0.42, 0.6, S.noise(S.mapping(S.co(), scale=(1, 1, 0.3)), scale=3.5, detail=3)))
+        crack = S.voronoi(S.mapping(S.co(), scale=(1, 1, 3)), scale=22, feature='DISTANCE_TO_EDGE')
+        base = S.mixc(base, sp_col, S.mul(tear, 0.85))
+        base = S.mixc(base, '#c07a35', S.mul(tear, S.smooth(0.06, 0.0, crack)))
+        rough = S.mixf(rough, 0.7, tear)
     under = S.smooth(-0.4, -0.7, S.xyz(S.normal())[2])
-    crumb = S.mixc('#fde5ad', '#e8c27f', S.mul(S.smooth(0.2, 0.0, S.voronoi(scale=60)), 0.7))
+    crumb = S.mixc(P['crumb'][0], P['crumb'][1], S.mul(S.smooth(0.2, 0.0, S.voronoi(scale=60)), 0.7))
     col = S.mixc(base, crumb, under)
-    rough = S.mixf(S.remap(S.noise(scale=6, detail=2), 0.3, 0.7, 0.24, 0.42), 0.85, under)
-    rough = S.mixf(rough, 0.5, S.smooth(0.2, 0.05, zf))
+    rough = S.mixf(rough, 0.85, under)
+    rough = S.mixf(rough, P['base_rough'], S.smooth(0.2, 0.05, zf))
     height = S.add(S.mul(S.noise(scale=55, detail=2), 0.3), S.mul(S.noise(scale=14, detail=2), 0.7))
     mat = register(sh) and sh.finish(col, rough, height, 0.004)
 
-    # --- seed material
-    ss = Shader('m_seed')
-    S2 = ss
-    _, _, sz = S2.xyz(S2.normal())
-    seed_col = S2.mixc('#e9cf98', '#fff6dc', S2.smooth(0.2, 0.9, S2.noise(scale=80, detail=1)))
-    seed_mat = register(ss) and ss.finish(seed_col, 0.38, S2.noise(scale=90), 0.001)
-
     lo, hi = lathe_pair(name, prof, 40, shape, detail, mat)
-
-    # --- sesame seeds: blue-noise placement on the dome
-    dense = M.resample(prof, 0.004)
-    rnd = random.Random(11)
-    pts = []
-    tries = 0
-    while len(pts) < 34 and tries < 5000:
-        tries += 1
-        t = rnd.uniform(0.47, 0.985)
-        (pr, pz), (nr, nz) = _profile_eval(dense, t)
-        if pz < 0.2 or pr < 0.02:
-            continue
-        a = rnd.uniform(0, TAU)
-        p = Vector((pr * math.cos(a), pr * math.sin(a), pz))
-        if any((p - q).length < 0.125 for q, _ in pts):
-            continue
-        nrm = Vector((nr * math.cos(a), nr * math.sin(a), nz)).normalized()
-        pts.append((p, nrm))
     lows, highs = [lo], [hi]
-    for i, (p, nrm) in enumerate(pts):
-        p = shape_xyz(p.copy())
-        spin = rnd.uniform(0, TAU)
-        # low: 8-tri lens, half embedded
-        ring = []
-        for k in range(8):
-            a = TAU * k / 8
-            ex = 0.037 * (1.15 if math.cos(a) > 0 else 1.0)
-            ring.append((ex * math.cos(a), 0.019 * math.sin(a), -0.004))
-        sl = M.obj_from(f'{name}_s{i}', ring + [(0, 0, 0.012)], [(k, (k + 1) % 8, 8) for k in range(8)])
-        M.orient(sl, p, nrm, spin)
-        lows.append(sl)
-        shs = M.ellipsoid(f'{name}_sh{i}', 0.037, 0.019, 0.012, 24, 12, mat=seed_mat)
-        M.deform(shs, lambda co, n: Vector((co.x * (1.12 if co.x > 0 else 1.0), co.y, co.z)))
-        M.orient(shs, p - nrm * 0.0005, nrm, spin)
-        highs.append(shs)
+    if P['seeds']:
+        # --- seed material
+        ss = Shader(f'm_seed_{pal}' if pal != 'classic' else 'm_seed')
+        S2 = ss
+        seed_col = S2.mixc(P['seed_col'][0], P['seed_col'][1], S2.smooth(0.2, 0.9, S2.noise(scale=80, detail=1)))
+        seed_mat = register(ss) and ss.finish(seed_col, P['seed_rough'], S2.noise(scale=90), 0.001)
+
+        # --- sesame seeds: blue-noise placement on the dome
+        dense = M.resample(prof, 0.004)
+        rnd = random.Random(11)
+        pts_ = []
+        tries = 0
+        while len(pts_) < P['seeds'] and tries < 5000:
+            tries += 1
+            t = rnd.uniform(0.47, 0.985)
+            (pr, pz), (nr, nz) = _profile_eval(dense, t)
+            if pz < 0.2 or pr < 0.02:
+                continue
+            a = rnd.uniform(0, TAU)
+            p = Vector((pr * math.cos(a), pr * math.sin(a), pz))
+            if any((p - q).length < 0.125 for q, _ in pts_):
+                continue
+            nrm = Vector((nr * math.cos(a), nr * math.sin(a), nz)).normalized()
+            pts_.append((p, nrm))
+        for i, (p, nrm) in enumerate(pts_):
+            p = shape_xyz(p.copy())
+            spin = rnd.uniform(0, TAU)
+            # low: 8-tri lens, half embedded
+            ring = []
+            for k in range(8):
+                a = TAU * k / 8
+                ex = 0.037 * (1.15 if math.cos(a) > 0 else 1.0)
+                ring.append((ex * math.cos(a), 0.019 * math.sin(a), -0.004))
+            sl = M.obj_from(f'{name}_s{i}', ring + [(0, 0, 0.012)], [(k, (k + 1) % 8, 8) for k in range(8)])
+            M.orient(sl, p, nrm, spin)
+            lows.append(sl)
+            shs = M.ellipsoid(f'{name}_sh{i}', 0.037, 0.019, 0.012, 24, 12, mat=seed_mat)
+            M.deform(shs, lambda co, n: Vector((co.x * (1.12 if co.x > 0 else 1.0), co.y, co.z)))
+            M.orient(shs, p - nrm * 0.0005, nrm, spin)
+            highs.append(shs)
     lo = M.join(lows, name)
     hi = M.join(highs, name + '_hi')
     fit(lo, [hi], h)
@@ -272,6 +328,23 @@ def grill_nodes(S, co, width=0.05):
     return S.mul(m, top_mask(S, 0.5, 0.8))
 
 
+def burnt_cracks(S, co, scale=1.0):
+    """Charred fissures: meandering iso-lines of a warped noise, broken up into fragments
+    (reads as cracked crust, not as a cell network). Returns (crack, ash rim) masks."""
+    warped = S.vmath('ADD', co, S.vmath('SCALE', S.noise_col(scale=2.2 * scale, detail=2), s=0.35))
+    n1 = S.noise(warped, scale=2.6 * scale, detail=3, rough=0.55)
+    n2 = S.noise(warped, scale=5.5 * scale, detail=2, rough=0.5)
+    d1 = S.absf(S.sub(n1, 0.5))
+    d2 = S.absf(S.sub(n2, 0.5))
+    keep1 = S.smooth(0.5, 0.62, S.noise(scale=1.8 * scale, detail=2))
+    keep2 = S.smooth(0.6, 0.7, S.noise(scale=3.1 * scale, detail=2))
+    c1 = S.mul(S.smooth(0.03, 0.01, d1), keep1)
+    c2 = S.mul(S.smooth(0.012, 0.004, d2), S.mul(keep2, 0.5))
+    crack = S.clamp01(S.mx(c1, c2))
+    rim = S.sub(S.mul(S.smooth(0.06, 0.02, d1), keep1), c1)
+    return crack, rim
+
+
 def patty_mat(state):
     S = Shader(f'm_patty_{state}')
     co = S.co()
@@ -314,10 +387,7 @@ def patty_mat(state):
         ash = S.smooth(0.56, 0.7, S.noise(scale=4, detail=3))
         base = S.mixc(base, '#5e4e47', S.mul(ash, 0.55))
         base = S.mixc(base, '#0d0806', S.mul(S.smooth(0.45, 0.25, lump), 0.5))
-        warped = S.vmath('ADD', co, S.vmath('SCALE', S.noise_col(scale=3, detail=2), s=0.25))
-        edge = S.voronoi(warped, scale=4.2, feature='DISTANCE_TO_EDGE')
-        crack = S.mul(S.smooth(0.035, 0.008, edge), S.smooth(0.35, 0.5, S.noise(scale=2.5)))
-        rim = S.mul(S.sub(S.smooth(0.08, 0.03, edge), S.smooth(0.035, 0.008, edge)), S.smooth(0.35, 0.5, S.noise(scale=2.5)))
+        crack, rim = burnt_cracks(S, co)
         base = S.mixc(base, '#6f5d53', S.mul(S.clamp01(rim), 0.5))
         base = S.mixc(base, '#050302', crack)
         ember = S.mul(crack, S.smooth(0.58, 0.7, S.noise(scale=3)))
@@ -325,7 +395,7 @@ def patty_mat(state):
         g = grill_nodes(S, co)
         base = S.mixc(base, '#030202', S.mul(g, 0.9))
         rough = S.mixf(0.8, 0.95, ash)
-        height = S.sub(S.add(S.mul(lump, 0.7), S.mul(S.noise(scale=15), 0.3)), S.add(S.mul(crack, 1.2), S.mul(g, 0.6)))
+        height = S.sub(S.add(S.mul(lump, 0.7), S.mul(S.noise(scale=15), 0.3)), S.add(S.mul(crack, 0.6), S.mul(g, 0.6)))
         return register(S) and S.finish(base, rough, height, 0.007)
     # spoiled
     base = S.ramp(var, [(0.3, '#55652e'), (0.5, '#7b8c4a'), (0.72, '#93a35a')])
@@ -813,17 +883,17 @@ def pickle(name):
 
 
 FOODS = [
-    Food('bunBottom', H['bunBottom'], bun_bottom, 1100),
-    Food('bunTop', H['bunTop'], bun_top, 1900),
-    Food('pattyRaw', H['patty'], patty('raw'), 1250),
-    Food('pattyCooked', H['patty'], patty('cooked'), 1250),
-    Food('pattyBurnt', H['patty'], patty('burnt'), 1250),
-    Food('cheese', H['cheese'], cheese, 900, ao=0.35, extrusion=0.015, max_dist=0.05),
-    Food('melt', H['melt'], melt, 1100, ao=0.3, extrusion=0.015, max_dist=0.05),
-    Food('lettuce', H['lettuce'], lettuce, 1500, ao=0.6, extrusion=0.025, max_dist=0.07),
+    Food('bunBottom', H['bunBottom'], bun_bottom, 1100, radius=R_BUN),
+    Food('bunTop', H['bunTop'], bun_top, 1900, radius=R_BUN),
+    Food('pattyRaw', H['patty'], patty('raw'), 1250, radius=R_PATTY),
+    Food('pattyCooked', H['patty'], patty('cooked'), 1250, radius=R_PATTY),
+    Food('pattyBurnt', H['patty'], patty('burnt'), 1250, radius=R_PATTY),
+    Food('cheese', H['cheese'], cheese, 900, ao=0.35, extrusion=0.015, max_dist=0.05, min_bottom=-0.2),
+    Food('melt', H['melt'], melt, 1100, ao=0.3, extrusion=0.015, max_dist=0.05, min_bottom=-0.26),
+    Food('lettuce', H['lettuce'], lettuce, 1500, ao=0.6, extrusion=0.025, max_dist=0.07, min_bottom=-0.1),
     Food('tomato', H['tomato'], tomato, 900, ao=0.35, extrusion=0.02),
-    Food('bacon', H['bacon'], bacon, 1100, ao=0.45, extrusion=0.012, max_dist=0.04),
-    Food('pickle', H['pickle'], pickle, 1300, ao=0.4, extrusion=0.012, max_dist=0.04),
-    Food('sauce', H['sauce'], sauce, 900, ao=0.25, extrusion=0.012, max_dist=0.04),
+    Food('bacon', H['bacon'], bacon, 1100, ao=0.45, extrusion=0.012, max_dist=0.04, min_bottom=-0.02),
+    Food('pickle', H['pickle'], pickle, 1300, ao=0.4, extrusion=0.012, max_dist=0.04, min_bottom=-0.01),
+    Food('sauce', H['sauce'], sauce, 900, ao=0.25, extrusion=0.012, max_dist=0.04, min_bottom=-0.09),
     Food('spoiled', H['patty'], spoiled, 1200, ao=0.6, contract=False),
 ]

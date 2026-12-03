@@ -27,8 +27,9 @@ def select_only(objs, active):
     bpy.context.view_layer.objects.active = active
 
 
-def unwrap(o, angle=62.0, margin=0.008, down_weight=0.3):
-    """Smart-project, shrink islands that face down (rarely seen), then pack."""
+def unwrap(o, angle=62.0, margin=0.008, down_weight=0.3, inset=0.0):
+    """Smart-project, shrink islands that face down (rarely seen), then pack.
+    `inset` (fraction of the tile) leaves a gutter so atlas mips don't bleed between tiles."""
     select_only([o], o)
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
@@ -42,6 +43,11 @@ def unwrap(o, angle=62.0, margin=0.008, down_weight=0.3):
     bpy.ops.uv.select_all(action='SELECT')
     bpy.ops.uv.pack_islands(rotate=True, margin=margin, shape_method='CONCAVE')
     bpy.ops.object.mode_set(mode='OBJECT')
+    if inset > 0:
+        k = 1 - 2 * inset
+        for d in o.data.uv_layers.active.data:
+            u, v = d.uv
+            d.uv = (0.5 + (u - 0.5) * k, 0.5 + (v - 0.5) * k)
 
 
 def _weight_islands(o, down_weight):
@@ -165,6 +171,11 @@ def push_pull(img, mask):
     if mask.all():
         return img
     h, w = mask.shape
+    if h > 1 and w > 1 and (h % 2 or w % 2):  # pad odd sizes with empty texels, fill, crop
+        ph, pw = h % 2, w % 2
+        img2 = np.pad(img, ((0, ph), (0, pw), (0, 0)), mode='edge')
+        mask2 = np.pad(mask, ((0, ph), (0, pw)), mode='constant', constant_values=False)
+        return push_pull(img2, mask2)[:h, :w]
     if h <= 1 or w <= 1:
         fill = img[mask].mean(axis=0) if mask.any() else img.reshape(-1, img.shape[-1]).mean(axis=0)
         out = img.copy()
@@ -211,13 +222,14 @@ def save_image(arr, path, colorspace='sRGB', fmt='PNG', quality=92):
 
 # ----------------------------------------------------------------- atlas
 class Atlas:
-    """Square grid of equal tiles. Each low mesh bakes into its own tile."""
+    """Fixed-size square sheet split into an equal grid (grid = ceil(sqrt(n))); each low mesh bakes
+    into its own tile. Adding variants shrinks the tiles instead of growing GPU memory."""
 
-    def __init__(self, names, tile):
+    def __init__(self, names, size=2048):
         self.names = list(names)
         self.grid = max(1, math.ceil(math.sqrt(len(self.names))))
-        self.tile = tile
-        self.size = self.grid * tile
+        self.size = size
+        self.tile = size // self.grid
         self.maps = {k: np.zeros((self.size, self.size, 3), np.float32) for k in ('color', 'orm', 'normal')}
         self.maps['normal'][:] = (0.5, 0.5, 1.0)
         self.maps['orm'][:] = (1.0, 0.6, 0.0)
@@ -251,10 +263,10 @@ class Atlas:
         for key in res:
             self.maps[key][cy * t:(cy + 1) * t, cx * t:(cx + 1) * t] = res[key]
         uv = low.data.uv_layers.active.data
-        g = self.grid
+        S = self.size
         for d in uv:
             u, v = d.uv
-            d.uv = ((cx + u) / g, (cy + v) / g)
+            d.uv = ((cx + u) * t / S, (cy + v) * t / S)
 
     def save(self, folder, prefix):
         os.makedirs(folder, exist_ok=True)

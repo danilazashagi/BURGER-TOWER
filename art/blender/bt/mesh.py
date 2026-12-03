@@ -149,6 +149,23 @@ def chaikin(pts, it=3):
     return pts
 
 
+def chaikin_closed(pts, it=3):
+    """Corner-cutting smoothing of a closed polygon."""
+    for _ in range(it):
+        out = []
+        for a, b in zip(pts, pts[1:] + pts[:1]):
+            out.append((a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25))
+            out.append((a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75))
+        pts = out
+    return pts
+
+
+def resample_closed(pts, ds):
+    """Uniform arc-length resampling of a closed polygon (first point not repeated)."""
+    out = resample(pts + pts[:1], ds)
+    return out[:-1]
+
+
 def resample(pts, ds):
     """Uniform arc-length resampling (keeps both ends)."""
     seg = [math.dist(a, b) for a, b in zip(pts, pts[1:])]
@@ -188,8 +205,9 @@ def adaptive(pts, max_angle_deg=12.0, max_len=0.25):
 
 
 # ----------------------------------------------------------------- primitives
-def lathe(name, profile, seg, mat=None, phase=0.0):
-    """Revolves [(r, z)] around Z. r == 0 points become poles."""
+def lathe(name, profile, seg, mat=None, phase=0.0, closed=False):
+    """Revolves [(r, z)] around Z. r == 0 points become poles. closed=True joins the last profile
+    point back to the first (rings / tori; don't repeat the first point)."""
     verts, rows = [], []
     for r, z in profile:
         if r < 1e-6:
@@ -203,7 +221,8 @@ def lathe(name, profile, seg, mat=None, phase=0.0):
                 verts.append((r * math.cos(a), r * math.sin(a), z))
             rows.append(idx)
     faces = []
-    for A, B in zip(rows, rows[1:]):
+    pairs = list(zip(rows, rows[1:])) + ([(rows[-1], rows[0])] if closed else [])
+    for A, B in pairs:
         if len(A) == 1 and len(B) == 1:
             continue
         for i in range(seg):

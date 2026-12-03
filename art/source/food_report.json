@@ -77,6 +77,126 @@
   "bottom": -0.0032,
   "radius": 0.887
  },
- "_food_kb": 854.3,
- "_box_kb": 75.0
+ "onion": {
+  "tris": 1300,
+  "top": 0.09,
+  "bottom": -0.0039,
+  "radius": 0.715
+ },
+ "chickenRaw": {
+  "tris": 1350,
+  "top": 0.24,
+  "bottom": -0.0051,
+  "radius": 1.058
+ },
+ "chickenCooked": {
+  "tris": 1350,
+  "top": 0.24,
+  "bottom": -0.0051,
+  "radius": 1.058
+ },
+ "chickenBurnt": {
+  "tris": 1350,
+  "top": 0.24,
+  "bottom": -0.0051,
+  "radius": 1.058
+ },
+ "egg": {
+  "tris": 1100,
+  "top": 0.08,
+  "bottom": -0.004,
+  "radius": 0.784
+ },
+ "swiss": {
+  "tris": 1200,
+  "top": 0.06,
+  "bottom": -0.1459,
+  "radius": 1.117
+ },
+ "jalapeno": {
+  "tris": 1300,
+  "top": 0.06,
+  "bottom": -0.0044,
+  "radius": 0.617
+ },
+ "briocheBottom": {
+  "tris": 1100,
+  "top": 0.36,
+  "bottom": -0.0062,
+  "radius": 0.819
+ },
+ "briocheTop": {
+  "tris": 1300,
+  "top": 0.66,
+  "bottom": 0.0,
+  "radius": 0.858
+ },
+ "wagyuRaw": {
+  "tris": 1250,
+  "top": 0.27,
+  "bottom": -0.0059,
+  "radius": 0.876
+ },
+ "wagyuCooked": {
+  "tris": 1250,
+  "top": 0.27,
+  "bottom": -0.0059,
+  "radius": 0.876
+ },
+ "wagyuBurnt": {
+  "tris": 1250,
+  "top": 0.27,
+  "bottom": -0.0059,
+  "radius": 0.876
+ },
+ "mushroom": {
+  "tris": 1300,
+  "top": 0.09,
+  "bottom": -0.0094,
+  "radius": 0.849
+ },
+ "bbq": {
+  "tris": 900,
+  "top": 0.03,
+  "bottom": -0.0991,
+  "radius": 0.793
+ },
+ "clubBun": {
+  "tris": 1000,
+  "top": 0.22,
+  "bottom": -0.0045,
+  "radius": 0.814
+ },
+ "plantRaw": {
+  "tris": 1250,
+  "top": 0.25,
+  "bottom": -0.0059,
+  "radius": 0.875
+ },
+ "plantCooked": {
+  "tris": 1250,
+  "top": 0.25,
+  "bottom": -0.0059,
+  "radius": 0.875
+ },
+ "plantBurnt": {
+  "tris": 1250,
+  "top": 0.25,
+  "bottom": -0.0059,
+  "radius": 0.875
+ },
+ "charcoalBottom": {
+  "tris": 1100,
+  "top": 0.34,
+  "bottom": -0.0059,
+  "radius": 0.817
+ },
+ "charcoalTop": {
+  "tris": 1792,
+  "top": 0.62,
+  "bottom": 0.0,
+  "radius": 0.853
+ },
+ "_food_kb": 1587.1,
+ "_box_kb": 79.2
 }

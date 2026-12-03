@@ -10,7 +10,7 @@ import { BUSINESSES, type BusinessId } from '../config/economy';
 import type { BusinessInfo } from '../meta/Empire';
 import { Assets, loadEmpireAssets } from '../render/Assets';
 import { signTexture } from '../render/Materials';
-import { canvasTexture } from '../render/geo';
+import { canvasTexture, merge, paint, rng } from '../render/geo';
 import { Particles } from '../render/Particles';
 
 export interface EmpireSceneDeps {
@@ -67,6 +67,9 @@ const ROAD_Z = 5.6;
 const MAX_CUSTOMERS = 6;
 const MAX_ROAD_CARS = 8;
 const MAX_LANE_CARS = 3;
+/** Drive-thru lane (plot-local x, z), street -> pickup window -> exit. Placeholder: a straight lane. */
+const LANE_PLACEHOLDER: ReadonlyArray<readonly [number, number]> = [[1.9, 4], [1.9, -3.2]];
+const LANE_GLB: ReadonlyArray<readonly [number, number]> = [[2.4, 3.9], [2.4, 0.2], [2.25, -0.25], [1.85, -0.5], [1.3, -0.58], [-3.3, -0.58]];
 const POPS = 10;
 const PITCH = 0.74;
 const MAX_LANES = 4;
@@ -140,6 +143,134 @@ const PLACEHOLDER: Record<Exclude<BusinessId, 'stand'>, PartSpec[][]> = {
   ],
 };
 
+// ---------------------------------------------------------------- instanced crowds & scenery
+
+const tmpM = new THREE.Matrix4();
+const tmpM2 = new THREE.Matrix4();
+const tmpQ = new THREE.Quaternion();
+const tmpS = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+const ONE = new THREE.Vector3(1, 1, 1);
+
+function chainVisible(o: THREE.Object3D | null): boolean {
+  for (; o; o = o.parent) if (!o.visible) return false;
+  return true;
+}
+
+interface BatchSlot { geo: THREE.BufferGeometry; mat: THREE.Material; cap: number; n: number; mesh: THREE.InstancedMesh | null }
+interface BatchItem { node: THREE.Object3D; start: THREE.Object3D | null; parts: Array<{ slot: BatchSlot; local: THREE.Matrix4 }>; idle: number; phase: number }
+
+/**
+ * Repeated empire.glb figures and cars (walkers, traffic, staff and queues inside the stage nodes) drawn as
+ * one InstancedMesh per (geometry, material). Each frame the instance matrices are rewritten from the tracked
+ * nodes, so the scene graph (stage toggles, stage pops, plot layout, agent holders) still drives them.
+ */
+class Batcher {
+  private slots = new Map<string, BatchSlot>();
+  private items: BatchItem[] = [];
+  private built = false;
+  constructor(private parent: THREE.Object3D) {}
+
+  /** `node`: transform + visibility; `src`: meshes to draw (its own meshes are hidden when src === node). `idle` > 0 adds a small idle bob/sway. */
+  add(node: THREE.Object3D, src: THREE.Object3D, idle = 0): void {
+    if (this.built) return;
+    src.updateWorldMatrix(true, true);
+    const inv = tmpM.copy(src.matrixWorld).invert();
+    const parts: BatchItem['parts'] = [];
+    src.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || Array.isArray(m.material)) return;
+      const key = `${m.geometry.uuid}|${m.material.uuid}`;
+      let slot = this.slots.get(key);
+      if (!slot) { slot = { geo: m.geometry, mat: m.material, cap: 0, n: 0, mesh: null }; this.slots.set(key, slot); }
+      slot.cap++;
+      parts.push({ slot, local: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld) });
+      if (src === node) m.visible = false;
+    });
+    if (!parts.length) return;
+    const start = (node as THREE.Mesh).isMesh ? node.parent : node;
+    this.items.push({ node, start, parts, idle, phase: this.items.length * 1.37 });
+  }
+
+  build(): void {
+    this.built = true;
+    for (const s of this.slots.values()) {
+      const m = new THREE.InstancedMesh(s.geo, s.mat, Math.max(1, s.cap));
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.frustumCulled = false; // instances span the whole district
+      m.count = 0;
+      s.mesh = m;
+      this.parent.add(m);
+    }
+  }
+
+  /** Call after the scene's world matrices are current. */
+  update(t: number): void {
+    if (!this.built) return;
+    for (const s of this.slots.values()) s.n = 0;
+    for (const it of this.items) {
+      if (!chainVisible(it.start)) continue;
+      let base = it.node.matrixWorld;
+      if (it.idle) {
+        const k = t * 2.2 + it.phase;
+        tmpQ.setFromAxisAngle(UP, Math.sin(k * 0.5) * 0.22 * it.idle);
+        tmpS.set(0, Math.max(0, Math.sin(k * 1.6)) * 0.05 * it.idle, 0);
+        tmpM2.compose(tmpS, tmpQ, ONE);
+        base = tmpM2.premultiply(it.node.matrixWorld);
+      }
+      for (const p of it.parts) p.slot.mesh!.setMatrixAt(p.slot.n++, tmpM.multiplyMatrices(base, p.local));
+    }
+    for (const s of this.slots.values()) {
+      const m = s.mesh!;
+      m.count = s.n;
+      m.visible = s.n > 0;
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+
+/** Low-poly scenery pieces (vertex colors, one shared material, instanced). */
+function sceneryGeometries(): Record<'pine' | 'round' | 'roundDark' | 'bush' | 'house0' | 'house1' | 'house2' | 'house3', THREE.BufferGeometry> {
+  const trunk = (h: number) => paint(new THREE.CylinderGeometry(0.13, 0.18, h, 6).translate(0, h / 2, 0), '#8a5a33');
+  const pine = merge([
+    trunk(0.8),
+    paint(new THREE.ConeGeometry(1.0, 1.5, 7).translate(0, 1.35, 0), '#3f9f4a'),
+    paint(new THREE.ConeGeometry(0.78, 1.25, 7).translate(0, 2.05, 0), '#46ad50'),
+    paint(new THREE.ConeGeometry(0.52, 1.0, 7).translate(0, 2.7, 0), '#52bb58'),
+  ]);
+  const ball = (c1: string, c2: string) => merge([
+    trunk(1.0),
+    paint(new THREE.IcosahedronGeometry(0.95, 1).scale(1, 0.92, 1).translate(0, 1.75, 0), (_x, y) => new THREE.Color(y > 1.9 ? c2 : c1)),
+    paint(new THREE.IcosahedronGeometry(0.6, 0).translate(0.55, 1.35, 0.2), c1),
+  ]);
+  const bush = merge([
+    paint(new THREE.IcosahedronGeometry(0.55, 1).scale(1, 0.75, 1).translate(0, 0.3, 0), '#4caf4f'),
+    paint(new THREE.IcosahedronGeometry(0.4, 0).scale(1, 0.8, 1).translate(0.45, 0.24, 0.1), '#57ba56'),
+  ]);
+  /** Small town house (front = +z): body, gable roof, door, windows. Unit footprint ~4 x 3.6. */
+  const house = (wall: string, roof: string, trim: string) => {
+    const parts = [
+      paint(new THREE.BoxGeometry(4, 2.8, 3.6).translate(0, 1.4, 0), wall),
+      paint(new THREE.BoxGeometry(4.2, 0.18, 3.8).translate(0, 2.85, 0), trim),
+      paint(new THREE.CylinderGeometry(0.01, 2.2 * Math.SQRT2, 1.6, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 0.92).translate(0, 3.7, 0), roof),
+      paint(new THREE.BoxGeometry(0.85, 1.4, 0.1).translate(0, 0.7, 1.82), '#7a4a2a'),
+      paint(new THREE.BoxGeometry(0.5, 0.9, 0.5).translate(1.2, 3.8, -0.6), trim),
+    ];
+    for (const x of [-1.3, 1.3]) parts.push(paint(new THREE.BoxGeometry(0.8, 0.75, 0.08).translate(x, 1.65, 1.82), '#8fd3ff'));
+    for (const x of [-1.3, 0, 1.3]) parts.push(paint(new THREE.BoxGeometry(0.7, 0.6, 0.08).translate(x, 2.25, -1.82), '#8fd3ff'));
+    return merge(parts);
+  };
+  return {
+    pine, round: ball('#5cbf45', '#79d354'), roundDark: ball('#3f9f4a', '#52b552'), bush,
+    house0: house('#fff1d6', '#e5533d', '#ffffff'),
+    house1: house('#cfe9ff', '#3b6fd1', '#ffffff'),
+    house2: house('#ffd8c2', '#8a5a3a', '#fff6e8'),
+    house3: house('#d8f5dc', '#2f9a8a', '#ffffff'),
+  };
+}
+
 const CUSTOMER_COLORS = ['#ef3b2c', '#2f8cff', '#43c35a', '#ffc928', '#9c5bff', '#ff8a1f'];
 const CAR_COLORS = ['#ff4136', '#2f8ff0', '#35c46a', '#ffc928', '#ffffff', '#9c5bff'];
 
@@ -156,6 +287,8 @@ export class EmpireScene {
   private plots: PlotView[] = [];
   private roadCars: Agent[] = [];
   private laneCars: Agent[] = [];
+  private lanePath: ReadonlyArray<readonly [number, number]> = LANE_PLACEHOLDER;
+  private laneWindow: readonly [number, number] = [1.9, 0];
   private lanes: Array<{ z: number; x0: number; x1: number }> = [];
   /** One street (road + sidewalk) per lane, pooled; laid out by layout(). */
   private streets: Array<{ road: THREE.Mesh; walk: THREE.Mesh; tex: THREE.Texture }> = [];
@@ -174,6 +307,10 @@ export class EmpireScene {
   private active = false;
   private selected = -1;
   private glbApplied = false;
+  private batcher: Batcher;
+  /** Instanced backdrop (trees, hedges, houses); re-placed by layout(). */
+  private scenery = new Map<string, THREE.InstancedMesh>();
+  private bobbers: THREE.Object3D[] = [];
 
   // camera
   private focus = new THREE.Vector3();
@@ -208,7 +345,19 @@ export class EmpireScene {
     this.scene.add(this.sun, this.sun.target);
     this.particles = new Particles(this.scene);
 
-    const grass = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), this.mat('#8fd16a', 0.95));
+    // Lawn with mowing stripes: a calmer, deeper green than the bright plot grass so the plots pop.
+    const lawn = canvasTexture(256, 256, (c) => {
+      c.fillStyle = '#6dbb52'; c.fillRect(0, 0, 256, 256);
+      c.fillStyle = '#77c55b'; c.fillRect(0, 0, 256, 128);
+      const r = rng(7);
+      for (let i = 0; i < 900; i++) {
+        c.fillStyle = r() < 0.5 ? 'rgba(40,110,40,0.10)' : 'rgba(230,255,200,0.10)';
+        c.fillRect(r() * 256, r() * 256, 2 + r() * 3, 2 + r() * 3);
+      }
+    });
+    lawn.wrapS = lawn.wrapT = THREE.RepeatWrapping;
+    lawn.repeat.set(400 / 9, 400 / 9);
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ map: lawn, roughness: 0.95 }));
     grass.rotation.x = -Math.PI / 2;
     grass.receiveShadow = true;
     this.scene.add(grass);
@@ -230,13 +379,24 @@ export class EmpireScene {
       this.scene.add(road, walk);
       this.streets.push({ road, walk, tex });
     }
+    this.batcher = new Batcher(this.scene);
+    const sceneryMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+    for (const [name, geo] of Object.entries(sceneryGeometries())) {
+      const m = new THREE.InstancedMesh(geo, sceneryMat, name.startsWith('house') ? 24 : 420);
+      m.castShadow = !name.startsWith('house');
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      m.count = 0;
+      this.scenery.set(name, m);
+      this.scene.add(m);
+    }
     for (let i = 0; i < this.ids.length; i++) this.plots.push(this.buildPlot(this.ids[i], i));
     for (let i = 0; i < MAX_ROAD_CARS; i++) this.roadCars.push(this.makeAgent(this.carVisual(i), 0));
     for (const c of this.roadCars) this.scene.add(c.holder);
     const dt = this.plots[this.ids.indexOf('driveThru')];
     for (let i = 0; i < MAX_LANE_CARS; i++) {
       const a = this.makeAgent(this.carVisual(i + 3), 0);
-      a.p = -i * 2.4;
+      a.p = i * 3;
       this.laneCars.push(a);
       dt.root.add(a.holder);
     }
@@ -288,9 +448,12 @@ export class EmpireScene {
       const info = infos.find((x) => x.id === p.id);
       if (!info) continue;
       this.showStage(p, info.stage);
-      p.plotTile.visible = info.unlocked || info.owned;
+      // glb: the fenced lot carries its own FOR SALE board, so it is the for-sale look too; locked lots
+      // cover that board with the LEVEL sign. Placeholders: plain tile + FOR SALE sign / brown locked tile.
+      const lot = p.lockedTile.userData.glb === true;
+      p.plotTile.visible = info.owned || (info.unlocked && !lot);
       p.lockedTile.visible = !p.plotTile.visible;
-      p.sale.visible = !info.owned;
+      p.sale.visible = !info.owned && !(lot && info.unlocked);
       const key = info.owned ? '' : info.unlocked ? 'sale' : 'locked';
       if (key && key !== p.saleKey) {
         p.saleKey = key;
@@ -422,16 +585,35 @@ export class EmpireScene {
       c.holder.position.set(c.p, 0, lane.z + (c.dir > 0 ? 0.9 : -0.9));
       c.holder.rotation.y = c.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     }
+    // drive-thru: cars follow the lane polyline, easing to a crawl at the pickup window
+    const path = this.lanePath;
+    let len = 0;
+    for (let k = 1; k < path.length; k++) len += Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]);
     for (const c of this.laneCars) {
       if (!c.holder.visible) continue;
-      c.p -= 1.4 * dt; // local z: from the street (+) toward the window (-)
-      if (c.p < -3.2) c.p += 7.2;
-      c.holder.position.set(1.9, 0, c.p);
-      c.holder.rotation.y = Math.PI;
-      const s = Math.min(1, Math.max(0, (4 - c.p) * 2), Math.max(0, (c.p + 3.2) * 3));
-      c.holder.scale.setScalar(s);
+      const hp = c.holder.position;
+      const near = Math.hypot(hp.x - this.laneWindow[0], hp.z - this.laneWindow[1]);
+      c.p = (c.p + dt * 1.25 * (0.55 + 0.45 * Math.min(1, near))) % len;
+      let d = c.p, k = 1;
+      for (; k < path.length - 1; k++) {
+        const sl = Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]);
+        if (d <= sl) break;
+        d -= sl;
+      }
+      const [ax, az] = path[k - 1], [bx, bz] = path[k];
+      const sl = Math.hypot(bx - ax, bz - az) || 1;
+      const u = Math.min(1, d / sl);
+      c.holder.position.set(ax + (bx - ax) * u, 0, az + (bz - az) * u);
+      c.holder.rotation.y = Math.atan2(bx - ax, bz - az);
+      c.holder.scale.setScalar(Math.min(1, c.p * 2, (len - c.p) * 2));
+    }
+    for (let i = 0; i < this.bobbers.length; i++) {
+      const o = this.bobbers[i];
+      o.position.y = (o.userData.baseY as number) + Math.sin(t * 1.3 + i * 2.1) * 0.18;
     }
     this.particles.update(dt);
+    this.scene.updateMatrixWorld();
+    this.batcher.update(t);
   }
 
   render(): void {
@@ -534,8 +716,61 @@ export class EmpireScene {
       c.p = l.x0 + ((i * 0.37) % 1) * (l.x1 - l.x0);
     }
     if (this.selected >= 0) this.selRing.position.set(this.plots[this.selected].root.position.x, 0.07, this.plots[this.selected].root.position.z);
+    this.placeScenery();
     this.clampFocus(this.focusTarget);
     this.clampFocus(this.focus);
+  }
+
+  /** Fills the lawn around the district: pines at the plot corners, hedges behind each row, a jittered park
+   *  of trees (bushes in front of the street), and a row of small houses at the back. Deterministic. */
+  private placeScenery(): void {
+    const r = rng(this.portrait ? 11 : 5);
+    const counts = new Map<string, number>();
+    for (const k of this.scenery.keys()) counts.set(k, 0);
+    const put = (name: string, x: number, z: number, s: number, rotY = r() * Math.PI * 2) => {
+      const m = this.scenery.get(name)!;
+      const i = counts.get(name)!;
+      if (i >= m.instanceMatrix.count) return;
+      tmpQ.setFromAxisAngle(UP, rotY);
+      tmpM.compose(tmpV.set(x, 0, z), tmpQ, tmpS.set(s, s, s));
+      m.setMatrixAt(i, tmpM);
+      counts.set(name, i + 1);
+    };
+    const half = PLOT / 2;
+    const free = (x: number, z: number, pad: number) => {
+      for (const p of this.plots) if (Math.abs(x - p.root.position.x) < half + pad && Math.abs(z - p.root.position.z) < half + pad) return false;
+      for (const l of this.lanes) if (x > l.x0 - pad && x < l.x1 + pad && z > l.z - 2.9 - pad && z < l.z + 2.0 + pad) return false;
+      return true;
+    };
+    const minX = this.boundsMin.x - (this.portrait ? SPACING_X / 2 : 0), maxX = this.boundsMax.x + (this.portrait ? SPACING_X / 2 : 0);
+    let minZ = Infinity, maxZ = -Infinity;
+    for (const p of this.plots) { minZ = Math.min(minZ, p.root.position.z); maxZ = Math.max(maxZ, p.root.position.z); }
+    // pines at the back corners of every plot, a hedge behind every row
+    for (const p of this.plots) {
+      const px = p.root.position.x, pz = p.root.position.z;
+      for (const sx of [-1, 1]) if (!this.portrait || sx * px > 0) put('pine', px + sx * (half + 0.6), pz - half - 0.5, 0.95 + r() * 0.3);
+      for (let x = px - half - 0.6; x <= px + half + 0.7; x += 1.25) put('bush', x + (r() - 0.5) * 0.3, pz - half - 1.5 + (r() - 0.5) * 0.4, 0.75 + r() * 0.35);
+    }
+    // park fill: open lawn beside the district, a sparse band behind it, a row of houses, then a denser wood
+    const hz = minZ - (this.portrait ? 15 : 18);
+    const step = 3.6;
+    for (let x = minX - 44; x <= maxX + 44; x += step) {
+      for (let z = hz - 22; z <= maxZ + 22; z += step * 0.95) {
+        const jx = x + (r() - 0.5) * 2.4, jz = z + (r() - 0.5) * 2.4;
+        const front = jz > maxZ + 7;
+        const p = front ? 0.22 : jz > minZ - 6.5 ? 0.3 : jz > hz + 3.2 ? 0.28 : jz > hz - 3.5 ? 0 : 0.62;
+        if (r() > p || !free(jx, jz, front ? 1.6 : 1.4)) continue;
+        const k = r();
+        if (front) put('bush', jx, jz, 0.9 + r() * 0.4);
+        else put(k < 0.4 ? 'pine' : k < 0.72 ? 'round' : 'roundDark', jx, jz, 0.8 + r() * 0.4);
+      }
+    }
+    // a street of small houses behind the district
+    for (let x = minX - 40; x <= maxX + 40; x += 7.2) {
+      put(`house${Math.floor(r() * 4)}`, x + (r() - 0.5) * 1.2, hz + (r() - 0.5) * 0.8, 0.72 + r() * 0.16, (r() - 0.5) * 0.16);
+      if (r() < 0.6) put(r() < 0.5 ? 'round' : 'pine', x + 3.6, hz + 0.6, 0.75 + r() * 0.25);
+    }
+    for (const [k, m] of this.scenery) { m.count = counts.get(k)!; m.instanceMatrix.needsUpdate = true; }
   }
 
   private plotCenter(i: number, out: THREE.Vector3): void {
@@ -581,11 +816,6 @@ export class EmpireScene {
     const root = new THREE.Group();
     root.name = `plot_${id}`;
     this.scene.add(root);
-    for (const sx of [-1, 1]) {
-      const trunk = this.part(['#8a5a33', 0.3, 1.2, 0.3, sx * 3.4, 0.6, -3.6, 'cyl']);
-      const crown = this.part(['#4fb34a', 1.6, 2.2, 1.6, sx * 3.4, 2.0, -3.6, 'cone']);
-      root.add(trunk, crown);
-    }
     // plot tiles
     const plotTile = this.part(['#d9cfbd', PLOT, 0.14, PLOT, 0, 0.07, 0]);
     plotTile.castShadow = false;
@@ -594,7 +824,7 @@ export class EmpireScene {
     root.add(plotTile, lockedTile);
     // for-sale / locked sign
     const sale = new THREE.Group();
-    const saleMat = new THREE.MeshBasicMaterial({ map: signTexture('FOR SALE', '🏷️', '#22b14c') });
+    const saleMat = new THREE.MeshBasicMaterial({ map: signTexture('FOR SALE', '🏷️', '#22b14c'), alphaTest: 0.5 });
     const board = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.3), saleMat);
     board.position.set(0, 1.9, 1.2);
     const pole = this.part(['#7a5a3a', 0.16, 1.4, 0.16, 0, 0.7, 1.15]);
@@ -680,9 +910,10 @@ export class EmpireScene {
     this.glbApplied = true;
     const customers: THREE.Object3D[] = [];
     const cars: THREE.Object3D[] = [];
+    root.updateMatrixWorld(true);
     root.traverse((o) => {
       if (o.name.startsWith('prop_customer_')) customers.push(o);
-      else if (o.name.startsWith('prop_car_')) cars.push(o);
+      else if (o.name.startsWith('prop_car_') && o.name !== 'prop_car_delivery') cars.push(o); // the delivery truck is factory-only
     });
     const locked = root.getObjectByName('locked_plot');
     for (const p of this.plots) {
@@ -691,6 +922,7 @@ export class EmpireScene {
       if (src) {
         const clone = src.clone(true);
         clone.position.set(0, clone.position.y, 0);
+        clone.getObjectByName(`${p.id}_plot`)?.removeFromParent(); // the plot tile is swapped in separately below
         const stages: THREE.Object3D[] = [];
         for (let k = 1; k <= n; k++) {
           const s = clone.getObjectByName(`${p.id}_s${k}`);
@@ -702,7 +934,26 @@ export class EmpireScene {
           p.stages = stages;
           p.mode = src.userData?.stageMode === 'replace' ? 'replace' : 'additive';
           p.bigBurgers.length = 0;
-          clone.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } if (/burger_spin|bigBurger/i.test(o.name)) p.bigBurgers.push(o); });
+          const crowd: THREE.Object3D[] = [];
+          // instance nodes of the stages only (their primitive child meshes are named after the prop mesh)
+          const crowdRe = new RegExp(`^${p.id}_s\\d+_(customer_[a-z]|staff_[a-z]+|car_[a-z]+)_\\d+$`);
+          clone.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; }
+            if (/burger_spin|bigBurger/i.test(o.name)) p.bigBurgers.push(o);
+            else if (/_bob_\d+$/.test(o.name)) { o.userData.baseY = o.position.y; this.bobbers.push(o); }
+            else if (crowdRe.test(o.name)) crowd.push(o);
+          });
+          if (p.id === 'driveThru') {
+            // lane 1 gets moving cars (see update); its parked cars go, lane 2 keeps its waiting queue
+            this.lanePath = LANE_GLB;
+            this.laneWindow = [-1.1, -0.58];
+            for (let k = crowd.length - 1; k >= 0; k--) {
+              const o = crowd[k];
+              if (/_car_/.test(o.name) && (Math.abs(o.position.x - 2.4) < 0.2 || Math.abs(o.position.z + 0.58) < 0.2)) { o.removeFromParent(); crowd.splice(k, 1); }
+            }
+          }
+          // staff and queues idle-bob; parked cars stay still (all instanced)
+          for (const o of crowd) this.batcher.add(o, o, /_car_/.test(o.name) ? 0 : 1);
           p.glb = true;
           p.shownStage = -1;
         } else {
@@ -711,13 +962,22 @@ export class EmpireScene {
       }
       const tile = root.getObjectByName(`${p.id}_plot`);
       if (tile) p.plotTile = this.swapTile(p, p.plotTile, tile);
-      if (locked) p.lockedTile = this.swapTile(p, p.lockedTile, locked);
+      if (locked) {
+        p.lockedTile = this.swapTile(p, p.lockedTile, locked);
+        p.lockedTile.userData.glb = true;
+        // the LEVEL board sits exactly over the lot's own FOR SALE board (posts included in the model)
+        const [board, pole] = p.sale.children;
+        board.position.set(0, 1.59, 1.8);
+        board.scale.set(1.7 / 2.6, 0.98 / 1.3, 1);
+        pole.visible = false;
+      }
     }
     if (customers.length) for (const p of this.plots) p.customers.forEach((a, k) => this.swapVisual(a, customers[(p.index * 3 + k) % customers.length]));
     if (cars.length) {
       this.roadCars.forEach((a, k) => this.swapVisual(a, cars[k % cars.length]));
       this.laneCars.forEach((a, k) => this.swapVisual(a, cars[(k + 2) % cars.length]));
     }
+    this.batcher.build();
   }
 
   private swapTile(p: PlotView, old: THREE.Object3D, src: THREE.Object3D): THREE.Object3D {
@@ -730,14 +990,11 @@ export class EmpireScene {
     return c;
   }
 
+  /** Agent visual -> an instance of the glb prop (drawn by the batcher at the holder's transform). */
   private swapVisual(a: Agent, src: THREE.Object3D): void {
     if (a.visual) a.holder.remove(a.visual);
-    const c = src.clone(true);
-    c.position.set(0, 0, 0);
-    c.rotation.set(0, 0, 0);
-    c.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    a.visual = c;
-    a.holder.add(c);
+    a.visual = null;
+    this.batcher.add(a.holder, src);
   }
 
   private makeAgent(visual: THREE.Object3D, lane: number): Agent {

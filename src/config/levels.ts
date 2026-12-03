@@ -1,17 +1,36 @@
 // Level definitions, built from reusable segments (see segments.ts).
-// To add a level: append a LevelDef. No game code changes needed.
+// LEVELS = the approved v0.1 levels 1-5 (unchanged). Levels 6-100 and endless are composed
+// from progression.ts chunks by src/game/LevelComposer.ts into the same LevelDef shape.
 
+import type { KitchenId } from './content';
+import type { Kind } from './ingredients';
+import type { Archetype } from './progression';
 import type { SegParams } from './segments';
 
-export type SegmentCall = [string, SegParams?];
+/** [segment name, params, mirrored (x -> -x)] */
+export type SegmentCall = [string, SegParams?, boolean?];
 
 export interface LevelDef {
   name: string;
   speed: number;
   /** Ingredients already on the bun at start (before upgrades). */
-  start?: Array<'patty' | 'cheese' | 'lettuce' | 'tomato'>;
+  start?: Kind[];
   tutorial?: boolean;
   segments: SegmentCall[];
+  // ---- v0.2 (filled by the composer; v0.1 levels default to Classic)
+  /** Kitchen whose pools/bun/recipes/theme the level uses. */
+  kitchen?: KitchenId;
+  archetype?: Archetype;
+  /** Planned hazards per 100 units (composer target). */
+  hazardDensity?: number;
+  /** Chunk ids in order (dev info). */
+  chunks?: string[];
+  /** Target run length in seconds [min, max]. */
+  lengthSec?: readonly [number, number];
+  milestone?: boolean;
+  boss?: boolean;
+  /** 1-based level number. */
+  level?: number;
 }
 
 export const LEVELS: LevelDef[] = [

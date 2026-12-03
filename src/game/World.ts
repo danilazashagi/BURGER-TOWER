@@ -2,20 +2,41 @@
 // handles visibility windows and reports collisions to the game.
 
 import * as THREE from 'three';
-import { LEVELS, type LevelDef } from '../config/levels';
-import { SEGMENTS, type EntitySpec, type GateEffect, type StationType } from '../config/segments';
-import { BALANCE } from '../config/balance';
+import type { LevelDef } from '../config/levels';
+import type { GateEffect, StationType } from '../config/segments';
+import { BALANCE, KITCHEN_HAZARDS as KH } from '../config/balance';
 import { variantFor, type CookState, type Kind } from '../config/ingredients';
 import type { IngredientRenderer } from '../render/IngredientRenderer';
 import { col, type Particles } from '../render/Particles';
 import { Props, applyLift, type PropHandles } from '../render/Props';
+import { PropsKitchen, type KitchenHandles } from '../render/PropsKitchen';
+import type { Materials } from '../render/Materials';
+import { drawVariant } from './drawVariant';
+import { levelDef } from './LevelComposer';
+import { expandLevel, validateLevel } from './LevelCheck';
+
+export { levelDef, expandLevel, validateLevel };
 
 export interface Pickup { kind: Kind; cook: CookState; x: number; d: number; taken: boolean; phase: number }
-interface Base { x: number; d: number; done: boolean; props: PropHandles }
-export interface Station extends Base { type: StationType; w: number; len: number; active: number }
+interface Base { x: number; d: number; done: boolean; props: PropHandles; kit?: KitchenHandles }
+export interface Station extends Base {
+  type: StationType; w: number; len: number; active: number;
+  /** Dispensers: kind and count to drop. */
+  kind?: Kind; n?: number;
+  /** Recipe printers: index among the level's printers (picks the featured recipe). */
+  kitIndex: number;
+}
 export interface Gate extends Base { effect: GateEffect; w: number; pair?: Gate; /** Seconds since passed (-1 = not passed). */ flash: number; good: boolean }
-export interface Hazard extends Base { type: 'knife' | 'hotplate' | 'spoiled' | 'press'; w: number; len: number; r: number; phase: number; hitTimer: number }
+export type HazardType = 'knife' | 'hotplate' | 'spoiled' | 'press' | 'spatula' | 'hands' | 'flambe' | 'claw' | 'laser';
+export interface Hazard extends Base {
+  type: HazardType; w: number; len: number; r: number; phase: number; hitTimer: number;
+  // ---- v0.2 timing / motion (see EntitySpec docs in segments.ts)
+  period: number; on: number; tele: number; amp: number; side: -1 | 0 | 1; h: number; range: number; speed: number; dir: 1 | -1;
+}
 export interface Divider { d: number; len: number; props: PropHandles }
+
+/** Timed hazard phase: 0 = off (safe), 1 = telegraph, 2 = active (dangerous). */
+export type CycleState = 0 | 1 | 2;
 
 export interface BuiltLevel {
   def: LevelDef;
@@ -27,7 +48,6 @@ export interface BuiltLevel {
   dividers: Divider[];
 }
 
-const FINISH_PAD = 4;
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
@@ -42,46 +62,14 @@ const C_PLATE_HAZE = col('#ffd2a0');
 const C_SMOKE = col('#e8e2dc');
 const C_SMOKE_HOT = col('#8a817b');
 const C_SPOIL = col('#9ccc3a');
-
-export function levelDef(index: number): LevelDef {
-  return LEVELS[index % LEVELS.length];
-}
-
-/** Expands a level definition into absolute-distance entity specs. */
-export function expandLevel(def: LevelDef): { specs: EntitySpec[]; length: number } {
-  const specs: EntitySpec[] = [];
-  let cursor = 0;
-  for (const [name, params] of def.segments) {
-    const seg = SEGMENTS[name];
-    if (!seg) { console.warn(`Unknown segment "${name}"`); continue; }
-    const s = seg(params ?? {});
-    for (const it of s.items) specs.push({ ...it, d: it.d + cursor } as EntitySpec);
-    cursor += s.len;
-  }
-  return { specs, length: cursor + FINISH_PAD };
-}
-
-/** Dev-time fairness check: warns if hazards fully block the belt or crowd each other. */
-export function validateLevel(def: LevelDef, specs: EntitySpec[]): string[] {
-  const warn: string[] = [];
-  const half = BALANCE.track.width / 2;
-  const hazards = specs.filter((s) => s.t === 'knife' || s.t === 'hotplate' || s.t === 'press') as Array<EntitySpec & { x: number; d: number }>;
-  for (const h of hazards) {
-    const span = h.t === 'knife' ? (h as { r: number }).r : (h as { w: number }).w / 2;
-    const freeL = (h.x - span) + half;
-    const freeR = half - (h.x + span);
-    const inFork = specs.some((s) => s.t === 'divider' && h.d >= s.d && h.d <= s.d + s.len);
-    if (!inFork && Math.max(freeL, freeR) < 1.9) warn.push(`${def.name}: hazard ${h.t} at d=${h.d.toFixed(0)} leaves no free lane`);
-  }
-  const ordered = [...hazards].sort((a, b) => a.d - b.d);
-  for (let i = 1; i < ordered.length; i++) {
-    const gap = ordered[i].d - ordered[i - 1].d;
-    if (gap < 8 && Math.sign(ordered[i].x) !== Math.sign(ordered[i - 1].x) && ordered[i].x !== 0) {
-      warn.push(`${def.name}: hazards at d=${ordered[i - 1].d.toFixed(0)} and ${ordered[i].d.toFixed(0)} alternate sides too fast`);
-    }
-  }
-  return warn;
-}
+const C_FLAME = col('#ff8a1a');
+const C_FLAME_HOT = col('#ffd060');
+const C_BBQ_SMOKE = col('#5b4d46');
+const C_CYAN = col('#7ff6ff');
+const C_LASER = col('#ff6bff');
+const TAU = Math.PI * 2;
+const frac = (x: number) => ((x % 1) + 1) % 1;
+const NO_TIMING = { period: 1, on: 0, tele: 0, amp: 0, side: 0 as const, h: 0, range: 0, speed: 0, dir: 1 as const };
 
 export class World {
   readonly group = new THREE.Group();
@@ -95,8 +83,11 @@ export class World {
   private flashGood = new THREE.MeshBasicMaterial({ color: '#7dff96', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   private flashBad = new THREE.MeshBasicMaterial({ color: '#ff5a4a', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
 
-  constructor(scene: THREE.Scene, private props: Props, private particles: Particles) {
+  private kprops: PropsKitchen;
+
+  constructor(scene: THREE.Scene, private props: Props, private particles: Particles, mats: Materials) {
     scene.add(this.group);
+    this.kprops = new PropsKitchen(mats);
   }
 
   /** Passed-gate feedback: the panel flashes and bursts into sparkles. */
@@ -117,15 +108,21 @@ export class World {
     }
   }
 
-  build(index: number, speedScale = 1): BuiltLevel {
+  build(index: number): BuiltLevel {
     // dispose previous level objects (materials/geometries are shared & cached)
     this.group.clear();
     const def = levelDef(index);
     const { specs, length } = expandLevel(def);
-    if (import.meta.env.DEV) for (const w of validateLevel(def, specs)) console.warn(w);
+    if (import.meta.env.DEV) for (const w of validateLevel(def, specs, length)) console.warn(w);
     const lvl: BuiltLevel = {
-      def: { ...def, speed: def.speed * speedScale },
+      def: { ...def },
       length, pickups: [], stations: [], gates: [], hazards: [], dividers: [],
+    };
+    let kits = 0;
+    // fairness clamp: every timed hazard keeps at least KH.minSafeWindow seconds per cycle safe
+    const onOf = (period: number, on: number) => Math.max(0.2, Math.min(on, period - KH.minSafeWindow));
+    const pushHazard = (h: Partial<Hazard> & Pick<Hazard, 'type' | 'x' | 'd' | 'w' | 'len' | 'props'>) => {
+      lvl.hazards.push({ r: 0, phase: 0, hitTimer: 0, done: false, ...NO_TIMING, ...h });
     };
     const place = (h: PropHandles, x: number, d: number) => {
       h.group.position.set(x, 0, -d);
@@ -138,9 +135,11 @@ export class World {
           lvl.pickups.push({ kind: s.kind, cook: s.cook ?? 0, x: s.x, d: s.d, taken: false, phase: Math.random() * 6 });
           break;
         case 'station': {
-          const h = this.props.station(s.s, s.w, s.len);
+          const v01 = s.s === 'grill' || s.s === 'hotgrill' || s.s === 'cheese' || s.s === 'sauce';
+          const kit = v01 ? undefined : this.kprops.station(s.s, s.w, s.len, { kind: s.kind, n: s.n });
+          const h = kit ?? this.props.station(s.s, s.w, s.len);
           place(h, s.x, s.d);
-          lvl.stations.push({ type: s.s, x: s.x, d: s.d, w: s.w, len: s.len, done: false, props: h, active: 0 });
+          lvl.stations.push({ type: s.s, x: s.x, d: s.d, w: s.w, len: s.len, done: false, props: h, kit, active: 0, kind: s.kind, n: s.n, kitIndex: s.s === 'recipeDispenser' ? kits++ : 0 });
           break;
         }
         case 'gate': {
@@ -155,25 +154,55 @@ export class World {
         case 'knife': {
           const h = this.props.knife(s.r, s.x);
           place(h, s.x, s.d);
-          lvl.hazards.push({ type: 'knife', x: s.x, d: s.d, w: s.r * 2, len: 0.6, r: s.r, phase: 0, hitTimer: 0, done: false, props: h });
+          pushHazard({ type: 'knife', x: s.x, d: s.d, w: s.r * 2, len: 0.6, r: s.r, props: h });
           break;
         }
         case 'hotplate': {
           const h = this.props.hotplate(s.w, s.len);
           place(h, s.x, s.d);
-          lvl.hazards.push({ type: 'hotplate', x: s.x, d: s.d, w: s.w, len: s.len, r: 0, phase: 0, hitTimer: 0, done: false, props: h });
+          pushHazard({ type: 'hotplate', x: s.x, d: s.d, w: s.w, len: s.len, props: h });
           break;
         }
         case 'spoiled': {
           const h = this.props.spoiledMarker();
           place(h, s.x, s.d);
-          lvl.hazards.push({ type: 'spoiled', x: s.x, d: s.d, w: 1.0, len: 0.6, r: 0.5, phase: Math.random() * 6, hitTimer: 0, done: false, props: h });
+          pushHazard({ type: 'spoiled', x: s.x, d: s.d, w: 1.0, len: 0.6, r: 0.5, phase: Math.random() * 6, props: h });
           break;
         }
         case 'press': {
           const h = this.props.press(s.w);
           place(h, s.x, s.d);
-          lvl.hazards.push({ type: 'press', x: s.x, d: s.d, w: s.w, len: 1.7, r: 0, phase: s.phase, hitTimer: 0, done: false, props: h });
+          pushHazard({ type: 'press', x: s.x, d: s.d, w: s.w, len: 1.7, phase: s.phase, props: h });
+          break;
+        }
+        case 'spatula': {
+          const k = this.kprops.spatula(s.amp);
+          place(k, s.x, s.d);
+          pushHazard({ type: 'spatula', x: s.x, d: s.d, w: KH.spatula.bladeHalf * 2, len: 1.0, props: k, kit: k, amp: s.amp, period: s.period, phase: s.phase, tele: KH.spatula.telegraph });
+          break;
+        }
+        case 'hands': {
+          const k = this.kprops.hands(s.side);
+          place(k, 0, s.d);
+          pushHazard({ type: 'hands', x: 0, d: s.d, w: BALANCE.track.width, len: 1.2, props: k, kit: k, side: s.side, period: s.period, on: onOf(s.period, s.on), phase: s.phase, tele: KH.hands.telegraph });
+          break;
+        }
+        case 'flambe': {
+          const k = this.kprops.flambe(s.w, s.len);
+          place(k, s.x, s.d);
+          pushHazard({ type: 'flambe', x: s.x, d: s.d, w: s.w, len: s.len, props: k, kit: k, period: s.period, on: onOf(s.period, s.on), phase: s.phase, tele: KH.flambe.telegraph });
+          break;
+        }
+        case 'claw': {
+          const k = this.kprops.claw(s.range);
+          place(k, s.x, s.d);
+          pushHazard({ type: 'claw', x: s.x, d: s.d, w: KH.claw.ring * 2, len: 1.0, props: k, kit: k, range: s.range, speed: s.speed, phase: s.phase, dir: s.dir });
+          break;
+        }
+        case 'laser': {
+          const k = this.kprops.laser(s.w, s.h);
+          place(k, s.x, s.d);
+          pushHazard({ type: 'laser', x: s.x, d: s.d, w: s.w, len: 0.5, props: k, kit: k, h: s.h, period: s.period, on: onOf(s.period, s.on), phase: s.phase, tele: KH.laser.telegraph });
           break;
         }
         case 'divider': {
@@ -193,6 +222,35 @@ export class World {
     this.level = lvl;
     this.time = 0;
     return lvl;
+  }
+
+  /** Current world time (seconds since the level was built). */
+  get now(): number { return this.time; }
+
+  /** Timed hazard state at time t (defaults to now). */
+  cycle(h: Hazard, t = this.time): CycleState {
+    const s = frac(t / h.period + h.phase) * h.period;
+    if (s < h.on) return 2;
+    if (s >= h.period - h.tele) return 1;
+    return 0;
+  }
+
+  /** Seconds into the current cycle (0 = activation). */
+  cycleTime(h: Hazard, t = this.time): number {
+    return frac(t / h.period + h.phase) * h.period;
+  }
+
+  /** Lateral blade position of a swinging spatula at time t. */
+  spatulaX(h: Hazard, t = this.time): number {
+    return h.x + h.amp * Math.sin(TAU * (t / h.period + h.phase));
+  }
+
+  /** Lateral position of a rail claw at time t (triangle wave over [-range, range]). */
+  clawX(h: Hazard, t = this.time): number {
+    const P = (4 * h.range) / Math.max(0.1, h.speed);
+    const u = frac(t / P + h.phase);
+    const tri = u < 0.5 ? -1 + 4 * u : 3 - 4 * u;
+    return h.x + h.dir * h.range * tri;
   }
 
   /** Press ram height above the belt (0 = fully down) at the current time. */
@@ -235,7 +293,8 @@ export class World {
       if (!vis(s.d, s.len, s.props.group)) continue;
       liftOf(s.props, s.d + s.len * 0.5 + 0.6);
       const dist = s.d - playerD;
-      if ((s.type === 'grill' || s.type === 'hotgrill') && dist < 45 && Math.random() < dt * (s.type === 'hotgrill' ? 22 : 12)) {
+      if (s.kit) this.updateKitchenStation(s, dt, dist);
+      if ((s.type === 'grill' || s.type === 'hotgrill' || s.type === 'doubleGrill') && dist < 45 && Math.random() < dt * (s.type === 'hotgrill' ? 22 : 12)) {
         const hot = s.type === 'hotgrill';
         const x = s.x + (Math.random() - 0.5) * (s.w - 0.6);
         const z = -(s.d + Math.random() * s.len);
@@ -297,8 +356,139 @@ export class World {
       if (h.type === 'spoiled' && !h.done && Math.random() < dt * 5) {
         this.particles.smoke.emitRaw(h.x + (Math.random() - 0.5) * 0.6, 0.6, -h.d, 0, 0.8, 0, 0.12, C_SPOIL, 1.2, 0, 0, 1.5);
       }
+      if (h.kit) {
+        if (h.props.lift) liftOf(h.props, h.d + 0.6);
+        this.updateKitchenHazard(h, dt, stackTop, playerD);
+      }
     }
     for (const dv of this.level.dividers) vis(dv.d, dv.len, dv.props.group);
+  }
+
+  // ------------------------------------------------------------ v0.2 prop animation
+  private updateKitchenStation(s: Station, dt: number, dist: number): void {
+    const k = s.kit!;
+    const P = k.parts;
+    const pr = this.particles;
+    const t = this.time;
+    if (s.active > 0 && !s.props.stream) s.active = Math.max(0, s.active - dt);
+    const a = s.active;
+    switch (s.type) {
+      case 'dispenser':
+      case 'megaDispenser':
+        if (P.hopper) { const q = a > 0 ? Math.sin(a * 30) * 0.06 * a : 0; P.hopper.scale.set(1 + q, 1 - q, 1 + q); }
+        break;
+      case 'recipeDispenser':
+        if (P.scan) P.scan.position.y = 0.3 + (Math.sin(t * 2.6) * 0.5 + 0.5) * 3.2;
+        if (k.fx.panel) k.fx.panel.opacity = 0.12 + Math.sin(t * 5) * 0.04 + a * 0.4;
+        if (dist < 40 && Math.random() < dt * 6) pr.glow.emitRaw(s.x + (Math.random() - 0.5) * s.w, 0.2, -(s.d + s.len / 2), 0, 1.6, 0, 0.05, C_CYAN, 0.8, 0, 0.5);
+        break;
+      case 'doubleGrill':
+        if (P.lid) P.lid.position.y = 3.55 - (a > 0 ? Math.sin(Math.min(1, (0.7 - a) / 0.7) * Math.PI) * 0.9 : 0);
+        break;
+      case 'slicer':
+        if (P.disc) P.disc.rotation.z += dt * (a > 0 ? 40 : 10);
+        break;
+      case 'bbq':
+        if (P.chimney && dist < 45 && Math.random() < dt * 7) {
+          const y = (s.props.lift?.position.y ?? 0) + 5.7;
+          pr.smoke.emitRaw(s.x - 0.8 + (Math.random() - 0.5) * 0.2, y, -(s.d + s.len / 2), 0.3, 1.2, 0, 0.3, C_BBQ_SMOKE, 1.6, -0.2, 1, 2.2, 1);
+        }
+        break;
+      default: break;
+    }
+  }
+
+  private updateKitchenHazard(h: Hazard, dt: number, stackTop: number, playerD: number): void {
+    const k = h.kit!;
+    const P = k.parts;
+    const t = this.time;
+    const lift = h.props.lift?.position.y ?? 0;
+    switch (h.type) {
+      case 'spatula': {
+        // the blade sweeps at the top of the burger: it visibly flips off the top layers
+        const pivotY = 6.3 + lift;
+        const bladeY = Math.max(0.85, Math.min(pivotY - 1.5, stackTop - 0.25));
+        const L = pivotY - bladeY;
+        const xo = this.spatulaX(h) - h.x;
+        const ang = Math.asin(Math.max(-0.95, Math.min(0.95, xo / L)));
+        P.pend.position.set(0, pivotY, 0);
+        P.pend.rotation.z = ang;
+        P.rod.scale.y = L - 0.5;
+        P.rod.position.y = -(L - 0.5) / 2;
+        P.blade.position.y = -L;
+        P.shadow.position.x = xo;
+        // telegraph: shadow pulses as the blade comes back toward the centre
+        const near = 1 - Math.abs(xo) / Math.max(0.1, Math.abs(h.amp));
+        (P.shadow as THREE.Mesh).scale.z = 0.5 + near * 0.15;
+        break;
+      }
+      case 'hands': {
+        const st = this.cycle(h);
+        const ct = this.cycleTime(h);
+        // reach: 0 = retracted at the counter, 1 = over the belt edge (|x| ~ 1.4)
+        let reach = 0, wig = 0;
+        if (st === 2) reach = Math.min(1, ct / 0.12) * Math.min(1, (h.on - ct) / 0.15 + 0.2);
+        else if (st === 1) { reach = 0.15; wig = Math.sin(t * 40) * 0.25; }
+        const y = Math.max(1.0, Math.min(7, stackTop - 0.2));
+        for (const s of [-1, 1]) {
+          const arm = P[`arm${s}`];
+          if (!arm) continue;
+          const tipX = s * (4.1 - reach * 2.7);
+          const baseX = s * 4.5;
+          const len = Math.abs(baseX - tipX);
+          const sleeve = P[`sleeve${s}`];
+          sleeve.scale.y = Math.max(0.2, len);
+          sleeve.position.set((baseX + tipX) / 2, y, 0);
+          P[`hand${s}`].position.set(tipX, y, 0);
+          P[`hand${s}`].rotation.x = wig;
+          P[`hand${s}`].rotation.z = st === 2 ? -s * 0.25 : 0;
+          const zm = k.fx[`zone${s}`];
+          if (zm) zm.opacity = st === 2 ? 0.5 : st === 1 ? 0.18 + (Math.sin(t * 30) * 0.5 + 0.5) * 0.25 : 0.1;
+        }
+        break;
+      }
+      case 'flambe': {
+        const st = this.cycle(h);
+        const ct = this.cycleTime(h);
+        const fl = 0.85 + Math.sin(t * 37) * 0.1 + Math.sin(t * 23) * 0.06;
+        if (k.fx.pilot) k.fx.pilot.opacity = st === 1 ? 0.5 + (Math.sin(t * 45) * 0.5 + 0.5) * 0.5 : 0.55;
+        P.pilots.scale.y = st === 1 ? 1.4 + Math.sin(t * 50) * 0.3 : 1;
+        const on = st === 2 ? Math.min(1, ct / 0.08) * Math.min(1, (h.on - ct) / 0.12 + 0.15) : 0;
+        P.flames.visible = on > 0.01;
+        P.flames.scale.set(1, Math.max(0.01, on * 3.6 * fl), 1);
+        if (on > 0.5 && playerD > h.d - 45 && playerD < h.d + 10 && Math.random() < dt * 30) {
+          const x = h.x + (Math.random() - 0.5) * h.w * 0.8;
+          const z = -(h.d + Math.random() * h.len);
+          this.particles.glow.emitRaw(x, 0.6, z, (Math.random() - 0.5) * 0.6, 4 + Math.random() * 3, 0, 0.12, Math.random() < 0.5 ? C_FLAME : C_FLAME_HOT, 0.5, 0, 0.6);
+        }
+        break;
+      }
+      case 'claw': {
+        const xo = this.clawX(h) - h.x;
+        P.carriage.position.x = xo;
+        P.ring.position.x = xo;
+        const railY = 6.15 + lift;
+        const headY = Math.max(1.5, Math.min(railY - 1.0, stackTop + 0.9));
+        P.head.position.set(xo, headY, 0);
+        P.rod.scale.y = Math.max(0.1, railY - headY);
+        P.rod.position.set(xo, (railY + headY) / 2, 0);
+        P.fingers.rotation.y += dt * 1.5;
+        if (k.fx.ring) k.fx.ring.opacity = 0.6 + Math.sin(t * 8) * 0.2;
+        break;
+      }
+      case 'laser': {
+        const st = this.cycle(h);
+        P.beam.visible = st === 2;
+        P.dots.visible = P.dots2.visible = st === 1;
+        if (st === 1 && k.fx.dots) k.fx.dots.opacity = Math.sin(t * 40) > -0.3 ? 1 : 0.35;
+        if (st === 2 && k.fx.beam) k.fx.beam.opacity = 0.8 + Math.sin(t * 60) * 0.15;
+        if (st === 2 && playerD > h.d - 40 && Math.random() < dt * 10) {
+          this.particles.glow.emitRaw(h.x + (Math.random() - 0.5) * h.w, h.h, -h.d, 0, 0.4, 0, 0.06, C_LASER, 0.3, 0, 0);
+        }
+        break;
+      }
+      default: break;
+    }
   }
 
   /** Pushes pickups and spoiled items into the instanced renderer. */
@@ -313,7 +503,7 @@ export class World {
       tmpQ.setFromEuler(tmpE.set(0.45, t * 1.4 + p.phase, 0.12, 'YXZ'));
       tmpS.set(1, 1, 1);
       tmpM.compose(tmpP, tmpQ, tmpS);
-      r.push(variantFor(p.kind, p.cook), tmpM);
+      drawVariant(r, variantFor(p.kind, p.cook), tmpM);
     }
     for (const h of this.level.hazards) {
       if (h.type !== 'spoiled' || h.done || h.d < near || h.d > far) continue;

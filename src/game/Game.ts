@@ -3,11 +3,14 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BALANCE, upgradeCost, type UpgradeId } from '../config/balance';
+import { BALANCE, KITCHEN_HAZARDS as KH, KITCHEN_STATIONS as KS, upgradeCost, type UpgradeId } from '../config/balance';
 import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
-import { INGREDIENTS, type CookState, type Kind } from '../config/ingredients';
-import { RECIPES } from '../config/recipes';
+import { BUN_SKINS, INGREDIENTS, KIND_BY_ID, isTopBun, type CookState, type Kind } from '../config/ingredients';
+import { activeRecipes, type RecipeDef, type RecipeToken } from '../config/recipes';
+import { HAZARDS_V2, INGREDIENTS_V2, KITCHENS, STATIONS_V2, type KitchenId } from '../config/content';
+import type { UpgradeIdV2 } from '../config/economy';
 import type { GateEffect } from '../config/segments';
+import { Economy, payoutMultiplier } from '../meta/Economy';
 import { AudioSystem, type SfxId } from '../audio/Audio';
 import { Input } from '../core/Input';
 import { Save } from '../core/Save';
@@ -22,6 +25,7 @@ import { renderIcons } from '../render/Icons';
 import { UI, fmt, type UpgradeView } from '../ui/UI';
 import { Stack, type Layer } from './Stack';
 import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, type Pickup, type Station } from './World';
+import { kitchenOfLevel } from './LevelComposer';
 
 type State = 'ready' | 'running' | 'finishing' | 'results' | 'paused';
 
@@ -37,15 +41,40 @@ const TIPS: Record<string, string> = {
   press: '⚙️ Time the press!',
   fork: '↔️ Choose your route!',
 };
+// v0.2 tips come from the designer data (content.ts behaviour lines)
+const TIP_ICON: Record<string, string> = {
+  dispenser: '📦', doubleGrill: '🔥', toaster: '🍞', slicer: '🥬', bbq: '🍖', megaDispenser: '📦', recipeDispenser: '🧾',
+  spatula: '🍳', hands: '🙌', flambe: '🔥', claw: '🦾', laser: '⚡',
+};
+for (const st of STATIONS_V2) if (!st.v01) TIPS[st.id] = `${TIP_ICON[st.id] ?? '⭐'} ${st.name}: ${st.behavior}`;
+for (const hz of HAZARDS_V2) if (!hz.v01) TIPS[hz.id] = `${TIP_ICON[hz.id] ?? '⚠️'} ${hz.name}: ${hz.counterplay}`;
+for (const ing of INGREDIENTS_V2) {
+  const k = KIND_BY_ID[ing.id];
+  if (k && ing.unlockLevel > 4) TIPS[`i:${k}`] = `🆕 New: ${ing.name}${ing.rule && !ing.rule.startsWith('Patty family') ? '' : ''}`;
+}
+
+/** Steering used by debugSim: bot (autoSteer), idle (no input) or reckless (full-width weaving). */
+export type SimMode = 'bot' | 'idle' | 'reckless';
+
+export interface SimResult {
+  level: number; mode: SimMode; kitchen: KitchenId; archetype: string; payout: number; v01Payout: number;
+  layers: number; maxLayers: number; capHit: boolean; capLost: number; seconds: number; runSeconds: number;
+  recipes: Record<string, number>; hazardHits: number; savedLayers: number; warnings: string[];
+}
 
 /** Ingredient-specific pickup sound layered under the generic collect "plop". */
 const COLLECT_SFX: Record<Kind, SfxId> = {
   bunBottom: 'collect_bun', bunTop: 'collect_bun', patty: 'collect_meat', cheese: 'collect_cheese',
   lettuce: 'collect_veg', tomato: 'collect_veg', pickle: 'collect_veg', bacon: 'collect_bacon',
+  onion: 'collect_veg', chicken: 'collect_meat', egg: 'collect_cheese', swiss: 'collect_cheese', jalapeno: 'collect_veg',
+  wagyu: 'collect_meat', mushroom: 'collect_veg', clubBun: 'collect_bun', plant: 'collect_meat',
+  briocheBottom: 'collect_bun', briocheTop: 'collect_bun', charcoalBottom: 'collect_bun', charcoalTop: 'collect_bun',
 };
 /** Distance (track units) over which the grill loop fades in/out around a grill station. */
 const GRILL_LOOP_RANGE = 10;
 
+const UPGRADE_IDS: UpgradeIdV2[] = ['startIngredients', 'burgerValue', 'multiplier', 'protection', 'businessIncome'];
+const BOT_OFFSETS = [-0.25, 0, 0.25];
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpV3 = new THREE.Vector3();
@@ -68,6 +97,7 @@ export class Game {
   readonly audio = new AudioSystem();
   private input: Input;
   readonly save: Save;
+  readonly economy: Economy;
   private ui!: UI;
   private plate: THREE.Mesh;
   private kiosk: THREE.Group | null = null;
@@ -110,6 +140,18 @@ export class Game {
   private fpsAcc = 0; private fpsFrames = 0; fps = 60;
   timeScale = 1;
   autoplay = false;
+  /** debugSim steering + bookkeeping (null outside simulations). */
+  private simMode: SimMode | null = null;
+  private simulating = false;
+  private lastV01Payout = 0;
+  private runTime = 0;
+  private maxLayers = 0;
+  private capLost = 0;
+  private hazardHits = 0;
+  /** Layers saved by Obstacle Protection this run. */
+  private savedLayers = 0;
+  private kitchen: KitchenId = 'classic';
+  private recipeList: RecipeDef[] = activeRecipes('classic', 1);
 
   constructor(canvas: HTMLCanvasElement, private platform: Platform) {
     const mobile = matchMedia('(pointer: coarse)').matches;
@@ -120,6 +162,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.save = new Save(platform);
+    this.economy = new Economy(this.save);
     this.seenTips = new Set(JSON.parse(platform.getItem('burgerTower.tips') ?? '[]') as string[]);
     this.applyAudioSettings();
     this.audio.preload();
@@ -142,7 +185,7 @@ export class Game {
     this.props = new Props(this.mats);
     this.ing = new IngredientRenderer(this.scene);
     this.particles = new Particles(this.scene);
-    this.world = new World(this.scene, this.props, this.particles);
+    this.world = new World(this.scene, this.props, this.particles, this.mats);
     this.plate = new THREE.Mesh(buildPlate(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18, metalness: 0.05 }));
     this.plate.castShadow = true;
     this.plate.receiveShadow = true;
@@ -182,11 +225,17 @@ export class Game {
   loadLevel(index: number): void {
     this.audio.stopLoops();
     this.levelIndex = index;
-    const loop = Math.floor(index / 5);
-    const lvl = this.world.build(index, 1 + loop * 0.06);
-    this.env.build(lvl.length + 30);
+    const lvl = this.world.build(index);
+    const kitchen = kitchenOfLevel(index + 1);
+    this.kitchen = kitchen.id;
+    this.env.build(lvl.length + 30, kitchen.id);
     this.speed = lvl.def.speed;
-    this.stack.reset();
+    const skin = BUN_SKINS[kitchen.bun] ?? BUN_SKINS.bun!;
+    this.stack.bunTop = skin.top;
+    this.recipeList = activeRecipes(kitchen.id, index + 1);
+    this.stack.recipeList = this.recipeList;
+    this.stack.reset(skin.bottom);
+    this.runTime = 0; this.maxLayers = 0; this.capLost = 0; this.hazardHits = 0; this.savedLayers = 0;
     this.stackHidden = false;
     this.d = 0; this.x = 0; this.targetX = 0; this.vx = 0;
     this.combo = 0; this.comboTimer = 0;
@@ -206,12 +255,19 @@ export class Game {
     starts.forEach(([k, c], i) => this.stack.fly(k, c, tmpV.set((Math.random() - 0.5) * 2, 5 + Math.random(), -1), 0.25 + i * 0.1));
     this.state = 'ready';
     this.ui.closeOverlay();
+    this.ui.setRecipes(this.recipeList);
     this.ui.resetRun();
     this.ui.setHudVisible(true);
     this.ui.setLevel(index + 1);
     this.ui.setMoney(this.save.data.money);
     this.ui.setProgress(0);
     this.ui.showHint(true, lvl.def.tutorial && index === 0 ? 'Drag to Move' : 'Drag to Start');
+    if (!this.simulating) {
+      const n = index + 1;
+      const k = KITCHENS.find((x) => x.id === kitchen.id);
+      if (k && n === k.levels[0] && n > 1) this.ui.toastTip(`🏪 Welcome to the ${k.name}!`);
+      else if (lvl.def.milestone && n > 5) this.ui.toastTip(`${lvl.def.boss ? '👑' : '⭐'} ${lvl.def.name}`);
+    }
     this.valueDirty = true;
     this.snapCamera();
   }
@@ -306,6 +362,7 @@ export class Game {
   };
 
   private update(dt: number): void {
+    if (this.state === 'running') this.runTime += dt;
     if (this.hitStop > 0) {
       // frozen frame: only the camera kick/shake keeps moving
       this.hitStop -= dt;
@@ -315,7 +372,11 @@ export class Game {
     const P = BALANCE.player;
     const lim = BALANCE.track.playerLimit;
     let delta = this.input.consume(dt);
-    if (this.autoplay && this.state === 'running') delta = this.autoSteer() - this.targetX;
+    if (this.state === 'running') {
+      if (this.autoplay || this.simMode === 'bot') delta = this.autoSteer() - this.targetX;
+      else if (this.simMode === 'idle') delta = -this.targetX;
+      else if (this.simMode === 'reckless') delta = lim * Math.sin(this.d * 0.21) - this.targetX;
+    }
     if (this.state === 'ready' || this.state === 'running') {
       this.targetX = Math.max(-lim, Math.min(lim, this.targetX + delta));
     }
@@ -380,14 +441,32 @@ export class Game {
     return 1 + this.save.data.upgrades.burgerValue * BALANCE.upgrades.burgerValue.perLevel;
   }
 
+  /** Obstacle Protection: the single gate every hazard layer loss goes through (never red gates).
+   *  `eligible` = layers the hazard would really affect. Returns the layers actually lost. */
+  private protect(n: number): number {
+    if (n <= 0) return 0;
+    const k = this.economy.protectedLoss(n);
+    const saved = n - k;
+    if (saved > 0) {
+      this.savedLayers += saved;
+      if (!this.simulating) {
+        const t = this.stack.topWorld(tmpV3);
+        this.particles.ring(t.x, t.y + 0.3, t.z, '#6ad1ff', 18, 4.5, 0.09);
+        const sc = this.toScreen(t.x, t.y + 1.8, t.z);
+        this.ui.float(sc.x, sc.y - 34, `🛡️ Saved ${saved}!`, '#6ad1ff', 24, 1.0);
+      }
+    }
+    return k;
+  }
+
   private refreshValue(): void {
     this.valueDirty = false;
     this.valueTimer = 0.08;
     const rec = this.stack.recipes();
     const mult = this.stack.multiplier() * this.upgradeMult();
     this.ui.setValue((this.stack.baseValue() + rec.bonus) * mult, mult);
-    if (this.state === 'running' || this.state === 'finishing') {
-      for (const r of RECIPES) {
+    if ((this.state === 'running' || this.state === 'finishing') && !this.simulating) {
+      for (const r of this.recipeList) {
         const prev = this.recipeCounts[r.id] ?? 0;
         const now = rec.counts[r.id] ?? 0;
         if (now > prev) {
@@ -410,6 +489,7 @@ export class Game {
     this.hits.length = 0;
     this.world.pickupsAt(this.x, this.d, this.hits);
     for (const p of this.hits) this.collect(p);
+    if (this.stack.layers.length > this.maxLayers) this.maxLayers = this.stack.layers.length;
     // stations
     for (const s of lvl.stations) {
       if (s.done) continue;
@@ -430,6 +510,14 @@ export class Game {
       }
     }
     for (const dv of lvl.dividers) this.maybeTip('fork', dv.d);
+    if (!this.simulating) {
+      // first sighting of a v0.2 ingredient
+      for (const p of lvl.pickups) {
+        if (p.d < this.d) continue;
+        if (p.d > this.d + 22) break;
+        if (TIPS[`i:${p.kind}`]) this.maybeTip(`i:${p.kind}`, p.d);
+      }
+    }
     // hazards
     for (const h of lvl.hazards) {
       if (h.done) continue;
@@ -437,6 +525,27 @@ export class Game {
       if (this.d > h.d + h.len + 0.8) { h.done = true; continue; }
       const lateral = Math.abs(this.x - h.x);
       switch (h.type) {
+        case 'spatula':
+          if (Math.abs(this.d - h.d) < 0.5 && Math.abs(this.x - this.world.spatulaX(h)) < KH.spatula.bladeHalf + R * 0.5) {
+            this.hitTake(h, KH.spatula.layers, 'pull', 'FLIPPED!', Math.sign(this.x - this.world.spatulaX(h)) || 1);
+          }
+          break;
+        case 'hands':
+          if (Math.abs(this.d - h.d) < 0.6 && this.world.cycle(h) === 2 && this.inHandsZone(h, this.x)) {
+            this.hitTake(h, KH.hands.layers, 'pull', 'GRABBED!', Math.sign(this.x) || 1);
+          }
+          break;
+        case 'flambe':
+          if (this.d >= h.d + 0.3 && this.d <= h.d + h.len && lateral < h.w / 2 + R * 0.4 && this.world.cycle(h) === 2) this.hitFlambe(h);
+          break;
+        case 'claw':
+          if (Math.abs(this.d - h.d) < 0.5 && Math.abs(this.x - this.world.clawX(h)) < KH.claw.ring + R * 0.4) {
+            this.hitTake(h, KH.claw.layers, 'pull', 'SNATCHED!', 0);
+          }
+          break;
+        case 'laser':
+          if (Math.abs(this.d - h.d) < 0.4 && lateral < h.w / 2 + R * 0.3 && this.world.cycle(h) === 2) this.hitLaser(h);
+          break;
         case 'knife':
           if (Math.abs(this.d - h.d) < 0.5 && lateral < h.r + R * 0.6) this.hitKnife(h);
           break;
@@ -454,7 +563,7 @@ export class Game {
   }
 
   private maybeTip(key: string, d: number): void {
-    if (this.seenTips.has(key) || d - this.d > 22 || d < this.d) return;
+    if (this.simulating || this.seenTips.has(key) || d - this.d > 22 || d < this.d) return;
     this.seenTips.add(key);
     this.platform.setItem('burgerTower.tips', JSON.stringify([...this.seenTips]));
     this.ui.toastTip(TIPS[key] ?? '');
@@ -463,7 +572,7 @@ export class Game {
   private collect(p: Pickup): void {
     p.taken = true;
     const from = tmpV2.set(p.x, 0.35, -p.d);
-    if (!this.stack.fly(p.kind, p.cook, from)) return;
+    if (!this.stack.fly(p.kind, p.cook, from)) { this.capLost++; return; }
     const chance = this.save.data.upgrades.multiplier * BALANCE.upgrades.multiplier.perLevel;
     let bonus = false;
     if (Math.random() < chance && this.stack.fly(p.kind, p.cook, from, 0.07)) bonus = true;
@@ -492,7 +601,7 @@ export class Game {
     this.particles.crumbs(p.x, y, p.z, KIND_COLOR[l.kind], 3 + Math.round(w * 14) + (big ? 2 : 0), 1.8 + w * 4, 0.04 + w * 0.06);
     if (w >= 0.1) this.particles.dust(p.x, y, p.z, '#fff4e0', 4 + Math.round(w * 8), 0.55, 0.07 + w * 0.2);
     if (big) this.particles.sparkle(p.x, p.y + l.h, p.z, UP_COLORS[this.combo % 3], 5, 2.5);
-    if (l.kind === 'bunTop' && this.state === 'finishing') {
+    if (isTopBun(l.kind) && this.state === 'finishing') {
       // the "ding": ring + fountain of sparkles, warm screen glow, a tiny freeze and a downward kick
       this.particles.ring(p.x, p.y + 0.4, p.z, '#fff3a0', 22, 5.5, 0.1);
       this.particles.sparkle(p.x, p.y + 0.6, p.z, '#fff3a0', 26, 5);
@@ -556,8 +665,106 @@ export class Game {
         this.stackFloat(`SAUCE +${Math.round(BALANCE.stations.sauceMultiplier * 100)}%${n ? '' : ''}`, '#ff6a5a');
         break;
       }
+      default:
+        this.triggerKitchenStation(s);
+        break;
     }
     this.valueDirty = true;
+  }
+
+  /** v0.2 stations (dispensers, double grill, toaster, slicer, BBQ smoker, recipe printer). */
+  private triggerKitchenStation(s: Station): void {
+    const top = this.stack.topWorld(tmpV);
+    const lift = s.props.lift?.position.y ?? 0;
+    s.active = 0.7;
+    const dropFrom = (i: number, n: number) => tmpV2.set(s.x + (n > 1 ? ((i % 4) / 3 - 0.5) * Math.min(s.w - 0.6, 2.4) : 0), 3.0 + lift, -(s.d + s.len / 2));
+    switch (s.type) {
+      case 'dispenser':
+      case 'megaDispenser': {
+        const kind = s.kind ?? 'patty';
+        const n = s.n ?? KH.dispenserCount;
+        const stag = s.type === 'megaDispenser' ? KS.megaStagger : KS.dispenserStagger;
+        let got = 0;
+        for (let i = 0; i < n; i++) if (this.stack.fly(kind, 0, dropFrom(i, n), i * stag)) got++;
+        this.audio.play('mechanism');
+        this.audio.play('gate_good');
+        this.particles.sparkle(s.x, 2.6 + lift, -(s.d + s.len / 2), s.type === 'megaDispenser' ? '#6ab8ff' : '#7dff96', 18, 3.5);
+        if (got) this.stackFloat(`+${got} ${INGREDIENTS[kind].label.toUpperCase()}!`, '#7dff96', 30);
+        break;
+      }
+      case 'recipeDispenser': {
+        const kit = this.recipeKit(s.kitIndex);
+        let i = 0;
+        for (const [kind, cook] of kit.items) if (this.stack.fly(kind, cook, dropFrom(i, kit.items.length), (i++) * KS.dispenserStagger)) { /* landed later */ }
+        this.audio.play('mechanism');
+        this.audio.play('recipe');
+        this.particles.sparkle(s.x, 2 + lift, -(s.d + s.len / 2), '#7ff6ff', 26, 4);
+        this.stackFloat(kit.name ? `${kit.name.toUpperCase()} KIT!` : 'KIT!', '#7ff6ff', 28);
+        break;
+      }
+      case 'doubleGrill': {
+        const r = this.stack.cookAll(false);
+        const bonus = Math.min(KS.doubleGrillMaxBonus, r.cooked * KS.doubleGrillBonusPerCooked);
+        for (let i = 0; i < bonus; i++) {
+          const src = this.stack.layers[r.indices[r.indices.length - 1 - (i % r.indices.length)]];
+          this.stack.fly(src ? src.kind : 'patty', 1, tmpV2.set(s.x + (Math.random() - 0.5) * 1.5, 1.2, -(s.d + s.len / 2)), 0.15 + i * 0.08);
+        }
+        this.audio.play('sizzle');
+        this.particles.sparkle(this.x, 0.4, -this.d, '#ff9a2a', 18, 3.5);
+        this.particles.grease(this.x, 0.35, -this.d, '#ffb347', 12, 3.5, 0.8);
+        this.stackFloat(r.cooked ? `COOKED x${r.cooked}${bonus ? ` +${bonus}!` : '!'}` : 'GRILL x2', '#ffcf6a', 30);
+        break;
+      }
+      case 'toaster': {
+        const n = this.stack.toast();
+        this.audio.play('toaster');
+        for (let i = 0; i < 6; i++) this.particles.puff(this.x + (Math.random() - 0.5), 0.6 + Math.random() * 2, -this.d, '#f4e2c8', 1, 0.25);
+        this.particles.sparkle(top.x, top.y, top.z, '#ffcf7a', 14, 3);
+        this.stackFloat(n ? `TOASTED +${Math.round(KS.toasterValue * 100)}%!` : 'ALREADY TOASTED', '#ffcf7a', 28);
+        break;
+      }
+      case 'slicer': {
+        const n = this.stack.slice();
+        this.audio.play('mechanism');
+        this.particles.sparkle(top.x, top.y, top.z, '#9cff6a', 16, 3);
+        this.stackFloat(n ? `SLICED +${n}!` : 'NO VEGGIES', n ? '#9cff6a' : '#ffffff', 28);
+        break;
+      }
+      case 'bbq': {
+        this.stack.addBbq();
+        this.audio.play('sauce');
+        const stream = s.props.stream;
+        if (stream) stream.scale.y = Math.max(0.2, 2.6 + lift - top.y);
+        for (let i = 0; i < 16; i++) this.particles.solid.emit({ x: top.x + (Math.random() - 0.5) * 0.8, y: top.y + 0.1, z: top.z + (Math.random() - 0.5) * 0.8, vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, size: 0.07, color: '#5a2412', life: 0.6, gravity: 14 });
+        this.stackFloat(`BBQ +${Math.round(KS.bbqMultiplier * 100)}%`, '#e08a5a');
+        break;
+      }
+      default: break;
+    }
+  }
+
+  /** Cooked kit of one featured recipe (only pickup tokens, max KS.recipeKitMaxItems items). */
+  private recipeKit(index: number): { name: string; items: Array<[Kind, CookState]> } {
+    const k = KITCHENS.find((x) => x.id === this.kitchen) ?? KITCHENS[0];
+    const pattyId = k.pools.patty.find(([id]) => (INGREDIENTS_V2.find((i) => i.id === id)?.unlockLevel ?? 1) <= this.levelIndex + 1)?.[0] ?? 'patty';
+    const tokenKind: Partial<Record<RecipeToken, Kind>> = {
+      cookedPatty: KIND_BY_ID[pattyId] ?? 'patty', cookedChicken: 'chicken', cookedWagyu: 'wagyu', cookedPlant: 'plant',
+      cheese: 'cheese', swiss: 'swiss', lettuce: 'lettuce', tomato: 'tomato', pickle: 'pickle', bacon: 'bacon', onion: 'onion',
+      egg: 'egg', jalapeno: 'jalapeno', mushroom: 'mushroom', clubBun: 'clubBun',
+    };
+    const fits = this.recipeList.filter((r) => {
+      let n = 0;
+      for (const t in r.needs) { if (!tokenKind[t as RecipeToken]) return false; n += r.needs[t as RecipeToken] ?? 0; }
+      return n <= KS.recipeKitMaxItems;
+    });
+    if (!fits.length) return { name: '', items: [['patty', 1], ['cheese', 0]] };
+    const r = fits[index % fits.length];
+    const items: Array<[Kind, CookState]> = [];
+    for (const t in r.needs) {
+      const kind = tokenKind[t as RecipeToken]!;
+      for (let i = 0; i < (r.needs[t as RecipeToken] ?? 0); i++) items.push([kind, INGREDIENTS[kind].cookable ? 1 : 0]);
+    }
+    return { name: r.name.replace(' Burger', ''), items };
   }
 
   private triggerGate(g: Gate): void {
@@ -582,10 +789,10 @@ export class Game {
       const mix: Array<[Kind, CookState]> = [['patty', 1], ['cheese', 0], ['lettuce', 0], ['tomato', 0], ['cheese', 0]];
       for (let i = 0; i < G.addCount; i++) fly(...mix[i % mix.length]);
     } else if (e === 'x2patty') {
-      const ps = this.stack.layers.filter((l) => l.kind === 'patty' && !l.spoiled).slice(-25);
-      for (const l of ps) fly('patty', l.cook);
+      const ps = this.stack.layers.filter((l) => INGREDIENTS[l.kind].cookable && !l.spoiled).slice(-25);
+      for (const l of ps) fly(l.kind, l.cook);
     } else if (e === 'x2cheese') {
-      const n = Math.min(25, this.stack.tokens().cheese);
+      const n = Math.min(25, this.stack.cheeseCount());
       for (let i = 0; i < n; i++) fly('cheese', 0);
       if (n === 0) { fly('cheese', 0); fly('cheese', 0); }
     } else if (e === 'quality') {
@@ -612,8 +819,9 @@ export class Game {
   private hitKnife(h: Hazard): void {
     h.done = true;
     const side = this.x >= h.x ? 1 : -1; // layers slide off away from the blade
-    const cut = this.stack.cutAbove(BALANCE.obstacles.knifeCutHeight - PLATE_TOP, BALANCE.obstacles.knifeMinCut, 'slice', side);
+    const cut = this.stack.cutAbove(BALANCE.obstacles.knifeCutHeight - PLATE_TOP, BALANCE.obstacles.knifeMinCut, 'slice', side, this.protectFn);
     if (!cut) return;
+    this.hazardHits++;
     this.audio.play('slice');
     this.audio.play('debris');
     const cy = BALANCE.obstacles.knifeCutHeight;
@@ -628,7 +836,8 @@ export class Game {
   }
   private hitHotplate(h: Hazard): void {
     h.done = true;
-    const n = this.stack.burnLayers(BALANCE.obstacles.hotplateBurn, false);
+    const n = this.stack.burnLayers(this.protect(Math.min(BALANCE.obstacles.hotplateBurn, this.stack.countBurnable())), false);
+    if (n) this.hazardHits++;
     this.audio.play('sizzle');
     this.audio.play('hit');
     this.particles.puff(this.x, 0.5, -this.d, '#4a4a4a', 8, 0.4);
@@ -641,7 +850,8 @@ export class Game {
   }
   private hitSpoiled(h: Hazard): void {
     h.done = true;
-    const n = this.stack.spoilTop(BALANCE.obstacles.spoiledLayers);
+    const n = this.stack.spoilTop(this.protect(Math.min(BALANCE.obstacles.spoiledLayers, this.stack.countSpoilable())));
+    if (n) this.hazardHits++;
     this.audio.play('hit');
     this.particles.burst(h.x, 0.5, -h.d, '#8fbf3a', 14, 3, 0.1);
     this.particles.puff(h.x, 0.8, -h.d, '#9ccc3a', 5, 0.35);
@@ -658,8 +868,9 @@ export class Game {
     if (ramY >= top) return; // passed under safely (keep checking while overlapping)
     h.done = true;
     const slam = ramY < 1.3;
-    const n = slam ? this.stack.loseTop(Math.max(BALANCE.obstacles.pressLayers, this.countAbove(ramY)), 10, 'crush')
-      : this.stack.cutAbove(ramY - PLATE_TOP, 1, 'crush');
+    const n = slam ? this.stack.loseTop(this.protect(Math.min(this.stack.layers.length - 1, Math.max(BALANCE.obstacles.pressLayers, this.countAbove(ramY)))), 10, 'crush')
+      : this.stack.cutAbove(ramY - PLATE_TOP, 1, 'crush', 0, this.protectFn);
+    if (n) this.hazardHits++;
     this.audio.play('press');
     if (n > 0) this.audio.play('debris');
     this.particles.burst(this.x, Math.max(0.5, ramY), -this.d, '#ffffff', 10, 4, 0.07);
@@ -674,13 +885,72 @@ export class Game {
   private countAbove(y: number): number {
     return this.stack.count((l) => l.y + PLATE_TOP + l.h * 0.5 > y);
   }
+  private protectFn = (n: number) => this.protect(n);
+
+  private inHandsZone(h: Hazard, x: number): boolean {
+    const e = Math.abs(x) + BALANCE.player.hitRadius * 0.5;
+    if (e <= KH.hands.reach) return false;
+    return h.side === 0 || Math.sign(x) === h.side;
+  }
+
+  /** Spatula / hands / claw: the top N layers are knocked off (protectable). */
+  private hitTake(h: Hazard, layers: number, style: 'pull' | 'pop', label: string, side: number): void {
+    h.done = true;
+    const n = this.stack.loseTop(this.protect(Math.min(layers, this.stack.layers.length - 1)), 8, style, side);
+    this.audio.play(h.type === 'claw' ? 'mechanism' : 'whoosh');
+    if (n) { this.audio.play('debris'); this.hazardHits++; }
+    const t = this.stack.topWorld(tmpV);
+    this.particles.burst(t.x, t.y + 0.2, t.z, '#ffffff', 12, 4, 0.07);
+    this.stackFloat(n ? `-${n} ${label}` : label, '#ff5a4a', 30);
+    this.ui.flash('#ff3b30', 0.4);
+    this.hitStop = Math.max(this.hitStop, FEEL.hit.stopLose);
+    this.kick(side * 1.6, 1.2);
+    this.shake = 0.2;
+    this.valueDirty = true;
+  }
+
+  private hitFlambe(h: Hazard): void {
+    h.done = true;
+    const n = this.stack.burnLayers(this.protect(Math.min(KH.flambe.layers, this.stack.countBurnable())), true);
+    if (n) this.hazardHits++;
+    this.audio.play('sizzle');
+    this.audio.play('hit');
+    const t = this.stack.topWorld(tmpV);
+    this.particles.grease(t.x, t.y, t.z, '#ff8a1a', 14, 4, 0.8);
+    this.particles.darkSmoke(t.x, t.y + 0.3, t.z, 4, 0.25, 0.7);
+    this.stackFloat(n ? `CHARRED x${n}!` : 'HOT!', '#ff7a2a');
+    this.ui.flash('#ff7a1a', 0.35);
+    this.kick(0, -0.8);
+    this.shake = 0.15;
+    this.valueDirty = true;
+  }
+
+  private hitLaser(h: Hazard): void {
+    const y = h.h - PLATE_TOP;
+    if (this.stack.cutCount(y, KH.laser.minCut) === 0) return; // below the beam: keep checking while overlapping
+    h.done = true;
+    const side = this.x >= h.x ? 1 : -1;
+    const cut = this.stack.cutAbove(y, KH.laser.minCut, 'slice', side, this.protectFn);
+    if (!cut) return;
+    this.hazardHits++;
+    this.audio.play('slice');
+    this.audio.play('debris');
+    this.particles.sparkle(this.x, h.h, -this.d, '#ff6bff', 20, 5);
+    this.particles.ring(this.x, h.h, -this.d, '#ff6bff', 14, 5.5, 0.06);
+    this.stackFloat(`-${cut} ZAPPED!`, '#ff6bff', 30);
+    this.ui.flash('#d500f9', 0.4);
+    this.hitStop = Math.max(this.hitStop, FEEL.hit.stopKnife);
+    this.kick(side * 2.0, 0.6);
+    this.shake = 0.2;
+    this.valueDirty = true;
+  }
 
   // ------------------------------------------------------------ finish
   /** Grill ambience that swells while the burger passes a grill station. */
   private updateGrillLoop(): void {
     let near = Infinity;
     for (const s of this.world.level.stations) {
-      if (s.type !== 'grill' && s.type !== 'hotgrill') continue;
+      if (s.type !== 'grill' && s.type !== 'hotgrill' && s.type !== 'doubleGrill') continue;
       const dist = Math.max(0, Math.abs(this.d - (s.d + s.len * 0.5)) - s.len * 0.5);
       if (dist < near) near = dist;
     }
@@ -714,7 +984,7 @@ export class Game {
       this.finishFlags.bun = true;
       this.audio.play('whoosh');
       const top = this.stack.topWorld(tmpV);
-      this.stack.fly('bunTop', 0, tmpV2.set(top.x, top.y + 4, top.z), 0, true);
+      this.stack.fly(this.stack.bunTop, 0, tmpV2.set(top.x, top.y + 4, top.z), 0, true);
     }
     const H = this.stack.height;
     if (!this.finishFlags.box && this.finishFlags.bun && this.stack.flyerCount === 0 && t > 1.7) {
@@ -795,12 +1065,15 @@ export class Game {
     const E = BALANCE.economy;
     const ingredients = s.baseValue();
     const rec = s.recipes();
-    const cooked = s.count((l) => l.kind === 'patty' && l.cook === 1 && !l.spoiled);
+    const cooked = s.count((l) => INGREDIENTS[l.kind].cookable && l.cook === 1 && !l.spoiled);
     const quality = cooked * E.qualityBonusPerCooked;
     const height = Math.round(s.layers.length * E.heightBonusPerLayer);
     const mult = s.multiplier() * this.upgradeMult();
-    const total = Math.max(1, Math.round((ingredients + rec.bonus + quality + height) * mult));
-    const recNames = RECIPES.filter((r) => rec.counts[r.id]).map((r) => `${r.name.replace(' Burger', '').replace('Cheeseburger', 'Cheese')} x${rec.counts[r.id]}`).join(', ');
+    const v01 = Math.max(1, Math.round((ingredients + rec.bonus + quality + height) * mult));
+    // v0.2: kitchen menu x milestone (x endless) multiplier; exactly 1 for levels 1-5
+    const menu = payoutMultiplier(this.levelIndex);
+    const total = Math.max(1, Math.round(v01 * menu));
+    const recNames = this.recipeList.filter((r) => rec.counts[r.id]).map((r) => `${r.name.replace(' Burger', '').replace('Cheeseburger', 'Cheese')} x${rec.counts[r.id]}`).join(', ');
     const rows = [
       { label: `🍔 Ingredients (${s.layers.length})`, value: `$${fmt(ingredients)}` },
       { label: `📜 Recipes${recNames ? ` (${recNames})` : ''}`, value: `+$${fmt(rec.bonus)}` },
@@ -808,7 +1081,11 @@ export class Game {
       { label: '📏 Tower height', value: `+$${fmt(height)}` },
       { label: '✖️ Value multiplier', value: `x${mult.toFixed(2)}`, neg: mult < 1 },
     ];
+    if (this.savedLayers > 0) rows.push({ label: `🛡️ Protected layers (${this.savedLayers})`, value: '✓', neg: false });
+    if (Math.abs(menu - 1) > 1e-9) rows.push({ label: '🏪 Kitchen menu', value: `x${+menu.toFixed(2)}`, neg: false });
     this.result = { total, rows };
+    this.lastV01Payout = v01;
+    if (this.simulating) return;
     this.save.data.money += total;
     this.save.data.totalEarned += total;
     this.save.data.level = this.levelIndex + 1; // progress is kept even if the tab closes now
@@ -827,6 +1104,7 @@ export class Game {
 
   private showResults(): void {
     this.state = 'results';
+    if (this.simulating) return;
     const r = this.result!;
     this.ui.holdMoney(r.total); // credited coin by coin as they reach the counter
     this.ui.setMoney(this.save.data.money);
@@ -981,8 +1259,14 @@ export class Game {
       }
       for (const h of lvl.hazards) {
         if (h.done || h.d < this.d - 1 || h.d > this.d + 14) continue;
+        if (h.kit) { if (this.botDanger(h, cx)) score -= 20; continue; }
         const span = h.type === 'knife' ? h.r : h.type === 'spoiled' ? 0.6 : h.w / 2;
         if (Math.abs(h.x - cx) < span + 1.0) score -= 20;
+      }
+      for (const st of lvl.stations) {
+        // v0.2 stations are all positive: steer under them (v0.1 stations keep the v0.1 bot behaviour)
+        if (!st.kit || st.done || st.d < this.d || st.d > this.d + 14) continue;
+        if (Math.abs(st.x - cx) < st.w / 2 - 0.2) score += 6;
       }
       for (const g of lvl.gates) {
         if (g.done || g.d < this.d || g.d > this.d + 14) continue;
@@ -994,6 +1278,37 @@ export class Game {
       if (score > bestScore) { bestScore = score; best = cx; }
     }
     return best;
+  }
+
+  /** Bot: would standing at lateral cx be hit by a v0.2 hazard when the burger reaches it? */
+  private botDanger(h: Hazard, cx: number): boolean {
+    const w = this.world;
+    const tArr = w.now + Math.max(0, h.d - this.d) / this.speed;
+    const R = BALANCE.player.hitRadius;
+    switch (h.type) {
+      case 'spatula':
+        for (const o of BOT_OFFSETS) if (Math.abs(w.spatulaX(h, tArr + o) - cx) < KH.spatula.bladeHalf + R * 0.5 + 0.4) return true;
+        return false;
+      case 'claw':
+        for (const o of BOT_OFFSETS) if (Math.abs(w.clawX(h, tArr + o) - cx) < KH.claw.ring + R * 0.4 + 0.4) return true;
+        return false;
+      case 'hands':
+        if (!this.inHandsZone(h, cx + Math.sign(cx) * 0.3)) return false;
+        for (const o of BOT_OFFSETS) if (w.cycle(h, tArr + o) === 2) return true;
+        return false;
+      case 'flambe': {
+        if (Math.abs(h.x - cx) >= h.w / 2 + R * 0.4 + 0.3) return false;
+        const pass = h.len / this.speed;
+        if (w.cycle(h, tArr - 0.2) === 2 || w.cycle(h, tArr + pass * 0.5) === 2 || w.cycle(h, tArr + pass + 0.2) === 2) return true;
+        return false;
+      }
+      case 'laser':
+        if (Math.abs(h.x - cx) >= h.w / 2 + R * 0.3 + 0.3) return false;
+        if (this.stack.height + PLATE_TOP < h.h - 0.1) return false;
+        for (const o of BOT_OFFSETS) if (w.cycle(h, tArr + o) === 2) return true;
+        return false;
+      default: return false;
+    }
   }
 
   debugInfo(): Record<string, unknown> {
@@ -1014,11 +1329,53 @@ export class Game {
     }
     this.draw();
   }
-  debugLevelLengths(): Array<{ level: number; length: number; seconds: number; warnings: string[] }> {
-    return [0, 1, 2, 3, 4].map((i) => {
+  /** Lengths + validator warnings for levels 1..count (default 100 + 10 endless). */
+  debugLevelLengths(count = 110): Array<{ level: number; kitchen: string; archetype: string; length: number; seconds: number; speed: number; warnings: string[] }> {
+    const out = [];
+    for (let i = 0; i < count; i++) {
       const def = levelDef(i);
       const { specs, length } = expandLevel(def);
-      return { level: i + 1, length: Math.round(length), seconds: +(length / def.speed).toFixed(1), warnings: validateLevel(def, specs) };
-    });
+      out.push({
+        level: i + 1, kitchen: def.kitchen ?? 'classic', archetype: def.archetype ?? '', length: Math.round(length),
+        seconds: +(length / def.speed).toFixed(1), speed: +def.speed.toFixed(2), warnings: validateLevel(def, specs, length),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Runs one level headlessly to the results with bot / idle / reckless steering (deterministic, no
+   * rendering, no save writes). Upgrades default to 0 (the balance reference); pass overrides to test them.
+   */
+  debugSim(levelIndex: number, mode: SimMode = 'bot', upgrades: Partial<Record<UpgradeIdV2, number>> = {}): SimResult {
+    const d = this.save.data;
+    const keep = { ...d.upgrades };
+    const autoplay = this.autoplay;
+    for (const id of UPGRADE_IDS) d.upgrades[id] = upgrades[id] ?? 0;
+    this.simulating = true;
+    try {
+      this.loadLevel(levelIndex);
+      this.autoplay = false;
+      this.simMode = mode;
+      this.onPlayerInput();
+      const dt = 1 / 60;
+      let t = 0;
+      while (this.state !== 'results' && t < 300) { this.update(dt); t += dt; }
+      const def = this.world.level.def;
+      const { specs, length } = expandLevel(levelDef(levelIndex));
+      const rec = this.stack.recipes();
+      return {
+        level: levelIndex + 1, mode, kitchen: this.kitchen, archetype: def.archetype ?? '', payout: this.result?.total ?? 0,
+        v01Payout: this.lastV01Payout, layers: this.stack.layers.length, maxLayers: this.maxLayers,
+        capHit: this.maxLayers >= BALANCE.stack.maxLayers || this.capLost > 0, capLost: this.capLost,
+        seconds: +(length / def.speed).toFixed(1), runSeconds: +this.runTime.toFixed(1), recipes: rec.counts,
+        hazardHits: this.hazardHits, savedLayers: this.savedLayers, warnings: validateLevel(def, specs, length),
+      };
+    } finally {
+      for (const id of UPGRADE_IDS) d.upgrades[id] = keep[id];
+      this.simMode = null;
+      this.simulating = false;
+      this.autoplay = autoplay;
+    }
   }
 }

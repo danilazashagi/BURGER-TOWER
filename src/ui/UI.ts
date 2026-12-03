@@ -1,15 +1,22 @@
 // DOM overlay: HUD, recipe chips, toasts, floating texts, pause & results panels.
 
 import './style.css';
-import { RECIPES, type RecipeToken } from '../config/recipes';
+import { RECIPES, type RecipeDef, type RecipeToken } from '../config/recipes';
 import { BALANCE, upgradeCost, type UpgradeId } from '../config/balance';
 import { FEEL } from '../config/feel';
 import type { SfxId } from '../audio/Audio';
 
 export type Icons = Record<string, string>;
 
+/** Recipe token -> rendered icon name (the ingredient variant). Missing icons fall back to TOKEN_EMOJI. */
 const TOKEN_ICON: Record<RecipeToken, string> = {
   cookedPatty: 'pattyCooked', cheese: 'cheese', lettuce: 'lettuce', tomato: 'tomato', bacon: 'bacon', pickle: 'pickle',
+  cookedChicken: 'chickenCooked', cookedWagyu: 'wagyuCooked', cookedPlant: 'plantCooked', swiss: 'swiss', onion: 'onion',
+  egg: 'egg', jalapeno: 'jalapeno', mushroom: 'mushroom', clubBun: 'clubBun', bbq: 'bbq',
+};
+const TOKEN_EMOJI: Record<RecipeToken, string> = {
+  cookedPatty: '🥩', cheese: '🧀', lettuce: '🥬', tomato: '🍅', bacon: '🥓', pickle: '🥒', cookedChicken: '🍗',
+  cookedWagyu: '🥩', cookedPlant: '🌱', swiss: '🧀', onion: '🧅', egg: '🍳', jalapeno: '🌶️', mushroom: '🍄', clubBun: '🍞', bbq: '🍖',
 };
 
 export interface ResultData {
@@ -82,17 +89,7 @@ export class UI {
     this.valueText = this.valueBox.querySelector('.v')!;
     this.multText = this.valueBox.querySelector('.mult')!;
     this.recipeBox = el('div', 'recipes');
-    for (const r of RECIPES) {
-      const c = el('div', 'chip');
-      const imgs = Object.keys(r.needs).map((t) => {
-        const n = r.needs[t as RecipeToken]!;
-        return `<img src="${icons[TOKEN_ICON[t as RecipeToken]]}" alt="">${n > 1 ? `<small>x${n}</small>` : ''}`;
-      }).join('');
-      c.innerHTML = `${imgs}<span class="cnt">0</span>`;
-      c.title = r.name;
-      this.recipeBox.append(c);
-      this.chips.set(r.id, { root: c, cnt: c.querySelector('.cnt')!, last: 0 });
-    }
+    this.setRecipes(RECIPES.slice(0, 3));
     this.toasts = el('div', 'toasts');
     this.hint = el('div', 'hint outline hidden', '<div class="track"><div class="arrows"></div><div class="hand">👆</div></div><div class="txt">Drag to Move</div>');
     this.hintText = this.hint.querySelector('.txt')!;
@@ -167,6 +164,32 @@ export class UI {
     this.multText.textContent = Math.abs(mult - 1) > 0.001 ? `x${m}` : '';
     this.multText.style.color = mult < 1 ? '#ff4b3e' : '#20a548';
   }
+  /** Rebuilds the HUD recipe chips (the kitchen's featured recipes, max 4). */
+  setRecipes(list: RecipeDef[]): void {
+    const key = list.map((r) => r.id).join(',');
+    if (key === this.recipeKey) return;
+    this.recipeKey = key;
+    this.recipeList = list;
+    this.recipeBox.innerHTML = '';
+    this.chips.clear();
+    for (const r of list.slice(0, 4)) {
+      const c = el('div', 'chip');
+      const imgs = Object.keys(r.needs).map((t) => {
+        const tok = t as RecipeToken;
+        const n = r.needs[tok]!;
+        const src = this.icons[TOKEN_ICON[tok]];
+        const icon = src ? `<img src="${src}" alt="">` : `<span class="emo">${TOKEN_EMOJI[tok]}</span>`;
+        return `${icon}${n > 1 ? `<small>x${n}</small>` : ''}`;
+      }).join('');
+      c.innerHTML = `${imgs}<span class="cnt">0</span>`;
+      c.title = r.name;
+      this.recipeBox.append(c);
+      this.chips.set(r.id, { root: c, cnt: c.querySelector('.cnt')!, last: 0 });
+    }
+  }
+  private recipeKey = '';
+  private recipeList: RecipeDef[] = [];
+
   setRecipeCounts(counts: Record<string, number>): void {
     for (const [id, c] of this.chips) {
       const n = counts[id] ?? 0;
@@ -186,7 +209,7 @@ export class UI {
   }
 
   toast(recipeId: string, title: string, bonus: number): void {
-    const r = RECIPES.find((x) => x.id === recipeId);
+    const r = this.recipeList.find((x) => x.id === recipeId) ?? RECIPES.find((x) => x.id === recipeId);
     const icon = this.icons.burger;
     const t = el('div', 'toast', `<img src="${icon}" alt=""><span>${title}</span><b>+$${bonus}</b>`);
     if (r) t.style.borderLeft = `5px solid ${r.color}`;

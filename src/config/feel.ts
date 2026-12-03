@@ -7,6 +7,9 @@ import type { Kind } from './ingredients';
 export const KIND_FX_COLOR: Record<Kind, string> = {
   bunBottom: '#ffb347', bunTop: '#ffb347', patty: '#ff8a7a', cheese: '#ffd23f', lettuce: '#8fe35a',
   tomato: '#ff5a4a', bacon: '#ff8f6a', pickle: '#9ccc65',
+  onion: '#f2c46a', chicken: '#f2c14e', egg: '#fff3c0', swiss: '#fff1a0', jalapeno: '#5fd13a', wagyu: '#d98a7a',
+  mushroom: '#b98a64', clubBun: '#ffc27a', plant: '#9be36a',
+  briocheBottom: '#e8933a', briocheTop: '#e8933a', charcoalBottom: '#6a6a72', charcoalTop: '#6a6a72',
 };
 
 export const FEEL = {

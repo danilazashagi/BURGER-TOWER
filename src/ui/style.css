@@ -39,6 +39,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 .recipes { position: absolute; left: 10px; top: calc(max(10px, env(safe-area-inset-top)) + 58px); display: flex; flex-direction: column; gap: 6px; }
 .chip { display: flex; align-items: center; gap: 4px; background: rgba(255,255,255,.88); color: var(--ink); border-radius: 12px; padding: 3px 8px 3px 4px; font-weight: 800; font-size: 13px; box-shadow: 0 2px 0 rgba(0,0,0,.1); transition: transform .2s, background .2s; }
 .chip img { width: 24px; height: 24px; }
+.chip .emo { width: 24px; height: 24px; font-size: 18px; line-height: 24px; text-align: center; }
 .chip .cnt { min-width: 22px; text-align: center; background: #e9edf2; border-radius: 8px; padding: 1px 5px; margin-left: 3px; }
 .chip.done .cnt { background: var(--green); color: #fff; }
 .chip.pop { transform: scale(1.18); }
@@ -116,6 +117,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 @media (max-width: 520px) {
   .chip { font-size: 10px; padding: 2px 6px 2px 3px; gap: 2px; border-radius: 10px; }
   .chip img { width: 17px; height: 17px; }
+  .chip .emo { width: 17px; height: 17px; font-size: 13px; line-height: 17px; }
   .chip .cnt { min-width: 18px; padding: 0 4px; }
   .recipes { gap: 4px; top: calc(max(10px, env(safe-area-inset-top)) + 54px); }
   .round { width: 40px; height: 40px; }

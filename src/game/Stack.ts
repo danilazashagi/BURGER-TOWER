@@ -6,16 +6,18 @@
 // only drives rendering and particles and never feeds back into gameplay.
 
 import * as THREE from 'three';
-import { BALANCE } from '../config/balance';
+import { BALANCE, KITCHEN_STATIONS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR } from '../config/feel';
 import {
-  INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, variantFor,
-  type CookState, type Kind, type Variant,
+  BBQ_HEIGHT, BBQ_VALUE, INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, isEndBun, variantFor,
+  type AnyVariant, type CookState, type Kind,
 } from '../config/ingredients';
-import { RECIPES, type RecipeToken } from '../config/recipes';
+import { RECIPES, type RecipeDef } from '../config/recipes';
 import type { IngredientRenderer } from '../render/IngredientRenderer';
 import type { Particles } from '../render/Particles';
 import { PLATE_TOP } from '../render/IngredientModels';
+import { drawVariant } from './drawVariant';
+import { S, SUPPLY_CLASSES, solveRecipes } from './RecipeSolver';
 
 /** Visual transformation kinds (reveal effects). */
 const Fx = { None: 0, Cook: 1, Burn: 2, Spoil: 3, Quality: 4 } as const;
@@ -28,6 +30,8 @@ export interface Layer {
   cook: CookState;
   melt: boolean;
   sauce: boolean;
+  /** BBQ coating (v0.2 BBQ Smoker). */
+  bbq: boolean;
   spoiled: boolean;
   charred: boolean;
   rotY: number;
@@ -49,6 +53,7 @@ export interface Layer {
   /** Spread timers for melted cheese / sauce (negative = waiting in the sweep). */
   meltT: number;
   sauceT: number;
+  bbqT: number;
 }
 
 interface Flyer {
@@ -62,7 +67,7 @@ interface Flyer {
 }
 
 interface Debris {
-  variant: Variant;
+  variant: AnyVariant;
   pos: THREE.Vector3; vel: THREE.Vector3;
   rot: THREE.Euler; rotVel: THREE.Vector3;
   life: number; tint: THREE.Color; bounces: number; crumb: string;
@@ -80,6 +85,14 @@ const WHITE = new THREE.Color(1, 1, 1);
 const SPOILED_TINT = new THREE.Color(0.62, 0.95, 0.45);
 const CHAR_TINT = new THREE.Color(0.28, 0.24, 0.22);
 const TRAIL = new THREE.Color('#fff3c4');
+const TOAST_TINT = new THREE.Color('#e9b27a');
+const SUPPLY_COOKED: Partial<Record<Kind, number>> = { patty: S.beef, chicken: S.chicken, wagyu: S.wagyu, plant: S.plant };
+const SUPPLY_PLAIN: Partial<Record<Kind, number>> = {
+  cheese: S.cheddar, swiss: S.swiss, lettuce: S.lettuce, tomato: S.tomato, pickle: S.pickle, bacon: S.bacon,
+  onion: S.onion, egg: S.egg, jalapeno: S.jalapeno, mushroom: S.mushroom, clubBun: S.clubBun,
+};
+const isToastable = (k: Kind) => isEndBun(k) || k === 'clubBun';
+const isCookable = (k: Kind) => INGREDIENTS[k].cookable;
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const easeOutBack = (k: number) => { const c = 1.9; const u = k - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
@@ -113,14 +126,25 @@ export class Stack {
   /** Smoothed height used by camera (includes in-flight items). */
   pendingHeight = 0;
   valueMultiplier = 0; // from gates (additive %)
+  /** Ketchup passes (v0.1 "sauce"); shares the max-passes cap with BBQ passes. */
   saucePasses = 0;
+  bbqPasses = 0;
+  /** Toaster used this run (+value, once per run). */
+  toasted = false;
+  /** Start/finish bun kinds of the current kitchen. */
+  bunBottom: Kind = 'bunBottom';
+  bunTop: Kind = 'bunTop';
+  /** Recipes that count this run (kitchen featured list). */
+  recipeList: RecipeDef[] = RECIPES.slice(0, 3);
+  private supply = new Int32Array(SUPPLY_CLASSES);
   onLand: ((layer: Layer, index: number) => void) | null = null;
   /** Optional particle sink for visual effects (set by Game). */
   fx: Particles | null = null;
   /** True while the finish sequence holds the stack still. */
   frozen = false;
 
-  reset(): void {
+  reset(bottom: Kind = this.bunBottom): void {
+    this.bunBottom = bottom;
     for (const l of this.layers) this.pool.push(l);
     this.layers.length = 0;
     for (const f of this.flyers) this.flyerPool.push(f);
@@ -132,18 +156,20 @@ export class Stack {
     this.landT = 10; this.landAmp = 0;
     this.valueMultiplier = 0;
     this.saucePasses = 0;
+    this.bbqPasses = 0;
+    this.toasted = false;
     this.frozen = false;
-    this.addLayer('bunBottom', 0);
+    this.addLayer(bottom, 0);
     this.visTop = this.height;
   }
 
   private makeLayer(kind: Kind, cook: CookState): Layer {
     const l = this.pool.pop() ?? ({ flashColor: new THREE.Color() } as Layer);
-    l.kind = kind; l.cook = cook; l.melt = false; l.sauce = false; l.spoiled = false; l.charred = false;
-    l.rotY = kind === 'bunBottom' || kind === 'bunTop' ? 0 : Math.random() * Math.PI * 2;
+    l.kind = kind; l.cook = cook; l.melt = false; l.sauce = false; l.bbq = false; l.spoiled = false; l.charred = false;
+    l.rotY = isEndBun(kind) ? 0 : Math.random() * Math.PI * 2;
     l.age = 10; l.flash = 0; l.y = 0; l.h = INGREDIENTS[kind].height;
     l.shownCook = cook; l.shownSpoiled = false; l.shownCharred = false;
-    l.fxT = 10; l.fxKind = Fx.None; l.meltT = 10; l.sauceT = 10;
+    l.fxT = 10; l.fxKind = Fx.None; l.meltT = 10; l.sauceT = 10; l.bbqT = 10;
     return l;
   }
 
@@ -175,7 +201,7 @@ export class Stack {
   relayout(): void {
     let y = 0;
     for (const l of this.layers) {
-      l.h = INGREDIENTS[l.kind].height + (l.melt ? MELT_HEIGHT : 0) + (l.sauce ? SAUCE_HEIGHT : 0);
+      l.h = INGREDIENTS[l.kind].height + (l.melt ? MELT_HEIGHT : 0) + (l.sauce ? SAUCE_HEIGHT : 0) + (l.bbq ? BBQ_HEIGHT : 0);
       l.y = y;
       y += l.h;
     }
@@ -188,7 +214,6 @@ export class Stack {
     let removed = 0;
     while (removed < n && this.layers.length > 1) {
       const l = this.layers[this.layers.length - 1];
-      if (l.kind === 'bunBottom') break;
       this.spawnDebris(l, this.layers.length - 1, burst, style, side, removed);
       this.layers.pop();
       this.pool.push(l);
@@ -198,15 +223,23 @@ export class Stack {
     return removed;
   }
 
-  /** Removes every layer whose bottom is at or above `y` (stack space). */
-  cutAbove(y: number, minCut: number, style: DebrisStyle = 'pop', side = 0): number {
+  /** Number of layers cutAbove(y, minCut) would remove (0 if nothing reaches y). */
+  cutCount(y: number, minCut: number): number {
     let count = 0;
     for (let i = this.layers.length - 1; i > 0; i--) {
       if (this.layers[i].y + this.layers[i].h * 0.5 > y) count++;
       else break;
     }
     if (count === 0) return 0;
-    return this.loseTop(Math.max(count, Math.min(minCut, this.layers.length - 1)), 9, style, side);
+    return Math.max(count, Math.min(minCut, this.layers.length - 1));
+  }
+
+  /** Removes every layer whose middle is above `y` (stack space), at least minCut.
+   *  `limit` maps the count to the layers actually lost (Obstacle Protection). */
+  cutAbove(y: number, minCut: number, style: DebrisStyle = 'pop', side = 0, limit: ((n: number) => number) | null = null): number {
+    const n = this.cutCount(y, minCut);
+    if (n === 0) return 0;
+    return this.loseTop(limit ? limit(n) : n, 9, style, side);
   }
 
   private takeDebris(): Debris {
@@ -286,12 +319,29 @@ export class Stack {
     let cooked = 0, burnt = 0;
     const indices: number[] = [];
     this.layers.forEach((l, i) => {
-      if (l.kind !== 'patty' || l.spoiled) return;
+      if (!isCookable(l.kind) || l.spoiled) return;
       if (l.cook === 0) { l.cook = 1; cooked++; indices.push(i); this.startFx(l, Fx.Cook, '#ffb35a', this.sweepDelay(i)); }
       else if (l.cook === 1 && hot) { l.cook = 2; burnt++; indices.push(i); this.startFx(l, Fx.Burn, '#ff4010', this.sweepDelay(i)); }
     });
     this.setDensity(indices.length);
     return { cooked, burnt, indices };
+  }
+
+  /** Layers burnLayers() could still affect (for protection math). */
+  countBurnable(): number {
+    let n = 0;
+    for (const l of this.layers) {
+      if (isEndBun(l.kind)) continue;
+      if (isCookable(l.kind) ? l.cook !== 2 : !l.charred) n++;
+    }
+    return n;
+  }
+
+  /** Layers spoilTop() could still affect (never the bottom bun). */
+  countSpoilable(): number {
+    let n = 0;
+    for (let i = 1; i < this.layers.length; i++) if (!this.layers[i].spoiled) n++;
+    return n;
   }
 
   burnLayers(n: number, fromTop: boolean): number {
@@ -300,8 +350,8 @@ export class Stack {
     for (const i of order) {
       if (done >= n) break;
       const l = this.layers[i];
-      if (l.kind === 'bunBottom' || l.kind === 'bunTop') continue;
-      if (l.kind === 'patty') {
+      if (isEndBun(l.kind)) continue;
+      if (isCookable(l.kind)) {
         if (l.cook === 2) continue;
         l.cook = 2;
       } else {
@@ -316,12 +366,12 @@ export class Stack {
   }
 
   burnFraction(f: number): number {
-    const patties = this.layers.filter((l) => l.kind === 'patty' && l.cook !== 2);
+    const patties = this.layers.filter((l) => isCookable(l.kind) && l.cook !== 2);
     const n = Math.ceil(patties.length * f);
     let done = 0;
     for (let i = this.layers.length - 1; i >= 0 && done < n; i--) {
       const l = this.layers[i];
-      if (l.kind === 'patty' && l.cook !== 2) { l.cook = 2; this.startFx(l, Fx.Burn, '#ff3a10', this.sweepDelay(i, true)); done++; }
+      if (isCookable(l.kind) && l.cook !== 2) { l.cook = 2; this.startFx(l, Fx.Burn, '#ff3a10', this.sweepDelay(i, true)); done++; }
     }
     this.setDensity(done);
     return done;
@@ -345,7 +395,7 @@ export class Stack {
     let n = 0;
     this.layers.forEach((l, i) => {
       let changed = false;
-      if (l.kind === 'patty' && l.cook !== 1) { l.cook = 1; changed = true; }
+      if (isCookable(l.kind) && l.cook !== 1) { l.cook = 1; changed = true; }
       if (l.spoiled || l.charred) { l.spoiled = false; l.charred = false; changed = true; }
       if (changed) { n++; this.startFx(l, Fx.Quality, '#fff6a0', this.sweepDelay(i)); }
     });
@@ -370,16 +420,67 @@ export class Stack {
   addSauce(): number {
     let n = 0;
     this.layers.forEach((l, i) => {
-      if (l.kind === 'patty' && !l.sauce) {
+      if (isCookable(l.kind) && !l.sauce) {
         l.sauce = true; n++;
         l.sauceT = -this.sweepDelay(i, true);
         l.flashColor.set('#ff6a5a');
       }
     });
-    if (this.saucePasses < BALANCE.stations.maxSaucePasses) this.saucePasses++;
+    if (this.saucePasses + this.bbqPasses < BALANCE.stations.maxSaucePasses) this.saucePasses++;
     this.setDensity(n);
     if (n) this.relayout();
     return n;
+  }
+
+  /** BBQ Smoker: BBQ coating on every patty-family layer; shares the sauce pass cap. Returns coated count. */
+  addBbq(): number {
+    let n = 0;
+    this.layers.forEach((l, i) => {
+      if (isCookable(l.kind) && !l.bbq && !l.spoiled) {
+        l.bbq = true; n++;
+        l.bbqT = -this.sweepDelay(i, true);
+        l.flashColor.set('#b0522a');
+      }
+    });
+    if (this.saucePasses + this.bbqPasses < BALANCE.stations.maxSaucePasses) this.bbqPasses++;
+    this.setDensity(n);
+    if (n) this.relayout();
+    return n;
+  }
+
+  /** Toaster: toasts every bun (bottom, club, finish top) for +value; once per run. Returns toasted layer count. */
+  toast(): number {
+    if (this.toasted) return 0;
+    this.toasted = true;
+    let n = 0;
+    this.layers.forEach((l, i) => {
+      if (!isToastable(l.kind)) return;
+      n++;
+      this.startFx(l, Fx.Quality, '#ffcf7a', this.sweepDelay(i));
+    });
+    this.setDensity(n);
+    return n;
+  }
+
+  /** Auto Slicer: every vegetable layer (top first) becomes two, up to the configured max. Returns added layers. */
+  slice(): number {
+    const K = KITCHEN_STATIONS;
+    let added = 0;
+    for (let i = this.layers.length - 1; i > 0 && added < K.slicerMaxExtra; i--) {
+      const l = this.layers[i];
+      if (INGREDIENTS[l.kind].family !== 'veg' || l.spoiled || l.charred) continue;
+      for (let e = 0; e < K.slicerExtraPerVeg && added < K.slicerMaxExtra; e++) {
+        if (!this.canAdd) break;
+        const c = this.makeLayer(l.kind, l.cook);
+        c.age = 0;
+        c.rotY = l.rotY + 0.6;
+        this.startFx(c, Fx.Quality, '#b8ff8a', added * 0.05);
+        this.layers.splice(i + 1, 0, c);
+        added++;
+      }
+    }
+    if (added) { this.relayout(); this.setDensity(added); }
+    return added;
   }
 
   count(pred: (l: Layer) => boolean): number {
@@ -395,6 +496,7 @@ export class Stack {
     let val = Array.isArray(v) ? v[l.cook] : v;
     if (l.melt) val += MELT_VALUE;
     if (l.sauce) val += SAUCE_VALUE;
+    if (l.bbq) val += BBQ_VALUE;
     return val;
   }
 
@@ -405,52 +507,40 @@ export class Stack {
   }
 
   multiplier(): number {
-    return Math.max(0.2, 1 + this.valueMultiplier + this.saucePasses * BALANCE.stations.sauceMultiplier);
+    const St = BALANCE.stations;
+    return Math.max(0.2, 1 + this.valueMultiplier + this.saucePasses * St.sauceMultiplier
+      + this.bbqPasses * KITCHEN_STATIONS.bbqMultiplier + (this.toasted ? KITCHEN_STATIONS.toasterValue : 0));
   }
 
-  tokens(): Record<RecipeToken, number> {
-    const t: Record<RecipeToken, number> = { cookedPatty: 0, cheese: 0, lettuce: 0, tomato: 0, bacon: 0, pickle: 0 };
+  /** Cheese tokens (cheddar + swiss layers + melted toppings), as counted by the x2 cheese gate. */
+  cheeseCount(): number {
+    let n = 0;
     for (const l of this.layers) {
       if (l.spoiled || l.charred) continue;
-      if (l.kind === 'patty' && l.cook === 1) t.cookedPatty++;
-      if (l.kind === 'cheese') t.cheese++;
-      if (l.melt) t.cheese++;
-      if (l.kind === 'lettuce') t.lettuce++;
-      if (l.kind === 'tomato') t.tomato++;
-      if (l.kind === 'bacon') t.bacon++;
-      if (l.kind === 'pickle') t.pickle++;
+      if (l.kind === 'cheese' || l.kind === 'swiss') n++;
+      if (l.melt) n++;
+    }
+    return n;
+  }
+
+  /** Fills the recipe supply classes (one class per layer, coatings add their own). */
+  private fillSupply(): Int32Array {
+    const t = this.supply;
+    t.fill(0);
+    for (const l of this.layers) {
+      if (l.spoiled || l.charred) continue;
+      const ck = SUPPLY_COOKED[l.kind];
+      if (ck !== undefined) { if (l.cook === 1) t[ck]++; }
+      else { const p = SUPPLY_PLAIN[l.kind]; if (p !== undefined) t[p]++; }
+      if (l.melt) t[S.cheddar]++;
+      if (l.bbq) t[S.bbq]++;
     }
     return t;
   }
 
-  /** Best non-overlapping recipe assignment (each ingredient used once). */
+  /** Best non-overlapping assignment of the active recipes (each ingredient used once). */
   recipes(): RecipeResult {
-    const tok = this.tokens();
-    const [A, B, Cc] = RECIPES; // double, bacon, classic
-    const fits = (r: typeof A, k: number, pool: Record<RecipeToken, number>) => {
-      for (const key in r.needs) {
-        const need = r.needs[key as RecipeToken]! * k;
-        if (pool[key as RecipeToken] < need) return false;
-      }
-      return true;
-    };
-    const take = (r: typeof A, k: number, pool: Record<RecipeToken, number>) => {
-      const p = { ...pool };
-      for (const key in r.needs) p[key as RecipeToken] -= r.needs[key as RecipeToken]! * k;
-      return p;
-    };
-    let best = { bonus: 0, a: 0, b: 0, c: 0 };
-    for (let a = 0; fits(A, a, tok); a++) {
-      const p1 = take(A, a, tok);
-      for (let b = 0; fits(B, b, p1); b++) {
-        const p2 = take(B, b, p1);
-        let c = 0;
-        while (fits(Cc, c + 1, p2)) c++;
-        const bonus = a * A.bonus + b * B.bonus + c * Cc.bonus;
-        if (bonus > best.bonus) best = { bonus, a, b, c };
-      }
-    }
-    return { counts: { [A.id]: best.a, [B.id]: best.b, [Cc.id]: best.c }, bonus: best.bonus };
+    return solveRecipes(this.recipeList, this.fillSupply());
   }
 
   // ------------------------------------------------------------ simulation
@@ -543,6 +633,11 @@ export class Stack {
         const prev = l.sauceT;
         l.sauceT += dt;
         if (prev < 0 && l.sauceT >= 0) this.revealSpread(l, i, '#d9261a', '#ff6a5a');
+      }
+      if (l.bbqT < 10) {
+        const prev = l.bbqT;
+        l.bbqT += dt;
+        if (prev < 0 && l.bbqT >= 0) this.revealSpread(l, i, '#5a2412', '#c0683a');
       }
     }
     // debris
@@ -674,9 +769,10 @@ export class Stack {
       tmpM.compose(tmpP, tmpQ, tmpS);
       const tint = l.shownSpoiled ? SPOILED_TINT : l.shownCharred ? CHAR_TINT : WHITE;
       tmpC.copy(tint);
+      if (this.toasted && l.fxT >= 0 && isToastable(l.kind)) tmpC.multiply(TOAST_TINT);
       if (l.flash > 0) tmpC.lerp(l.flashColor, Math.min(1, l.flash / 0.25) * 0.8).multiplyScalar(1 + l.flash);
       if (l.age < 0.12) tmpC.multiplyScalar(1 + (0.12 - l.age) * 5);
-      r.push(variantFor(l.kind, l.shownCook), tmpM, tmpC);
+      drawVariant(r, variantFor(l.kind, l.shownCook), tmpM, tmpC);
       let top = baseH;
       if (l.melt && l.meltT >= 0) {
         const k = clamp01(l.meltT / fxT.spreadTime);
@@ -696,6 +792,16 @@ export class Stack {
         tmpM.compose(tmpP, tmpQ, tmpS);
         r.push('sauce', tmpM, WHITE);
         top += SAUCE_HEIGHT * k;
+      }
+      if (l.bbq && l.bbqT >= 0) {
+        const k = clamp01(l.bbqT / fxT.spreadTime);
+        const spread = 0.2 + 0.8 * easeOutBack(k);
+        tmpP.y = baseY + yv + top * sy;
+        tmpQ.setFromEuler(tmpE.set(0, l.rotY * 2.3 + (1 - k) * 1.2, this.bendOut.tilt, 'ZYX'));
+        tmpS.set(sxz * spread, sy * (0.5 + 0.5 * k), sxz * spread);
+        tmpM.compose(tmpP, tmpQ, tmpS);
+        drawVariant(r, 'bbq', tmpM, WHITE);
+        top += BBQ_HEIGHT * k;
       }
       yv += top * sy;
     }
@@ -740,14 +846,15 @@ export class Stack {
       f.pos.copy(tmpP);
       tmpS.set(sxz, sy, sxz);
       tmpM.compose(tmpP, tmpQ, tmpS);
-      r.push(variantFor(f.kind, f.cook), tmpM);
+      if (this.toasted && f.drop && isToastable(f.kind)) drawVariant(r, variantFor(f.kind, f.cook), tmpM, TOAST_TINT);
+      else drawVariant(r, variantFor(f.kind, f.cook), tmpM);
     }
     for (const d of this.debris) {
       const s = Math.min(1, d.life * 2.5);
       tmpQ.setFromEuler(d.rot);
       tmpS.set(s, s, s);
       tmpM.compose(d.pos, tmpQ, tmpS);
-      r.push(d.variant, tmpM, d.tint);
+      drawVariant(r, d.variant, tmpM, d.tint);
     }
   }
 

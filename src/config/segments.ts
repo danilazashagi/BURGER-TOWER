@@ -2,21 +2,37 @@
 // entity specs relative to its own start distance. Adding levels = writing config only.
 
 import type { CookState, Kind } from './ingredients';
+import type { StationId } from './content';
+import { KITCHEN_HAZARDS as KH } from './balance';
 
 export type GateEffect =
   | 'add5' | 'x2patty' | 'x2cheese' | 'quality' | 'valueUp'
   | 'lose' | 'valueDown' | 'burn';
 
-export type StationType = 'grill' | 'hotgrill' | 'cheese' | 'sauce';
+/** grill, hotgrill, cheese, sauce (v0.1) + dispenser, doubleGrill, toaster, slicer, bbq, megaDispenser, recipeDispenser. */
+export type StationType = StationId;
 
+export type LaneHazard = 'knife' | 'hotplate' | 'press' | 'spoiled' | 'flambe' | 'laser';
+
+/**
+ * Timed hazards (hands, flambe, laser): cycle position u = frac(time / period + phase);
+ * dangerous while u * period < on, telegraphed during the last telegraph seconds before that.
+ * Moving hazards: spatula x = x + amp * sin(2pi (time / period + phase));
+ * claw x = triangle wave over [-range, range] at `speed`, `dir` flips it (mirroring).
+ */
 export type EntitySpec =
   | { t: 'pickup'; kind: Kind; x: number; d: number; cook?: CookState }
-  | { t: 'station'; s: StationType; x: number; d: number; w: number; len: number }
+  | { t: 'station'; s: StationType; x: number; d: number; w: number; len: number; kind?: Kind; n?: number }
   | { t: 'gate'; effect: GateEffect; x: number; d: number; w: number }
   | { t: 'knife'; x: number; d: number; r: number }
   | { t: 'hotplate'; x: number; d: number; w: number; len: number }
   | { t: 'spoiled'; x: number; d: number }
   | { t: 'press'; x: number; d: number; w: number; phase: number }
+  | { t: 'spatula'; x: number; d: number; amp: number; period: number; phase: number }
+  | { t: 'hands'; x: number; d: number; side: -1 | 0 | 1; period: number; on: number; phase: number }
+  | { t: 'flambe'; x: number; d: number; w: number; len: number; period: number; on: number; phase: number }
+  | { t: 'claw'; x: number; d: number; range: number; speed: number; phase: number; dir: 1 | -1 }
+  | { t: 'laser'; x: number; d: number; w: number; h: number; period: number; on: number; phase: number }
   | { t: 'divider'; d: number; len: number };
 
 export interface Segment { len: number; items: EntitySpec[] }
@@ -36,8 +52,8 @@ export interface SegParams {
   right?: Kind[];
   leftStation?: StationType;
   rightStation?: StationType;
-  leftHazard?: 'knife' | 'hotplate' | 'press' | 'spoiled';
-  rightHazard?: 'knife' | 'hotplate' | 'press' | 'spoiled';
+  leftHazard?: LaneHazard;
+  rightHazard?: LaneHazard;
   gateL?: GateEffect;
   gateR?: GateEffect;
   effect?: GateEffect;
@@ -47,6 +63,15 @@ export interface SegParams {
   rows?: number;
   cols?: number;
   cook?: CookState;
+  // v0.2 segments
+  leftKind?: Kind;
+  rightKind?: Kind;
+  period?: number;
+  on?: number;
+  h?: number;
+  side?: -1 | 0 | 1;
+  speed?: number;
+  range?: number;
 }
 
 const PAD = 5; // breathing room after each segment
@@ -150,13 +175,15 @@ export const SEGMENTS: Record<string, (p: SegParams) => Segment> = {
     items.push(...pickups(l, -LANE, startPick, gap, p.cook));
     items.push(...pickups(r, LANE, startPick, gap, p.cook));
     let len = startPick + lineLen + 2;
-    const addLaneThing = (side: -1 | 1, st?: StationType, hz?: SegParams['leftHazard']) => {
+    const addLaneThing = (side: -1 | 1, st?: StationType, hz?: LaneHazard) => {
       const x = side * LANE;
-      if (st) items.push({ t: 'station', s: st, x, d: len, w: 3.3, len: 4 });
+      if (st) items.push({ t: 'station', s: st, x, d: len, w: 3.3, len: 4, n: st === 'dispenser' ? KH.dispenserCount : undefined });
       else if (hz === 'knife') items.push({ t: 'knife', x, d: len + 2, r: 1.6 });
       else if (hz === 'hotplate') items.push({ t: 'hotplate', x, d: len, w: 3.2, len: 3.5 });
       else if (hz === 'press') items.push({ t: 'press', x, d: len + 2, w: 3.0, phase: p.phase ?? 0 });
       else if (hz === 'spoiled') items.push({ t: 'spoiled', x, d: len + 2 });
+      else if (hz === 'flambe') items.push({ t: 'flambe', x, d: len, w: 3.2, len: 3.5, period: KH.flambe.period, on: KH.flambe.on, phase: p.phase ?? 0 });
+      else if (hz === 'laser') items.push({ t: 'laser', x, d: len + 2, w: 3.4, h: KH.laser.height, period: KH.laser.period, on: KH.laser.on, phase: p.phase ?? 0 });
     };
     const hasExtra = p.leftStation || p.rightStation || p.leftHazard || p.rightHazard;
     addLaneThing(-1, p.leftStation, p.leftHazard);
@@ -182,4 +209,64 @@ export const SEGMENTS: Record<string, (p: SegParams) => Segment> = {
     len: 5 + PAD,
     items: [{ t: 'press', x: p.x ?? 0, d: 3, w: p.w ?? 3.0, phase: p.phase ?? 0 }],
   }),
+
+  // ---------------------------------------------------------------- v0.2
+  /** Overhead hopper that drops n of `kind` (dispenser / megaDispenser / recipeDispenser). */
+  dispenser: (p) => {
+    const st = p.station ?? 'dispenser';
+    const mega = st === 'megaDispenser';
+    const n = st === 'recipeDispenser' ? 0 : Math.min(mega ? KH.megaDispenserCount : KH.dispenserMax, p.n ?? (mega ? KH.megaDispenserCount : KH.dispenserCount));
+    return {
+      len: 4 + PAD,
+      items: [{ t: 'station', s: st, x: p.x ?? 0, d: 2, w: p.w ?? (mega ? FULL : KH.dispenserWidth), len: 2, kind: p.kind, n }],
+    };
+  },
+
+  /** Two positive dispensers side by side: a choice where both lanes are good. */
+  dispensers: (p) => {
+    const n = Math.min(KH.dispenserMax, p.n ?? KH.dispenserCount);
+    return {
+      len: 4 + PAD,
+      items: [
+        { t: 'station', s: 'dispenser', x: -1.8, d: 2, w: KH.dispenserWidth, len: 2, kind: p.leftKind ?? 'patty', n },
+        { t: 'station', s: 'dispenser', x: 1.8, d: 2, w: KH.dispenserWidth, len: 2, kind: p.rightKind ?? 'cheese', n },
+      ],
+    };
+  },
+
+  spatula: (p) => ({
+    len: 6 + PAD,
+    items: [{ t: 'spatula', x: p.x ?? 0, d: 3, amp: p.amp ?? KH.spatula.amp, period: p.period ?? KH.spatula.period, phase: p.phase ?? 0 }],
+  }),
+
+  hands: (p) => ({
+    len: 6 + PAD,
+    items: [{ t: 'hands', x: 0, d: 3, side: p.side ?? 0, period: p.period ?? KH.hands.period, on: p.on ?? KH.hands.on, phase: p.phase ?? 0 }],
+  }),
+
+  flambe: (p) => ({
+    len: (p.len ?? 3) + PAD + 2,
+    items: [{ t: 'flambe', x: p.x ?? 0, d: 2, w: p.w ?? 3.2, len: p.len ?? 3, period: p.period ?? KH.flambe.period, on: p.on ?? KH.flambe.on, phase: p.phase ?? 0 }],
+  }),
+
+  claw: (p) => ({
+    len: 6 + PAD,
+    items: [{ t: 'claw', x: 0, d: 3, range: p.range ?? KH.claw.range, speed: p.speed ?? KH.claw.speed, phase: p.phase ?? 0, dir: 1 }],
+  }),
+
+  laser: (p) => ({
+    len: 5 + PAD,
+    items: [{ t: 'laser', x: p.x ?? 0, d: 3, w: p.w ?? FULL, h: p.h ?? KH.laser.height, period: p.period ?? KH.laser.period, on: p.on ?? KH.laser.on, phase: p.phase ?? 0 }],
+  }),
 };
+
+/** Mirrors an entity across the belt centre (x -> -x). Used by the level composer. */
+export function mirrorSpec(s: EntitySpec): EntitySpec {
+  switch (s.t) {
+    case 'divider': return s;
+    case 'spatula': return { ...s, x: -s.x, amp: -s.amp };
+    case 'hands': return { ...s, side: (s.side === 0 ? 0 : -s.side) as -1 | 0 | 1 };
+    case 'claw': return { ...s, dir: s.dir === 1 ? -1 : 1 };
+    default: return { ...s, x: -s.x } as EntitySpec;
+  }
+}

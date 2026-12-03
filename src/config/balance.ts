@@ -1,4 +1,8 @@
 // Central balance configuration. Tweak numbers here, not in game code.
+// v0.2 stations/obstacles read their numbers from the designer data in content.ts
+// (STATIONS_V2 / HAZARDS_V2) through KITCHEN_STATIONS / KITCHEN_HAZARDS below.
+
+import { HAZARDS_V2, STATIONS_V2, type HazardId, type StationId } from './content';
 
 export const BALANCE = {
   track: {
@@ -79,3 +83,35 @@ export function upgradeCost(id: UpgradeId, level: number): number {
   const u = BALANCE.upgrades[id];
   return Math.round((u.baseCost * Math.pow(u.growth, level)) / 5) * 5;
 }
+
+// ---------------------------------------------------------------- v0.2 stations & obstacles
+
+const st = (id: StationId) => STATIONS_V2.find((x) => x.id === id)!.params as Readonly<Record<string, number | boolean | string>>;
+const hz = (id: HazardId) => HAZARDS_V2.find((x) => x.id === id)!;
+const num = (v: unknown, d: number) => (typeof v === 'number' ? v : d);
+
+export const KITCHEN_STATIONS = {
+  dispenserStagger: num(st('dispenser').staggerSec, 0.06),
+  megaStagger: num(st('megaDispenser').staggerSec, 0.05),
+  doubleGrillBonusPerCooked: num(st('doubleGrill').bonusPerCooked, 1),
+  doubleGrillMaxBonus: num(st('doubleGrill').maxBonus, 4),
+  toasterValue: num(st('toaster').valueMult, 0.15),
+  slicerExtraPerVeg: num(st('slicer').extraPerVeg, 1),
+  slicerMaxExtra: num(st('slicer').maxExtra, 6),
+  bbqMultiplier: num(st('bbq').multPerPass, 0.12),
+  recipeKitMaxItems: num(st('recipeDispenser').maxItems, 5),
+} as const;
+
+export const KITCHEN_HAZARDS = {
+  dispenserCount: num(st('dispenser').count, 4),
+  dispenserMax: num(st('dispenser').maxCount, 6),
+  dispenserWidth: num(st('dispenser').defaultWidth, 3.4),
+  megaDispenserCount: num(st('megaDispenser').count, 8),
+  spatula: { layers: hz('spatula').damage.layers, period: hz('spatula').timing!.periodSec, amp: hz('spatula').motion!.halfWidth, telegraph: hz('spatula').timing!.telegraphSec ?? 0.4, bladeHalf: 0.75 },
+  hands: { layers: hz('hands').damage.layers, period: hz('hands').timing!.periodSec, on: hz('hands').timing!.activeSec!, telegraph: hz('hands').timing!.telegraphSec ?? 0.4, reach: 1.0 },
+  flambe: { layers: hz('flambe').damage.layers, period: hz('flambe').timing!.periodSec, on: hz('flambe').timing!.activeSec!, telegraph: hz('flambe').timing!.telegraphSec ?? 0.5 },
+  claw: { layers: hz('claw').damage.layers, range: hz('claw').motion!.halfWidth, speed: hz('claw').motion!.speed ?? 3, ring: 0.85 },
+  laser: { height: hz('laser').damage.height!, minCut: hz('laser').damage.minLayers ?? 2, period: hz('laser').timing!.periodSec, on: hz('laser').timing!.activeSec!, telegraph: hz('laser').timing!.telegraphSec ?? 0.4 },
+  /** Fairness: every timed hazard leaves at least this many seconds per cycle safe (spec rule). */
+  minSafeWindow: 1.2,
+} as const;

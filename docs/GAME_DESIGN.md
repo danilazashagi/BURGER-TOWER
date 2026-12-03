@@ -1,7 +1,7 @@
 # Game Design (v0.2 spec)
 
 Legend: **[I]** implemented · **[A]** approved (user-confirmed or user-requested scope) · **[P]** proposed, needs approval.
-v0.1 rules are **[I][A]** and stay. v0.2 items were requested by the user (2026-12-03) and are **[A]**, not yet **[I]**.
+v0.1 rules are **[I][A]** and stay. v0.2 items were requested by the user (2026-12-03) and are **[A]**; those marked **[I]** are implemented (meta screens not wired yet).
 Exact numbers live in `src/config/`. v0.1: `balance.ts`, `ingredients.ts`, `recipes.ts`, `segments.ts`, `levels.ts`. v0.2 (data only, not wired yet): `content.ts`, `economy.ts`, `progression.ts`. All money and time figures in the v0.2 sections are **estimates**: they come from a hand-calculated model based on the measured v0.1 payouts, not from a simulation.
 
 ## Core loop [I][A]
@@ -10,7 +10,8 @@ The burger moves forward automatically. The player steers it, picks up food, pas
 - Runs last 30–60 s, and the transitions between levels stay fast. The pillar is that collecting and cooking food feels great; the game must not become a math-gate runner.
 - Controls [I][A]: free horizontal drag, or A/D and the arrow keys. Esc/P pauses. Space/Enter starts the next level.
 
-## Ingredients (20) [A]
+## Ingredients (20) [A][I]
+All 20 are in the game. Kinds without a model yet render as a tinted, height-scaled existing model until the artist adds them.
 Patty family = raw / cooked / burnt. Grills, the Quality gate and the ×2-patties gate treat every patty the same way. Every cheese counts as "cheese". Each layer fills one recipe slot.
 
 | # | Ingredient | Kitchen / unlock | Value $ | Height | Rule |
@@ -46,15 +47,15 @@ The rule is the v0.1 rule: recipes are order-free, and the game assigns the best
 | Double Cheeseburger [I] | 2 cooked patty + 2 cheese | 18 | L1 |
 | Bacon Burger [I] | patty + cheese + bacon | 16 | L1 |
 | Classic [I] | patty + cheese + lettuce + tomato | 12 | L1 |
-| Onion Crunch | patty + 2 onion + pickle | 15 | L9 |
-| Crispy Chicken | chicken + lettuce + pickle | 18 | L22 |
-| Diner Breakfast | patty + egg + bacon | 22 | L26 |
-| Spicy Chicken | chicken + 2 jalapeño + cheese | 22 | L35 |
-| Wagyu Deluxe | wagyu + 2 cheese + lettuce | 30 | L46 |
-| Mushroom Swiss | patty + swiss + 2 mushroom | 26 | L49 |
-| BBQ Smokehouse | patty + bacon + onion + BBQ | 30 | L62 |
-| Big Stack | 2 patty + club bun + cheese + lettuce | 34 | L67 |
-| Green Future | plant + lettuce + tomato + onion | 32 | L82 |
+| Onion Crunch [I] | patty + 2 onion + pickle | 15 | L9 |
+| Crispy Chicken [I] | chicken + lettuce + pickle | 18 | L22 |
+| Diner Breakfast [I] | patty + egg + bacon | 22 | L26 |
+| Spicy Chicken [I] | chicken + 2 jalapeño + cheese | 22 | L35 |
+| Wagyu Deluxe [I] | wagyu + 2 cheese + lettuce | 30 | L46 |
+| Mushroom Swiss [I] | patty + swiss + 2 mushroom | 26 | L49 |
+| BBQ Smokehouse [I] | patty + bacon + onion + BBQ | 30 | L62 |
+| Big Stack [I] | 2 patty + club bun + cheese + lettuce | 34 | L67 |
+| Green Future [I] | plant + lettuce + tomato + onion | 32 | L82 |
 
 ## Stations [A]
 | Station | Unlock | Behaviour (one line, shown in the tip) |
@@ -63,13 +64,13 @@ The rule is the v0.1 rule: recipes are order-free, and the game assigns the best
 | Hot Grill [I] | L3 | cooks raw patties and burns cooked ones (risk route) |
 | Ketchup [I] | L3 | +12% value per pass, max 3 passes |
 | Cheese Melter [I] | L4 | melts all cheese; with no cheese it drops 2 slices |
-| Dispenser | L6 | drops 4 of the shown kind (max 6); a pair of dispensers = a choice where both sides are good |
-| Double Grill | L11 | cooks raw patties and adds +1 cooked patty per patty it cooked (max +4) |
-| Toaster | L23 | toasts all buns: +15% value, once per run |
-| Auto Slicer | L42 | each vegetable layer becomes 2 (max +6). Enclosed machine with a green sign, so it never reads as the knife |
-| BBQ Smoker | L61 | like Ketchup, but BBQ; shares the 3-pass cap |
-| Mega Dispenser | L69 | full-width, drops 8 |
-| Recipe Printer | L85 | drops one cooked featured-recipe kit (max 5 items) |
+| Dispenser [I] | L6 | drops 4 of the shown kind (max 6); a pair of dispensers = a choice where both sides are good |
+| Double Grill [I] | L11 | cooks raw patties and adds +1 cooked patty per patty it cooked (max +4) |
+| Toaster [I] | L23 | toasts all buns: +15% value, once per run |
+| Auto Slicer [I] | L42 | each vegetable layer becomes 2 (max +6). Enclosed machine with a green sign, so it never reads as the knife |
+| BBQ Smoker [I] | L61 | like Ketchup, but BBQ; shares the 3-pass cap |
+| Mega Dispenser [I] | L69 | full-width, drops 8 |
+| Recipe Printer [I] | L85 | drops one cooked featured-recipe kit (max 5 items) |
 
 ## Gates [I][A]
 Unchanged from v0.1. Good: +5, ×2 patties, ×2 cheese, Quality, +25%. Bad: −4 layers, −20%, Burn.
@@ -84,13 +85,14 @@ Every hazard keeps red/striped danger cues in every kitchen. Every hazard is pro
 | Spoiled Food [I] | L2 | spoils the top 3 | spot it; the Quality gate repairs | v0.1 green stink |
 | Hot Plate [I] | L3 | chars 4 layers (from the bottom) | change lane | v0.1 glowing plate |
 | Press [I] | L4 | removes the top 5 when down (2.4 s period) | timing or the free lane | v0.1 ram |
-| Swinging Spatula | L13 | pendulum across ±2.4 every 2.2 s; flips off the top 3 | pass on the side it just left | giant red spatula, shadow arc on the belt |
-| Hungry Hands | L27 | edges (abs x ≥ 1.0) are grabbed for 1.0 s of every 2.4 s; top 3 removed | stay in the centre while the hands are out | gloved hands from the diner counter that wiggle 0.4 s first |
-| Flambé Burner | L43 | lane flame, on 0.8 s of every 2.2 s; chars the top 3 | pass between bursts | copper ring, blue pilot flicker, then a tall flame |
-| Robot Claw | L63 | rail claw sweeps ±2.4 at 3 u/s; removes the top 4 | avoid the red target ring | orange arm on a yellow/black rail, ring always projected |
-| Laser Gate | L83 | beam at 2.0, on 1.0 s of every 2.0 s; cuts above it (at least 2) | cross while it is off (a dotted beam warns first) | chrome posts, magenta beam (never red or green) |
+| Swinging Spatula [I] | L13 | pendulum across ±2.4 every 2.2 s; flips off the top 3 | pass on the side it just left | giant red spatula, shadow arc on the belt |
+| Hungry Hands [I] | L27 | edges (abs x ≥ 1.0) are grabbed for 1.0 s of every 2.4 s; top 3 removed | stay in the centre while the hands are out | gloved hands from the diner counter that wiggle 0.4 s first |
+| Flambé Burner [I] | L43 | lane flame, on 0.8 s of every 2.2 s; chars the top 3 | pass between bursts | copper ring, blue pilot flicker, then a tall flame |
+| Robot Claw [I] | L63 | rail claw sweeps ±2.4 at 3 u/s; removes the top 4 | avoid the red target ring | orange arm on a yellow/black rail, ring always projected |
+| Laser Gate [I] | L83 | beam at 2.0, on 0.8 s of every 2.0 s (clamped so the safe window stays ≥ 1.2 s); cuts above it (at least 2) | cross while it is off (a dotted beam warns first) | chrome posts, magenta beam (never red or green) |
 
-## Kitchens [A]
+## Kitchens [A][I]
+Implemented: pools, featured recipes, bun skin, menu multiplier and a palette swap (floor, walls, belt body, trims, counters, sky). Themed props are art follow-up.
 | # | Kitchen | Levels | Palette / props (art hints) | Unlocks | Menu × |
 |---|---|---|---|---|---|
 | 1 | Classic Burger Kitchen | 1–20 | the v0.1 look: cream tiles, ketchup red, mustard yellow | v0.1 set, onion, dispenser, double grill, spatula; Food Truck | ×1 |
@@ -101,14 +103,14 @@ Every hazard keeps red/striped danger cues in every kitchen. Every hazard is pro
 
 Each kitchen has weighted ingredient pools (`content.ts`). The same chunk therefore yields different food in each kitchen.
 
-## Level progression [A]
+## Level progression [A][I]
 **Structure.** L1–5 are the v0.1 levels, unchanged. L6–100 are built from authored **chunks** (`progression.ts`, 75 chunks = short multi-segment sequences, each with an intent). A level is never placed at random:
 1. `LEVEL_ARCS` hand-assigns every level an archetype, plus an optional *teach* (a new unlock) or *debut* (a new combo chunk).
 2. The archetype's slot list (opener, collect, cook, hazard, choice, teach, finale) picks chunks that are eligible (every referenced id unlocked, difficulty window, not used in the previous 2 levels). The pick is weighted and uses a deterministic per-level seed (same level = same layout). Chunks may be mirrored.
 3. Slots `@patty/@cheese/@veg/@extra/@new` resolve from the kitchen pools. `@new` stays the newest ingredient for 5 levels.
 4. The existing fairness validator checks the result. A failed check rerolls (seed + 1000, at most 5 times).
 
-**Milestones** (L5, 10, 20, …, 100) are fixed chunk sequences, with no RNG. x0 levels at kitchen ends are **bosses**: they combine everything taught in that kitchen and end in a giant tower. They never introduce new content. Payout ×1.25 from L10 on.
+**Milestones** (L5, 10, 20, …, 100) are fixed chunk sequences, with no RNG [I]. If an authored list is shorter than the archetype length at its speed, the composer pads it with kitchen collect chunks before the finale. x0 levels at kitchen ends are **bosses**: they combine everything taught in that kitchen and end in a giant tower. They never introduce new content. Payout ×1.25 from L10 on.
 
 **Archetypes**
 | Archetype | Speed | Length | Hazards | Intent |
@@ -137,11 +139,11 @@ Fairness rules: forced lane changes are at least 1.0 s apart at level speed (tar
 **Unlock schedule** (something new every 1–3 levels through L20; in the second half of each kitchen a combo debut or milestone every 2–4 levels):
 L2 knife, spoiled, ×2 gates · L3 hot plate, forks, sauce, hot grill, Protection · L4 bacon, press, melter · L5 Mega Burger, Empire screen · L6 dispenser · L7 onion · L8 Food Truck · L9 Onion Crunch · L10 Lunch Rush · L11 Double Grill · L12 debut double-vs-hot · L13 spatula · L15 Spatula Alley · L17 dispenser pairs · L18 Hazard Alley · L20 boss · L21 Diner, chicken, Fast Food · L22 recipe · L23 toaster · L25 egg · L26 recipe · L27 hands · L29 swiss · L30 Rush Hour · L31 Drive-Thru · L32 debut · L33 jalapeño · L35 recipe · L36 debut · L40 boss · L41 Premium, brioche, Premium House · L42 slicer · L43 flambé · L44 debut · L45 wagyu · L46 recipe · L48 mushrooms · L49 recipe · L50 Chef's Table · L53, L56 debuts · L60 boss · L61 Factory, BBQ, Burger Factory · L62 recipe · L63 claw · L66 club bun · L67 recipe · L69 mega dispenser · L70 Assembly Line · L72, L73, L76 debuts · L80 boss · L81 Future, plant, charcoal bun, Franchise · L82 recipe · L83 laser · L84 debut · L85 recipe printer · L87 debut · L90 Orbit Diner · L93 debut · L100 Burger Galaxy → Endless.
 
-## Endless mode [A]
+## Endless mode [A][I]
 Starts after L100. All content is unlocked. The visual kitchen rotates every 5 levels. Archetypes cycle (standard, feast, gauntlet, route, cook, standard, breather, feast, gauntlet). Every 10th endless level remixes a milestone or boss at endless speed. Speed starts at 12.0, adds 0.02 per level and caps at 13.5. Hazard density is 2.8. Payout uses ×12, plus 5% per 10 endless levels (at most ×2 extra).
 
 ## Economy [A]
-**Payout** = v0.1 payout × kitchen menu multiplier (1/2/4/7/12) × milestone ×1.25 (L10+). L1–5 keep exactly the v0.1 numbers.
+**Payout** [I] = v0.1 payout × kitchen menu multiplier (1/2/4/7/12) × milestone ×1.25 (L10+). L1–5 keep exactly the v0.1 numbers.
 
 **Upgrades** (cost = base × growth^level, rounded to $5 — the v0.1 formula)
 | Upgrade | Max | Base | Growth | Per level | Unlock | Visible effect |

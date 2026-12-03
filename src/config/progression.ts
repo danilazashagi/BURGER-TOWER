@@ -146,7 +146,9 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'hz_flambe_pair', role: 'hazard', intent: 'Two lane burners, offset rhythm.', difficulty: 3, minLevel: 43, segs: [['flambe', { x: -1.8, period: 2.2, on: 0.8, phase: 0 }], ['flambe', { x: 1.8, period: 2.2, on: 0.8, phase: 0.5 }]] },
   { id: 'hz_claw', role: 'hazard', intent: 'Rail claw over a zigzag.', difficulty: 3, minLevel: 63, segs: [['claw', { range: 2.4, speed: 3.0 }], ['zigzag', { kinds: ['@patty', '@extra'], n: 8 }]] },
   { id: 'hz_press_claw', role: 'hazard', intent: 'Press then claw: factory rhythm.', difficulty: 5, minLevel: 72, kitchens: ['factory', 'future'], segs: [['press', { x: -1.7 }], ['gap', { len: 4 }], ['claw', { range: 2.4, speed: 3.0, phase: 0.5 }]] },
-  { id: 'hz_laser', role: 'hazard', intent: 'Blinking laser over a centre line.', difficulty: 3, minLevel: 83, segs: [['laser', { h: 2.0, period: 2.0, on: 1.0 }], ['line', { kinds: ['@veg', '@cheese', '@veg'], x: 0 }]] },
+  // v0.2 balance: lasers cover one lane (w 4.4) instead of the full belt. Speed is fixed, so a full-width
+  // timed beam could not be dodged by steering (L92-96 lost 25+ layers in every steering mode).
+  { id: 'hz_laser', role: 'hazard', intent: 'Blinking laser over one lane; steer to the free lane.', difficulty: 3, minLevel: 83, segs: [['laser', { x: -1.3, w: 4.4, h: 2.0, period: 2.0, on: 1.0 }], ['line', { kinds: ['@veg', '@cheese', '@veg'], x: 1.8 }]] },
 
   // ---- choices (forks, gates, dispenser pairs). Gate budget: GENERATOR.maxGateSegments.
   { id: 'ch_gates_good', role: 'choice', intent: 'Two good gates: which boost?', difficulty: 1, minLevel: 2, segs: [['gates', { gateL: 'add5', gateR: 'x2patty' }]] },
@@ -172,7 +174,7 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'teach_bbq', role: 'teach', intent: 'Bacon line into the smoker.', difficulty: 1, minLevel: 61, mirror: false, segs: [['line', { kinds: ['@extra', '@patty', '@extra'], x: 0 }], ['station', { station: 'bbq' }]] },
   { id: 'teach_claw', role: 'teach', intent: 'Slow short rail, then full rail.', difficulty: 1, minLevel: 63, mirror: false, segs: [['claw', { range: 1.9, speed: 2.4 }], ['gap', { len: 6 }], ['claw', { range: 2.4, speed: 3.0, phase: 0.4 }]] },
   { id: 'teach_megaDispenser', role: 'teach', intent: 'Eight patties at once into a grill.', difficulty: 1, minLevel: 69, mirror: false, segs: [['dispenser', { station: 'megaDispenser', kind: '@patty', n: 8, x: 0, w: 7.2 }], ['station', { station: 'grill' }]] },
-  { id: 'teach_laser', role: 'teach', intent: 'High slow beam, then the normal one.', difficulty: 1, minLevel: 83, mirror: false, segs: [['laser', { h: 2.4, period: 2.6, on: 0.9 }], ['gap', { len: 6 }], ['laser', { h: 2.0, period: 2.2, on: 1.0, phase: 0.3 }]] },
+  { id: 'teach_laser', role: 'teach', intent: 'High slow beam over the left lane, then the normal one (same lane).', difficulty: 1, minLevel: 83, mirror: false, segs: [['laser', { x: -1.3, w: 4.4, h: 2.4, period: 2.6, on: 0.9 }], ['gap', { len: 6 }], ['laser', { x: -1.3, w: 4.4, h: 2.0, period: 2.2, on: 1.0, phase: 0.3 }]] },
   { id: 'teach_recipeDispenser', role: 'teach', intent: 'Full-width recipe kit.', difficulty: 1, minLevel: 85, mirror: false, segs: [['dispenser', { station: 'recipeDispenser', x: 0, w: 7.2 }], ['line', { kinds: ['@veg', '@cheese'], x: 0 }]] },
 
   // ---- finales (always last; the "dress the burger" stretch before the finish)
@@ -189,7 +191,7 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'pr_flambe_slicer', role: 'cook', intent: 'Veg past a burner into the slicer.', difficulty: 3, minLevel: 56, kitchens: ['premium'], segs: [['zigzag', { kinds: ['@veg', '@veg', '@cheese'], n: 9 }], ['flambe', { x: 0, w: 3.2, period: 2.2, on: 0.8 }], ['station', { station: 'slicer' }]] },
   { id: 'fc_assembly', role: 'cook', intent: 'Mega dispenser > press > grill > claw: the assembly line.', difficulty: 4, minLevel: 73, kitchens: ['factory'], segs: [['dispenser', { station: 'megaDispenser', kind: '@patty', n: 8, x: 0, w: 7.2 }], ['press', { x: 0, w: 3.2, phase: 0.3 }], ['station', { station: 'grill' }], ['claw', { range: 2.4, speed: 3.2 }]] },
   { id: 'fc_club_tower', role: 'collect', intent: 'Club buns + patties: build a Big Stack.', difficulty: 2, minLevel: 76, kitchens: ['factory', 'future'], segs: [['cluster', { kinds: ['clubBun', '@patty', '@cheese', 'lettuce'], rows: 4, cols: 4 }], ['station', { station: 'grill' }]] },
-  { id: 'ft_grid', role: 'hazard', intent: 'Two lasers around a plant-patty slalom.', difficulty: 4, minLevel: 87, kitchens: ['future'], segs: [['laser', { h: 2.2, period: 2.0, on: 1.0 }], ['zigzag', { kinds: ['plant', '@veg', '@cheese'], n: 10, amp: 2.3 }], ['laser', { h: 2.0, period: 2.0, on: 1.0, phase: 0.5 }]] },
+  { id: 'ft_grid', role: 'hazard', intent: 'Two lasers around a plant-patty slalom.', difficulty: 4, minLevel: 87, kitchens: ['future'], segs: [['laser', { x: -1.3, w: 4.4, h: 2.2, period: 2.0, on: 1.0 }], ['zigzag', { kinds: ['plant', '@veg', '@cheese'], n: 10, amp: 2.3 }], ['laser', { x: 1.3, w: 4.4, h: 2.0, period: 2.0, on: 1.0, phase: 0.5 }]] },
   { id: 'ft_recipe_race', role: 'choice', intent: 'Slicer veg lane vs Double Grill lane, then a recipe kit for everyone.', difficulty: 3, minLevel: 93, kitchens: ['future'], segs: [['fork', { left: ['@veg', '@veg', '@veg', '@veg'], right: ['@patty', '@cheese'], leftStation: 'slicer', rightStation: 'doubleGrill' }], ['dispenser', { station: 'recipeDispenser', x: 0, w: 7.2 }]] },
 ];
 
@@ -216,8 +218,9 @@ export const ARCHETYPES: Readonly<Record<Archetype, ArchetypeSpec>> = {
   cook: { slots: ['opener', 'collect', 'cook', 'collect', 'cook', 'hazard', 'cook', 'collect', 'cook', 'finale'], speedOffset: -0.2, lengthSec: [40, 48], hazardMult: 0.8, intent: 'Station chains and recipes; the cooking pillar.' },
   route: { slots: ['opener', 'choice', 'collect', 'choice', 'hazard', 'choice', 'collect', 'finale'], speedOffset: 0, lengthSec: [38, 46], hazardMult: 1.0, intent: 'Forks and greedy-vs-safe decisions.' },
   breather: { slots: ['opener', 'collect', 'cook', 'collect', 'choice', 'finale'], speedOffset: -0.4, lengthSec: [30, 36], hazardMult: 0.5, intent: 'Short, generous, fast payout after a hard level.' },
-  milestone: { slots: [], speedOffset: 0.2, lengthSec: [48, 56], hazardMult: 1.1, intent: 'Hand-authored big order (x0 levels).' },
-  boss: { slots: [], speedOffset: 0.3, lengthSec: [52, 60], hazardMult: 1.2, intent: 'Kitchen finale: everything taught in the kitchen, ends with a giant tower.' },
+  // v0.2 balance: min length 48 -> 44 (milestone) and 52 -> 46 (boss) = less padding, flatter payout spikes.
+  milestone: { slots: [], speedOffset: 0.2, lengthSec: [44, 52], hazardMult: 1.1, intent: 'Hand-authored big order (x0 levels).' },
+  boss: { slots: [], speedOffset: 0.3, lengthSec: [46, 56], hazardMult: 1.2, intent: 'Kitchen finale: everything taught in the kitchen, ends with a giant tower.' },
 };
 
 // ---------------------------------------------------------------- difficulty curve
@@ -401,16 +404,22 @@ export interface MilestoneDef {
 
 export const MILESTONES: readonly MilestoneDef[] = [
   { level: 5, name: 'Mega Burger', boss: false, concept: 'v0.1 finale, unchanged.', source: 'v01', chunks: [] },
-  { level: 10, name: 'Lunch Rush', boss: false, concept: 'Feast with dispensers and the full cooking chain.', source: 'chunks', chunks: ['op_cluster', 'ck_dispense_grill', 'col_zigzag_wide', 'ch_gates_good', 'hz_knife_side', 'col_feast_pile', 'ck_full_line', 'hz_press_side', 'col_slalom', 'fin_melt_sauce'] },
-  { level: 20, name: 'Classic Finale', boss: true, concept: 'Every Classic hazard and station; ends with a 200+ layer tower.', source: 'chunks', chunks: ['op_sides', 'ck_double_grill', 'hz_spatula', 'ch_fork_greedy', 'col_feast_pile', 'hz_alley', 'ck_hot_or_safe', 'col_slalom', 'hz_spatula_pair', 'ch_dispensers', 'ck_full_line', 'fin_melt_sauce'] },
-  { level: 30, name: 'Diner Rush Hour', boss: false, concept: 'Breakfast and chicken orders; toaster twice.', source: 'chunks', chunks: ['op_line', 'ck_toaster', 'col_extra_line', 'hz_hands', 'ch_fork_toaster', 'col_feast_pile', 'hz_spatula', 'ck_grill_melt', 'ch_gates_good', 'fin_toast_sauce'] },
-  { level: 40, name: 'Diner Showdown', boss: true, concept: 'Hands, spatulas and forks at Diner top speed.', source: 'chunks', chunks: ['op_cluster', 'ck_double_grill', 'dn_spatula_hands', 'col_slalom', 'ch_fork_press', 'dn_counter_rush', 'hz_alley', 'col_feast_pile', 'ch_dispensers', 'ck_full_line', 'hz_hands', 'fin_toast_sauce'] },
-  { level: 50, name: "Chef's Table", boss: false, concept: 'Premium tasting menu: wagyu, mushrooms, slicer.', source: 'chunks', chunks: ['op_zigzag', 'ck_slicer', 'col_new_spotlight', 'hz_flambe_pair', 'ck_hot_or_safe', 'col_feast_pile', 'ch_fork_flambe', 'ck_grill_melt', 'ch_gates_quality', 'fin_melt_sauce'] },
-  { level: 60, name: 'Michelin Night', boss: true, concept: 'Precision: flambe rhythms and risky premium forks.', source: 'chunks', chunks: ['op_line', 'pr_tasting_fork', 'hz_flambe_pair', 'col_slalom', 'pr_flambe_slicer', 'hz_spatula_pair', 'ch_fork_flambe', 'col_feast_pile', 'hz_hands', 'ck_full_line', 'ch_gates_good', 'fin_toast_sauce'] },
-  { level: 70, name: 'Assembly Line', boss: false, concept: 'Volume: mega dispensers, BBQ, Big Stack.', source: 'chunks', chunks: ['op_cluster', 'ck_mega', 'hz_claw', 'col_extra_line', 'ck_bbq', 'ch_fork_press', 'col_feast_pile', 'hz_press_center', 'ck_double_grill', 'fin_bbq'] },
-  { level: 80, name: 'Overdrive', boss: true, concept: 'Factory at full speed; claws over presses.', source: 'chunks', chunks: ['op_sides', 'fc_assembly', 'hz_press_claw', 'col_slalom', 'ck_double_vs_hot', 'fc_club_tower', 'hz_claw', 'ch_fork_knife', 'col_feast_pile', 'hz_flambe_pair', 'ck_mega', 'fin_bbq'] },
-  { level: 90, name: 'Orbit Diner', boss: false, concept: 'Future feast: recipe kits and plant patties.', source: 'chunks', chunks: ['op_zigzag', 'ck_recipe_kit', 'hz_laser', 'col_new_spotlight', 'ch_fork_laser', 'col_feast_pile', 'hz_claw', 'ck_slicer', 'ch_dispensers', 'fin_bbq'] },
-  { level: 100, name: 'Burger Galaxy', boss: true, concept: 'Final: one signature chunk from every kitchen, then the tallest tower.', source: 'chunks', chunks: ['op_cluster', 'ck_double_grill', 'hz_spatula_pair', 'dn_counter_rush', 'pr_tasting_fork', 'hz_flambe_pair', 'fc_assembly', 'fc_club_tower', 'ft_grid', 'ft_recipe_race', 'col_feast_pile', 'fin_melt_sauce'] },
+  // v0.2 balance: non-boss milestones swap the 20-item feast pile for a normal collect chunk; bosses keep it
+  // (giant tower) but swap col_slalom -> col_offset_lines; ck_full_line -> ck_grill_melt where the finale
+  // already has sauce (one sauce + one value gate per milestone).
+  // Re-sim outliers (L10 2.4x, L90 3.7x, L100 2.45x): these three end on the plain fin_grill_veg (no sauce
+  // + value gate, about x1.4 less). L10 also drops ch_gates_good (x2 patties) and keeps one sauce via
+  // ck_full_line. L90 drops ch_dispensers.
+  { level: 10, name: 'Lunch Rush', boss: false, concept: 'Big order with dispensers and the cooking chain.', source: 'chunks', chunks: ['op_cluster', 'ck_dispense_grill', 'col_zigzag_wide', 'hz_knife_side', 'col_extra_line', 'ck_full_line', 'hz_press_side', 'col_slalom', 'fin_grill_veg'] },
+  { level: 20, name: 'Classic Finale', boss: true, concept: 'Every Classic hazard and station; ends with a giant tower.', source: 'chunks', chunks: ['op_sides', 'ck_double_grill', 'hz_spatula', 'ch_fork_greedy', 'col_feast_pile', 'hz_alley', 'ck_hot_or_safe', 'col_offset_lines', 'hz_spatula_pair', 'ch_dispensers', 'ck_grill_melt', 'fin_melt_sauce'] },
+  { level: 30, name: 'Diner Rush Hour', boss: false, concept: 'Breakfast and chicken orders; toaster twice.', source: 'chunks', chunks: ['op_line', 'ck_toaster', 'col_extra_line', 'hz_hands', 'ch_fork_toaster', 'col_zigzag_wide', 'hz_spatula', 'ck_grill_melt', 'ch_gates_good', 'fin_toast_sauce'] },
+  { level: 40, name: 'Diner Showdown', boss: true, concept: 'Hands, spatulas and forks at Diner top speed.', source: 'chunks', chunks: ['op_cluster', 'ck_double_grill', 'dn_spatula_hands', 'col_offset_lines', 'ch_fork_press', 'dn_counter_rush', 'hz_alley', 'col_feast_pile', 'ch_dispensers', 'ck_grill_melt', 'hz_hands', 'fin_toast_sauce'] },
+  { level: 50, name: "Chef's Table", boss: false, concept: 'Premium tasting menu: wagyu, mushrooms, slicer.', source: 'chunks', chunks: ['op_zigzag', 'ck_slicer', 'col_new_spotlight', 'hz_flambe_pair', 'ck_hot_or_safe', 'col_zigzag_wide', 'ch_fork_flambe', 'ck_grill_melt', 'ch_gates_quality', 'fin_melt_sauce'] },
+  { level: 60, name: 'Michelin Night', boss: true, concept: 'Precision: flambe rhythms and risky premium forks.', source: 'chunks', chunks: ['op_line', 'pr_tasting_fork', 'hz_flambe_pair', 'col_offset_lines', 'pr_flambe_slicer', 'hz_spatula_pair', 'ch_fork_flambe', 'col_feast_pile', 'hz_hands', 'ck_grill_melt', 'ch_gates_good', 'fin_toast_sauce'] },
+  { level: 70, name: 'Assembly Line', boss: false, concept: 'Volume: mega dispensers, BBQ, Big Stack.', source: 'chunks', chunks: ['op_cluster', 'ck_mega', 'hz_claw', 'col_extra_line', 'ck_bbq', 'ch_fork_press', 'col_zigzag_wide', 'hz_press_center', 'ck_double_grill', 'fin_bbq'] },
+  { level: 80, name: 'Overdrive', boss: true, concept: 'Factory at full speed; claws over presses.', source: 'chunks', chunks: ['op_sides', 'fc_assembly', 'hz_press_claw', 'col_offset_lines', 'ck_double_vs_hot', 'fc_club_tower', 'hz_claw', 'ch_fork_knife', 'col_feast_pile', 'hz_flambe_pair', 'ck_mega', 'fin_bbq'] },
+  { level: 90, name: 'Orbit Diner', boss: false, concept: 'Future feast: recipe kits and plant patties.', source: 'chunks', chunks: ['op_zigzag', 'ck_recipe_kit', 'hz_laser', 'col_new_spotlight', 'ch_fork_laser', 'col_zigzag_wide', 'hz_claw', 'ck_slicer', 'col_offset_lines', 'fin_grill_veg'] },
+  { level: 100, name: 'Burger Galaxy', boss: true, concept: 'Final: one signature chunk from every kitchen, then the tallest tower.', source: 'chunks', chunks: ['op_cluster', 'ck_double_grill', 'hz_spatula_pair', 'dn_counter_rush', 'pr_tasting_fork', 'hz_flambe_pair', 'fc_assembly', 'fc_club_tower', 'ft_grid', 'ft_recipe_race', 'col_feast_pile', 'fin_grill_veg'] },
 ];
 
 // ---------------------------------------------------------------- generator rules

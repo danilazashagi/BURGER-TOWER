@@ -2,7 +2,7 @@
 
 Legend: **[I]** implemented · **[A]** approved (user-confirmed or user-requested scope) · **[P]** proposed, needs approval.
 v0.1 rules are **[I][A]** and stay. v0.2 items were requested by the user (2026-12-03) and are **[A]**; those marked **[I]** are implemented.
-Exact numbers live in `src/config/`. v0.1: `balance.ts`, `ingredients.ts`, `recipes.ts`, `segments.ts`, `levels.ts`. v0.2: `content.ts`, `economy.ts`, `progression.ts`. All money and time figures in the v0.2 sections are **estimates**: they come from a hand-calculated model based on the measured v0.1 payouts, not from a simulation.
+Exact numbers live in `src/config/`. v0.1: `balance.ts`, `ingredients.ts`, `recipes.ts`, `segments.ts`, `levels.ts`. v0.2: `content.ts`, `economy.ts`, `progression.ts`. All money and time figures in the v0.2 sections are **estimates**. The economy tables are the measured v0.2 campaign sim scaled by hand to the stage-7 knobs. They have not been re-simulated yet.
 
 ## Core loop [I][A]
 The burger moves forward automatically. The player steers it, picks up food, passes stations, chooses gates and dodges hazards. At the finish the burger is closed, boxed and sold. The money buys upgrades and businesses, then the next level starts.
@@ -89,17 +89,17 @@ Every hazard keeps red/striped danger cues in every kitchen. Every hazard is pro
 | Hungry Hands [I] | L27 | edges (abs x ≥ 1.0) are grabbed for 1.0 s of every 2.4 s; top 3 removed | stay in the centre while the hands are out | gloved hands from the diner counter that wiggle 0.4 s first |
 | Flambé Burner [I] | L43 | lane flame, on 0.8 s of every 2.2 s; chars the top 3 | pass between bursts | copper ring, blue pilot flicker, then a tall flame |
 | Robot Claw [I] | L63 | rail claw sweeps ±2.4 at 3 u/s; removes the top 4 | avoid the red target ring | orange arm on a yellow/black rail, ring always projected |
-| Laser Gate [I] | L83 | beam at 2.0, on 0.8 s of every 2.0 s (clamped so the safe window stays ≥ 1.2 s); cuts above it (at least 2) | cross while it is off (a dotted beam warns first) | chrome posts, magenta beam (never red or green) |
+| Laser Gate [I] | L83 | beam at 2.0 over one lane (w 4.4), on 0.8 s of every 2.0 s (clamped so the safe window stays ≥ 1.2 s); cuts above it (at least 2) | take the free lane, or cross while it is off (a dotted beam warns first). Never full-width: speed is fixed, so a full-width timed beam can't be dodged | chrome posts, magenta beam (never red or green) |
 
 ## Kitchens [A][I]
 Implemented: pools, featured recipes, bun skin, menu multiplier and a palette swap (floor, walls, belt body, trims, counters, sky). Themed props are art follow-up.
 | # | Kitchen | Levels | Palette / props (art hints) | Unlocks | Menu × |
 |---|---|---|---|---|---|
 | 1 | Classic Burger Kitchen | 1–20 | the v0.1 look: cream tiles, ketchup red, mustard yellow | v0.1 set, onion, dispenser, double grill, spatula; Food Truck | ×1 |
-| 2 | American Diner | 21–40 | b/w checkerboard, teal + cherry red, chrome, neon, jukebox | chicken, egg, swiss, jalapeño, toaster, hands; Fast Food, Drive-Thru | ×2 |
-| 3 | Premium Restaurant | 41–60 | walnut, black/gold marble, brass, dim warm spots (keep the belt bright) | brioche, wagyu, mushrooms, slicer, flambé; Premium House | ×4 |
-| 4 | Burger Factory | 61–80 | steel, safety yellow/black, machine blue, robot orange | BBQ + smoker, club bun, mega dispenser, claw; Factory | ×7 |
-| 5 | Future Kitchen | 81–100 | navy gloss, cyan/magenta/lime neon, white panels | plant patty, charcoal bun, recipe printer, laser; Franchise | ×12 |
+| 2 | American Diner | 21–40 | b/w checkerboard, teal + cherry red, chrome, neon, jukebox | chicken, egg, swiss, jalapeño, toaster, hands; Fast Food, Drive-Thru | ×1.6 |
+| 3 | Premium Restaurant | 41–60 | walnut, black/gold marble, brass, dim warm spots (keep the belt bright) | brioche, wagyu, mushrooms, slicer, flambé; Premium House | ×3.2 |
+| 4 | Burger Factory | 61–80 | steel, safety yellow/black, machine blue, robot orange | BBQ + smoker, club bun, mega dispenser, claw; Factory | ×5.6 |
+| 5 | Future Kitchen | 81–100 | navy gloss, cyan/magenta/lime neon, white panels | plant patty, charcoal bun, recipe printer, laser; Franchise | ×10 |
 
 Each kitchen has weighted ingredient pools (`content.ts`). The same chunk therefore yields different food in each kitchen.
 
@@ -110,7 +110,7 @@ Each kitchen has weighted ingredient pools (`content.ts`). The same chunk theref
 3. Slots `@patty/@cheese/@veg/@extra/@new` resolve from the kitchen pools. `@new` stays the newest ingredient for 5 levels.
 4. The existing fairness validator checks the result. A failed check rerolls (seed + 1000, at most 5 times).
 
-**Milestones** (L5, 10, 20, …, 100) are fixed chunk sequences, with no RNG [I]. If an authored list is shorter than the archetype length at its speed, the composer pads it with kitchen collect chunks before the finale. x0 levels at kitchen ends are **bosses**: they combine everything taught in that kitchen and end in a giant tower. They never introduce new content. Payout ×1.25 from L10 on.
+**Milestones** (L5, 10, 20, …, 100) are fixed chunk sequences, with no RNG [I]. If an authored list is shorter than the archetype length at its speed, the composer pads it with kitchen collect chunks before the finale. x0 levels at kitchen ends are **bosses**: they combine everything taught in that kitchen and end in a giant tower. They never introduce new content. Balance pass (stage 7): no payout multiplier (the bigger burger is the reward). Bosses keep the 20-item feast pile; plain milestones use a normal collect chunk; each milestone has at most one sauce pass plus the finale's value gate. L10, L90 and L100 end on the plain grill-and-veg finale (no value gate), which brings them toward ≤ 2× their neighbours.
 
 **Archetypes**
 | Archetype | Speed | Length | Hazards | Intent |
@@ -122,7 +122,7 @@ Each kitchen has weighted ingredient pools (`content.ts`). The same chunk theref
 | cook | −0.2 | 40–48 s | ×0.8 | station chains, recipes (the cooking pillar) |
 | route | 0 | 38–46 s | ×1.0 | forks, greedy vs safe |
 | breather | −0.4 | 30–36 s | ×0.5 | quick payout after a hard level |
-| milestone / boss | +0.2 / +0.3 | 48–56 / 52–60 s | ×1.1 / ×1.2 | authored |
+| milestone / boss | +0.2 / +0.3 | 44–52 / 46–56 s | ×1.1 / ×1.2 | authored |
 
 **Difficulty curve.** Speed (u/s) and hazard density (per 100 u) rise inside each kitchen and partly reset at each new kitchen (a sawtooth) while new mechanics are taught.
 
@@ -140,21 +140,21 @@ Fairness rules: forced lane changes are at least 1.0 s apart at level speed (tar
 L2 knife, spoiled, ×2 gates · L3 hot plate, forks, sauce, hot grill, Protection · L4 bacon, press, melter · L5 Mega Burger, Empire screen · L6 dispenser · L7 onion · L8 Food Truck · L9 Onion Crunch · L10 Lunch Rush · L11 Double Grill · L12 debut double-vs-hot · L13 spatula · L15 Spatula Alley · L17 dispenser pairs · L18 Hazard Alley · L20 boss · L21 Diner, chicken, Fast Food · L22 recipe · L23 toaster · L25 egg · L26 recipe · L27 hands · L29 swiss · L30 Rush Hour · L31 Drive-Thru · L32 debut · L33 jalapeño · L35 recipe · L36 debut · L40 boss · L41 Premium, brioche, Premium House · L42 slicer · L43 flambé · L44 debut · L45 wagyu · L46 recipe · L48 mushrooms · L49 recipe · L50 Chef's Table · L53, L56 debuts · L60 boss · L61 Factory, BBQ, Burger Factory · L62 recipe · L63 claw · L66 club bun · L67 recipe · L69 mega dispenser · L70 Assembly Line · L72, L73, L76 debuts · L80 boss · L81 Future, plant, charcoal bun, Franchise · L82 recipe · L83 laser · L84 debut · L85 recipe printer · L87 debut · L90 Orbit Diner · L93 debut · L100 Burger Galaxy → Endless.
 
 ## Endless mode [A][I]
-Starts after L100. All content is unlocked. The visual kitchen rotates every 5 levels. Archetypes cycle (standard, feast, gauntlet, route, cook, standard, breather, feast, gauntlet). Every 10th endless level remixes a milestone or boss at endless speed. Speed starts at 12.0, adds 0.02 per level and caps at 13.5. Hazard density is 2.8. Payout uses ×12, plus 5% per 10 endless levels (at most ×2 extra).
+Starts after L100. All content is unlocked. The visual kitchen rotates every 5 levels. Archetypes cycle (standard, feast, gauntlet, route, cook, standard, breather, feast, gauntlet). Every 10th endless level remixes a milestone or boss at endless speed. Speed starts at 12.0, adds 0.02 per level and caps at 13.5. Hazard density is 2.8. Payout uses ×10, plus 5% per 10 endless levels (at most ×2 extra).
 
 ## Economy [A]
-**Payout** [I] = v0.1 payout × kitchen menu multiplier (1/2/4/7/12) × milestone ×1.25 (L10+). L1–5 keep exactly the v0.1 numbers.
+**Payout** [I] = v0.1 payout × kitchen menu multiplier (1 / 1.6 / 3.2 / 5.6 / 10). L1–5 keep exactly the v0.1 numbers. Stage-7 balance pass: menu was 1/2/4/7/12 plus milestone ×1.25; the 110-run sim ran 40–50% ahead of plan.
 
 **Upgrades** (cost = base × growth^level, rounded to $5 — the v0.1 formula)
 | Upgrade | Max | Base | Growth | Per level | Unlock | Visible effect |
 |---|---|---|---|---|---|---|
 | Starting Ingredients [I] | 12 | 120 | 1.42 | +1 item | L1 | layers fly in at start |
-| Burger Value [I] | 15 | 150 | 1.45 | +15% | L1 | HUD multiplier |
+| Burger Value [I] | 25 | 150 | 1.45 | +15% | L1 | HUD multiplier |
 | Ingredient Multiplier [I] | 10 | 200 | 1.5 | +10% chance ×2 | L1 | "x2" pops |
 | Obstacle Protection [I] | 8 | 300 | 1.6 | −5% of the layers lost to hazards (max −40%, always ≥ 1 lost; red gates unaffected) | L3 | shield flash, "Saved N!" |
-| Business Income [I] | 10 | 1000 | 1.75 | +5% of all passive income | own 2 businesses | $/min counter |
+| Business Income [I] | 12 | 2000 | 1.5 | +7% of all passive income | own 3 businesses | $/min counter |
 
-Totals to max (est.): v0.1 three ≈ $129k, Protection ≈ $21k, Business Income ≈ $357k.
+Totals to max: v0.1 three ≈ $129k; Burger Value 16–25 ≈ $3.5M more ($39.5k → $1.12M per level: the late/endless sink); Protection ≈ $21k; Business Income ≈ $515k.
 
 **Restaurant empire [I].** A 3D Empire screen with 7 plots (drag to pan; locked plots show their unlock level). Tapping a plot opens its card: Buy, or Upgrade to the next stage. Each stage adds visible details. The Burger Stand is the v0.1 finish kiosk.
 - Level select [I]: tabs per kitchen + Endless; any level ≤ the highest reached can be replayed (payout as normal).
@@ -162,14 +162,14 @@ Totals to max (est.): v0.1 three ≈ $129k, Protection ≈ $21k, Business Income
 | Business | Unlock | Stage costs (S1 = buy) | Base $/min per stage |
 |---|---|---|---|
 | Burger Stand | owned | 0 / 400 / 1.2k / 2.8k / 6k | 15 / 40 / 70 / 110 / 160 |
-| Food Truck | L8 | 2.5k / 4.5k / 8k / 13k | 80 / 110 / 150 / 200 |
-| Fast Food Restaurant | L21 | 10k / 16k / 25k / 38k | 150 / 200 / 260 / 330 |
-| Drive-Thru | L31 | 20k / 32k / 48k / 70k | 250 / 330 / 420 / 520 |
-| Premium Burger House | L41 | 55k / 80k / 115k / 160k | 600 / 780 / 1000 / 1250 |
-| Burger Factory | L61 | 120k / 170k / 240k / 330k | 1300 / 1700 / 2150 / 2700 |
-| International Franchise | L81 | 250k / 400k / 600k / 850k | 2500 / 3100 / 3800 / 4600 |
+| Food Truck | L8 | 3k / 4.5k / 8k / 13k | 80 / 110 / 150 / 200 |
+| Fast Food Restaurant | L21 | 8k / 14k / 22k / 34k | 150 / 200 / 260 / 330 |
+| Drive-Thru | L31 | 12k / 28k / 42k / 62k | 250 / 330 / 420 / 520 |
+| Premium Burger House | L41 | 25k / 60k / 95k / 140k | 600 / 780 / 1000 / 1250 |
+| Burger Factory | L61 | 60k / 140k / 220k / 320k | 1050 / 1350 / 1700 / 2200 |
+| International Franchise | L81 | 130k / 300k / 550k / 900k | 2000 / 2500 / 3000 / 3500 |
 
-Each business costs about 2–6 runs of payout at its unlock level. Franchise stages 2–4 are long-term goals for endless mode.
+Pricing rule: a new business (S1) costs about 1.5–2 runs at its unlock level and is priced below the previous business's upper stages, so it is bought soon after it unlocks. Stages 2–4 are the long goals; Factory S4 and Franchise S2–4 carry into endless. Stage counts are fixed by the Empire art.
 
 **Passive and offline income [I]**
 - Rate = Σ owned stage $/min × (1 + 5% × Business Income level).
@@ -185,44 +185,33 @@ Each business costs about 2–6 runs of payout at its unlock level. Franchise st
   - Corrupted or non-finite saves fall back to a backup key written every 10 saves, then to defaults. Money is capped at 1e15.
 - Safety cap knob (off by default): passive income can never exceed 30% of the player's recent active $/min.
 
-**Active vs passive (estimates; typical player = 0.8 × bot; 1.1 min per level including finish and results)**
-| Level | Payout/run | Active $/min | Passive $/min (planned purchases) | Ratio | 4 h offline ≈ runs |
+**Active vs passive** (stage-7 estimates: the measured 110-run campaign — 0.8 × bot, 1.1 min per run, cheapest item bought after every run — scaled by the new knobs; 9-run band averages; the lead re-runs the sim to verify)
+| Level | Payout/run | Active $/min | Passive $/min | Ratio | 4 h offline ≈ runs |
 |---|---|---|---|---|---|
-| 10 | 1.3k | 1.2k | 40 | 30× | 1.5 |
-| 20 | 2.5k | 2.3k | 190 | 12× | 3.6 |
-| 30 | 5.2k | 4.7k | 460 | 10× | 4.3 |
-| 40 | 6.7k | 6.1k | 870 | 6.9× | 6.3 |
-| 50 | 13.3k | 12.1k | 1.2k | 10× | 4.3 |
-| 60 | 17k | 15.4k | 2.2k | 6.9× | 6.3 |
-| 70 | 26.6k | 24.2k | 4.4k | 5.4× | 8.0 |
-| 80 | 31.2k | 28.4k | 5.5k | 5.2× | 8.4 |
-| 90 | 48.3k | 43.9k | 9.7k | 4.5× | 9.6 |
-| 100 | 56.1k | 51k | 11.1k | 4.6× | 9.5 |
+| 10 | 2.0k | 1.8k | 70 | 26× | 1.7 |
+| 20 | 3.9k | 3.55k | 190 | 19× | 2.3 |
+| 30 | 6.1k | 5.55k | 500 | 11× | 3.9 |
+| 40 | 10.2k | 9.3k | 1.1k | 8.5× | 5.2 |
+| 50 | 20k | 18.2k | 2.2k | 8.3× | 5.3 |
+| 60 | 24.6k | 22.4k | 2.7k | 8.3× | 5.3 |
+| 70 | 31.1k | 28.3k | 5.2k | 5.4× | 8.0 |
+| 80 | 32.5k | 29.5k | 5.8k | 5.1× | 8.6 |
+| 90 | 47.8k | 43.5k | 10.7k | 4.1× | 10.7 |
+| 100 | 61k | 55.4k | 12.3k | 4.5× | 9.7 |
 
-Worst case (every unlocked stage bought and Business Income maxed): 3.3× at L40 and 3.5× at L100. Active play stays at least 3× (planned at least 4.5×) more profitable per minute. Cumulative income by L100 is about $2.4M; about $2.2M of purchases are planned by then.
+Worst case (every unlocked stage bought, Business Income maxed): about 3.4× at L60, 3.6× at L80, 3.7× at L100 and 3.3× at the start of endless. At L40 it would be 2.5×, but that state is out of reach there (Business Income max alone costs $515k; about $175k has been earned by L40).
 
-**First 30 runs** (hand calculation; policy: buy the cheapest available item every results screen; v0.1 measured payouts for L1–5)
-| Run | Payout | Cumulative (incl. passive) | Bought | New content |
-|---|---|---|---|---|
-| 1 | 380 (careless 280) | 397 | Start Ingr 1, Value 1 ($270) | core loop |
-| 2 | 664 | 1,077 | SI 2, Mult 1, BV 2 | knife, spoiled, ×2 gates |
-| 3 | 758 | 1,852 | SI 3, Protection 1, Mult 2 | hot plate, fork, sauce, hot grill |
-| 4 | 533 | 2,401 | BV 3, SI 4 | bacon, press, melter |
-| 5 | 1,496 | 3,914 | Stand S2, Mult 3, BV 4 | Mega Burger, Empire |
-| 6 | 1,014 | 4,972 | Prot 2, SI 5 | dispenser |
-| 7 | 1,060 | 6,076 | BV 5, Mult 4 | onion |
-| 8 | 1,259 | 7,379 | SI 6 | Food Truck card |
-| 9 | 1,311 | 8,734 | Prot 3, BV 6 | Onion Crunch |
-| 10 | 2,177 | 10,955 | SI 7, Mult 5 | Lunch Rush |
-| 11 | 1,598 | 12,597 | Stand S3 | Double Grill |
-| 15 | 2,034 | 20,177 | Prot 5 | Spatula Alley |
-| 19 | 2,536 | 29,785 | Food Truck | — |
-| 20 | 3,848 | 33,798 | Stand S4, Business Income 1 | Classic boss |
-| 21 | 3,598 | 37,615 | BV 9 | Diner (×2), chicken, Fast Food card |
-| 25 | 4,358 | 54,905 | BV 10 | egg |
-| 30 | 7,853 | 83,697 | Stand S5 | Rush Hour |
+**Pacing (cheapest-first campaign, both columns measured)**
+| Metric | Before | Stage-7 re-sim |
+|---|---|---|
+| Cumulative $ at run 10 / 30 / 50 / 100 | 16.6k / 122k / 464k / 3.12M | 15.3k / 99.5k / 346k / 2.87M |
+| First buy: Truck / Fast Food / Drive-Thru / Premium / Factory / Franchise | run 16 / 34 / 42 / 54 / 69 / 86 | 20 / 32 / 40 / 49 / 66 / 82 |
+| L61–100: runs with no purchase (longest streak) / unspent at L100 | 30 (6) / $396k | 22 (3) / $45.7k |
+| Active ÷ passive per min at L20 / L50 / L100 | 20× / 16× / 4.8× | 27× / 11× / 10× |
 
-The first upgrade is affordable after run 1, even after a careless run. Every run buys at least one item. A player who saves can buy the Fast Food Restaurant around L23–25.
+The re-sim ran before the L10/L90/L100 finale swaps and the one-lane lasers. Those are not re-simulated yet.
+
+L1–9 are unchanged: the first upgrade is affordable after run 1 even after a careless run, and runs 1–16 each buy at least one item. Money at run 10 stays above the old hand plan ($11k) because v0.1 upgrade costs and L1–5 are locked.
 
 ## Retention timeline (estimates, about 65 s per level)
 | Time | Level | What lands |
@@ -231,8 +220,8 @@ The first upgrade is affordable after run 1, even after a careless run. Every ru
 | 30–60 s | L1 end | box flies to the kiosk, coins, first 1–2 upgrades bought |
 | 5 min | L4–5 | 4 hazards learned, Bacon recipe, about 10 upgrade levels, Stand S2 (the kiosk grows), Mega Burger, Empire preview |
 | 10 min | L9 | dispenser, onion, Food Truck card, Onion Crunch, Lunch Rush next |
-| 30 min | L27 | Diner since about 22 min: new look, ×2 prices, chicken, toaster, egg, hands; Fast Food bought |
-| 1 h | L50 | Drive-Thru, Diner boss, Premium kitchen, slicer, flambé, wagyu, Premium House card |
+| 30 min | L27 | Diner since about 22 min: new look, ×1.6 prices, chicken, toaster, egg, hands; Fast Food card (≈ 2 runs if saved) |
+| 1 h | L50 | Fast Food and Drive-Thru owned, Diner boss, Premium kitchen, slicer, flambé, wagyu, Premium House bought |
 | Day 2 | L25–60 | offline claim (4 h ≈ 3–6 runs of payout at that stage), the next-goal strip, the next kitchen within 5–15 levels |
 
 **Next-goal rule [A][I]:** the results screen always shows one strip with the nearest goal: the next unlock (level N), the next business or stage (with "≈ k runs"), or the next kitchen.
@@ -246,8 +235,9 @@ The first upgrade is affordable after run 1, even after a careless run. Every ru
 ## Changes to approved v0.1 behaviour [A] (accepted by the lead 2026-12-03 as direct consequences of the user's v0.2 request)
 1. The kiosk becomes the Burger Stand. Its 5 stages are bought on the Empire screen and map to the v0.1 kiosk tiers. This replaces "the kiosk grows at 3/7/12/18 total upgrade levels". v1 saves start at stage = old tier + 1.
 2. The level loop ("after L5, loop with +6% speed") is replaced by 100 levels plus endless.
-3. The payout gains the kitchen and milestone multipliers (L1–5 unchanged).
+3. The payout gains the kitchen multiplier (L1–5 unchanged). The milestone ×1.25 was removed in the stage-7 balance pass.
 4. Watch item (open): Ingredient Multiplier at max = 100% doubles, and long late levels may often hit the 220-layer cap (where pickups are silently consumed). QA should measure the cap hit rate before tuning.
+5. Stage-7 balance pass (lead-requested): Burger Value max 15 → 25. Levels 1–15 keep the v0.1 costs.
 
 ## Proposed [P] — needs approval
 - 1–3 stars per level (tower height or recipe goal) to give skill a target.

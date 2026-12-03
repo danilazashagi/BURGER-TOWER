@@ -24,12 +24,14 @@ export interface UpgradeSpec {
 
 export const UPGRADES_V2: Readonly<Record<UpgradeIdV2, UpgradeSpec>> = {
   startIngredients: { id: 'startIngredients', name: 'Starting Ingredients', max: 12, baseCost: 120, growth: 1.42, perLevel: 1, unlock: { level: 1 }, visible: 'Extra layers fly onto the bun at the start.', v01: true },
-  burgerValue: { id: 'burgerValue', name: 'Burger Value', max: 15, baseCost: 150, growth: 1.45, perLevel: 0.15, unlock: { level: 1 }, visible: 'HUD value multiplier and results row.', v01: true },
+  // v0.2 balance: max 15 -> 25. Levels 1-15 cost exactly v0.1; levels 16-25 ($39.5k-$1.12M) are the late/endless sink.
+  burgerValue: { id: 'burgerValue', name: 'Burger Value', max: 25, baseCost: 150, growth: 1.45, perLevel: 0.15, unlock: { level: 1 }, visible: 'HUD value multiplier and results row.', v01: true },
   multiplier: { id: 'multiplier', name: 'Ingredient Multiplier', max: 10, baseCost: 200, growth: 1.5, perLevel: 0.1, unlock: { level: 1 }, visible: '"x2" pop on doubled pickups.', v01: true },
   // Reduces layers lost/damaged by hazards. Never below PROTECTION.minLayers; red gates are not affected.
   protection: { id: 'protection', name: 'Obstacle Protection', max: 8, baseCost: 300, growth: 1.6, perLevel: 0.05, unlock: { level: 3 }, visible: 'Shield flash on hit + "Saved N!" popup; results row "Protected layers".', v01: false },
-  // Multiplies all passive (online + offline) income.
-  businessIncome: { id: 'businessIncome', name: 'Business Income', max: 10, baseCost: 1000, growth: 1.75, perLevel: 0.05, unlock: { businessesOwned: 2 }, visible: 'Empire $/min counter grows; card shows new $/min.', v01: false },
+  // Multiplies all passive (online + offline) income. v0.2 balance: unlock at 3 businesses, +7%/level,
+  // gentler growth (old: 2 businesses, +5%, $1000 x 1.75^n, max 10). Max x1.84; total to max ~$515k.
+  businessIncome: { id: 'businessIncome', name: 'Business Income', max: 12, baseCost: 2000, growth: 1.5, perLevel: 0.07, unlock: { businessesOwned: 3 }, visible: 'Empire $/min counter grows; card shows new $/min.', v01: false },
 };
 
 /** Same formula as v0.1 upgradeCost(): rounded to $5. */
@@ -53,11 +55,14 @@ export const PROTECTION = {
  * Levels 1-5 are Classic (x1) and not milestone-scaled, so v0.1 numbers stay identical.
  */
 export const PAYOUT = {
-  kitchenMenuMult: { classic: 1, diner: 2, premium: 4, factory: 7, future: 12 } as Readonly<Record<KitchenId, number>>,
-  milestoneMult: 1.25,
-  milestoneMultFromLevel: 10,
+  // v0.2 balance: x2/4/7/12 -> x1.6/3.2/5.6/10 (sim money ran ~40-50% ahead of plan).
+  kitchenMenuMult: { classic: 1, diner: 1.6, premium: 3.2, factory: 5.6, future: 10 } as Readonly<Record<KitchenId, number>>,
+  // v0.2 balance: milestone bonus removed (was x1.25 from L10; milestones paid 2-4x their neighbours).
+  // The bigger authored burger is the reward. fromLevel = 1e9 disables the bonus and its results row.
+  milestoneMult: 1,
+  milestoneMultFromLevel: 1e9,
   /** Endless: payout uses the Future multiplier regardless of the visual kitchen, growing slowly. */
-  endless: { baseMenuMult: 12, growthPer10Levels: 0.05, maxExtraMult: 2 },
+  endless: { baseMenuMult: 10, growthPer10Levels: 0.05, maxExtraMult: 2 },
 } as const;
 
 // ---------------------------------------------------------------- restaurant empire
@@ -82,6 +87,9 @@ export interface BusinessSpec {
   stages: readonly BusinessStage[];
 }
 
+// v0.2 balance pricing rule: a new business's S1 costs about 1.5-2 runs at its unlock level and sits
+// below the previous business's upper stages, so it is bought soon after unlocking; stages 2-4 are the
+// long goals. Stage counts are fixed by the Empire art (do not add stages here).
 export const BUSINESSES: readonly BusinessSpec[] = [
   {
     id: 'stand', name: 'Burger Stand', unlockLevel: 1, ownedAtStart: true,
@@ -96,7 +104,7 @@ export const BUSINESSES: readonly BusinessSpec[] = [
   {
     id: 'truck', name: 'Food Truck', unlockLevel: 8, ownedAtStart: false,
     stages: [
-      { cost: 2500, incomePerMin: 80, visual: 'plain truck, serving hatch' },
+      { cost: 3000, incomePerMin: 80, visual: 'plain truck, serving hatch' },
       { cost: 4500, incomePerMin: 110, visual: 'paint job + roof burger' },
       { cost: 8000, incomePerMin: 150, visual: 'awning, folding tables, queue of 2' },
       { cost: 13000, incomePerMin: 200, visual: 'string lights, second hatch, queue of 4' },
@@ -105,46 +113,46 @@ export const BUSINESSES: readonly BusinessSpec[] = [
   {
     id: 'fastFood', name: 'Fast Food Restaurant', unlockLevel: 21, ownedAtStart: false,
     stages: [
-      { cost: 10000, incomePerMin: 150, visual: 'small diner-style building, counter' },
-      { cost: 16000, incomePerMin: 200, visual: 'pole sign, outdoor tables' },
-      { cost: 25000, incomePerMin: 260, visual: 'extended dining room, customers inside' },
-      { cost: 38000, incomePerMin: 330, visual: 'neon roof sign, mascot statue' },
+      { cost: 8000, incomePerMin: 150, visual: 'small diner-style building, counter' },
+      { cost: 14000, incomePerMin: 200, visual: 'pole sign, outdoor tables' },
+      { cost: 22000, incomePerMin: 260, visual: 'extended dining room, customers inside' },
+      { cost: 34000, incomePerMin: 330, visual: 'neon roof sign, mascot statue' },
     ],
   },
   {
     id: 'driveThru', name: 'Drive-Thru', unlockLevel: 31, ownedAtStart: false,
     stages: [
-      { cost: 20000, incomePerMin: 250, visual: 'booth + one lane, 1 car' },
-      { cost: 32000, incomePerMin: 330, visual: 'menu board with speaker, 2 cars' },
-      { cost: 48000, incomePerMin: 420, visual: 'second lane, 4 cars' },
-      { cost: 70000, incomePerMin: 520, visual: 'canopy, big arrow sign, 6 cars' },
+      { cost: 12000, incomePerMin: 250, visual: 'booth + one lane, 1 car' },
+      { cost: 28000, incomePerMin: 330, visual: 'menu board with speaker, 2 cars' },
+      { cost: 42000, incomePerMin: 420, visual: 'second lane, 4 cars' },
+      { cost: 62000, incomePerMin: 520, visual: 'canopy, big arrow sign, 6 cars' },
     ],
   },
   {
     id: 'premiumHouse', name: 'Premium Burger House', unlockLevel: 41, ownedAtStart: false,
     stages: [
-      { cost: 55000, incomePerMin: 600, visual: 'brick facade, brass sign' },
-      { cost: 80000, incomePerMin: 780, visual: 'terrace with umbrellas' },
-      { cost: 115000, incomePerMin: 1000, visual: 'red carpet + doorman' },
-      { cost: 160000, incomePerMin: 1250, visual: 'rooftop garden, gold logo' },
+      { cost: 25000, incomePerMin: 600, visual: 'brick facade, brass sign' },
+      { cost: 60000, incomePerMin: 780, visual: 'terrace with umbrellas' },
+      { cost: 95000, incomePerMin: 1000, visual: 'red carpet + doorman' },
+      { cost: 140000, incomePerMin: 1250, visual: 'rooftop garden, gold logo' },
     ],
   },
   {
     id: 'factory', name: 'Burger Factory', unlockLevel: 61, ownedAtStart: false,
     stages: [
-      { cost: 120000, incomePerMin: 1300, visual: 'one hall, chimney' },
-      { cost: 170000, incomePerMin: 1700, visual: 'second hall, conveyor bridge' },
-      { cost: 240000, incomePerMin: 2150, visual: 'delivery trucks, water tower logo' },
-      { cost: 330000, incomePerMin: 2700, visual: 'giant rotating burger on the roof' },
+      { cost: 60000, incomePerMin: 1050, visual: 'one hall, chimney' },
+      { cost: 140000, incomePerMin: 1350, visual: 'second hall, conveyor bridge' },
+      { cost: 220000, incomePerMin: 1700, visual: 'delivery trucks, water tower logo' },
+      { cost: 320000, incomePerMin: 2200, visual: 'giant rotating burger on the roof' },
     ],
   },
   {
     id: 'franchise', name: 'International Franchise', unlockLevel: 81, ownedAtStart: false,
     stages: [
-      { cost: 250000, incomePerMin: 2500, visual: 'HQ tower' },
-      { cost: 400000, incomePerMin: 3100, visual: 'globe with 3 country pins' },
-      { cost: 600000, incomePerMin: 3800, visual: 'airship ad, 8 pins' },
-      { cost: 850000, incomePerMin: 4600, visual: 'globe fully lit, fireworks' },
+      { cost: 130000, incomePerMin: 2000, visual: 'HQ tower' },
+      { cost: 300000, incomePerMin: 2500, visual: 'globe with 3 country pins' },
+      { cost: 550000, incomePerMin: 3000, visual: 'airship ad, 8 pins' },
+      { cost: 900000, incomePerMin: 3500, visual: 'globe fully lit, fireworks' },
     ],
   },
 ];
@@ -191,21 +199,21 @@ export const PASSIVE = {
 // ---------------------------------------------------------------- targets (estimates for QA sims)
 
 /**
- * Planned typical-player numbers per band end (estimates, not measured).
- * typical = 0.8 x bot. activePerMin = payout / 1.1 min (run + finish + results).
- * passivePerMin = planned owned stages x Business Income multiplier.
+ * Typical-player numbers around each level (ESTIMATES for the v0.2 balance pass, not measured):
+ * the measured 110-run campaign (0.8 x bot, 1.1 min/run, cheapest-first) scaled by the new knobs.
+ * payout = 9-run band average with upgrades. activePerMin = payout / 1.1. passivePerMin = owned stages x BI.
  */
 export const ECONOMY_TARGETS: readonly { level: number; payout: number; activePerMin: number; passivePerMin: number }[] = [
-  { level: 10, payout: 1300, activePerMin: 1190, passivePerMin: 40 },
-  { level: 20, payout: 2550, activePerMin: 2300, passivePerMin: 190 },
-  { level: 30, payout: 5200, activePerMin: 4700, passivePerMin: 460 },
-  { level: 40, payout: 6650, activePerMin: 6050, passivePerMin: 870 },
-  { level: 50, payout: 13300, activePerMin: 12100, passivePerMin: 1190 },
-  { level: 60, payout: 17000, activePerMin: 15400, passivePerMin: 2220 },
-  { level: 70, payout: 26600, activePerMin: 24200, passivePerMin: 4440 },
-  { level: 80, payout: 31200, activePerMin: 28400, passivePerMin: 5470 },
-  { level: 90, payout: 48300, activePerMin: 43900, passivePerMin: 9660 },
-  { level: 100, payout: 56100, activePerMin: 51000, passivePerMin: 11110 },
+  { level: 10, payout: 2000, activePerMin: 1800, passivePerMin: 70 },
+  { level: 20, payout: 3900, activePerMin: 3550, passivePerMin: 190 },
+  { level: 30, payout: 6100, activePerMin: 5550, passivePerMin: 500 },
+  { level: 40, payout: 10200, activePerMin: 9300, passivePerMin: 1100 },
+  { level: 50, payout: 20000, activePerMin: 18200, passivePerMin: 2200 },
+  { level: 60, payout: 24600, activePerMin: 22400, passivePerMin: 2700 },
+  { level: 70, payout: 31100, activePerMin: 28300, passivePerMin: 5200 },
+  { level: 80, payout: 32500, activePerMin: 29500, passivePerMin: 5800 },
+  { level: 90, payout: 47800, activePerMin: 43500, passivePerMin: 10700 },
+  { level: 100, payout: 61000, activePerMin: 55400, passivePerMin: 12300 },
 ];
 
 /** QA pass/fail thresholds for economy sims. */

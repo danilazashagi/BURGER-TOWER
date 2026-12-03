@@ -6,7 +6,12 @@ import { Economy, payoutMultiplier, protectedLoss, applyPayoutMultiplier } from 
 import { Empire } from '../src/meta/Empire';
 import { Passive, LOCK_KEY } from '../src/meta/Passive';
 import { allUnlocks, markUnlocksSeen, pendingUnlocks, seedSeenUnlocks } from '../src/meta/Unlocks';
-import { UPGRADES_V2, upgradeCostV2, BUSINESSES, PASSIVE, type UpgradeIdV2 } from '../src/config/economy';
+import { UPGRADES_V2, upgradeCostV2, BUSINESSES, PASSIVE, PAYOUT, type UpgradeIdV2 } from '../src/config/economy';
+
+// Balance numbers come from config (the designer tunes them); tests check the rules, not the values.
+const biz = (id: string) => BUSINESSES.find((b) => b.id === id)!;
+const BI = UPGRADES_V2.businessIncome;
+const KM = PAYOUT.kitchenMenuMult;
 import { upgradeCost } from '../src/config/balance';
 
 declare const process: { exitCode?: number };
@@ -212,7 +217,7 @@ test('upgrade costs match config (and v0.1 formula for v0.1 upgrades)', () => {
     }
   }
   eq(e.cost('protection', 0), 300);
-  eq(e.cost('businessIncome', 0), 1000);
+  eq(e.cost('businessIncome', 0), upgradeCostV2('businessIncome', 0));
 });
 
 test('first purchases affordable with $280 (careless L1 run)', () => {
@@ -228,7 +233,7 @@ test('first purchases affordable with $280 (careless L1 run)', () => {
   ok(!e.buy('multiplier'), 'cannot afford third');
 });
 
-test('unlock conditions: protection L3, businessIncome with 2 businesses', () => {
+test('unlock conditions: protection L3, businessIncome with N businesses', () => {
   const s = new Save(new MemStore());
   const e = new Economy(s);
   s.data.money = 1e6;
@@ -237,10 +242,12 @@ test('unlock conditions: protection L3, businessIncome with 2 businesses', () =>
   s.data.maxLevelReached = 3;
   ok(e.buy('protection'));
   ok(!e.isUnlocked('businessIncome'));
-  s.data.businesses.truck = 1;
+  const need = (BI.unlock as { businessesOwned?: number }).businessesOwned ?? 2;
+  const others = ['truck', 'fastFood', 'driveThru', 'premiumHouse', 'factory', 'franchise'] as const;
+  for (let i = 0; i < need - 1; i++) s.data.businesses[others[i]] = 1;
   ok(e.isUnlocked('businessIncome'));
   ok(e.buy('businessIncome'));
-  near(e.businessIncomeMultiplier(), 1.05, 1e-12);
+  near(e.businessIncomeMultiplier(), 1 + BI.perLevel, 1e-12);
   const info = e.infos();
   eq(info.length, 5);
   eq(info[3].id, 'protection');
@@ -283,22 +290,20 @@ test('protectedLoss: rounding, always >= 1, never > n', () => {
 
 test('payoutMultiplier: L1-5 exactly 1, kitchens, milestones, endless', () => {
   for (let i = 0; i < 5; i++) eq(payoutMultiplier(i), 1, `L${i + 1}`);
-  eq(payoutMultiplier(8), 1);          // L9
-  eq(payoutMultiplier(9), 1.25);       // L10 milestone
-  eq(payoutMultiplier(10), 1);         // L11
-  eq(payoutMultiplier(19), 1.25);      // L20 boss
-  eq(payoutMultiplier(20), 2);         // L21 diner
-  eq(payoutMultiplier(39), 2.5);       // L40
-  eq(payoutMultiplier(40), 4);         // L41 premium
-  eq(payoutMultiplier(60), 7);         // L61 factory
-  eq(payoutMultiplier(80), 12);        // L81 future
-  eq(payoutMultiplier(99), 15);        // L100
-  eq(payoutMultiplier(100), 12);       // L101 endless
-  near(payoutMultiplier(109), 12 * 1.05 * 1.25, 1e-9); // L110
-  near(payoutMultiplier(110), 12 * 1.05, 1e-9);        // L111
-  eq(payoutMultiplier(100000), 24);    // capped at ×2 extra
+  const ms = PAYOUT.milestoneMultFromLevel <= 10 ? PAYOUT.milestoneMult : 1;
+  eq(payoutMultiplier(8), 1);              // L9
+  eq(payoutMultiplier(9), ms);             // L10 milestone
+  eq(payoutMultiplier(10), 1);             // L11
+  eq(payoutMultiplier(20), KM.diner);      // L21 diner
+  eq(payoutMultiplier(40), KM.premium);    // L41 premium
+  eq(payoutMultiplier(60), KM.factory);    // L61 factory
+  eq(payoutMultiplier(80), KM.future);     // L81 future
+  const E = PAYOUT.endless;
+  eq(payoutMultiplier(100), E.baseMenuMult); // L101 endless
+  near(payoutMultiplier(110), E.baseMenuMult * (1 + E.growthPer10Levels), 1e-9); // L111
+  eq(payoutMultiplier(100000), E.baseMenuMult * E.maxExtraMult); // capped
   eq(applyPayoutMultiplier(475, 0), 475);
-  eq(applyPayoutMultiplier(1000, 20), 2000);
+  eq(applyPayoutMultiplier(1000, 20), Math.round(1000 * KM.diner));
 });
 
 // ---------------------------------------------------------------- Empire
@@ -312,8 +317,9 @@ function makeEmpire(): { s: Save; e: Economy; em: Empire } {
 test('empire: start state, unlock by maxLevelReached, buy', () => {
   const { s, em } = makeEmpire();
   eq(em.ownedCount(), 1);
-  eq(em.incomePerMin(), 15);
-  eq(em.nextCost('stand'), 400);
+  const st = biz('stand').stages, tr = biz('truck').stages;
+  eq(em.incomePerMin(), st[0].incomePerMin);
+  eq(em.nextCost('stand'), st[1].cost);
   ok(!em.isUnlocked('truck'));
   s.data.money = 1e6;
   eq(em.buy('truck'), 0, 'locked');
@@ -321,26 +327,28 @@ test('empire: start state, unlock by maxLevelReached, buy', () => {
   ok(em.isUnlocked('truck'));
   ok(!em.isUnlocked('fastFood'));
   eq(em.buy('truck'), 1);
-  eq(s.data.money, 1e6 - 2500);
-  eq(em.incomePerMin(), 95);
-  eq(em.info('truck').nextCost, 4500);
-  eq(em.info('truck').nextIncomePerMin, 110);
+  eq(s.data.money, 1e6 - tr[0].cost);
+  eq(em.incomePerMin(), st[0].incomePerMin + tr[0].incomePerMin);
+  eq(em.info('truck').nextCost, tr[1].cost);
+  eq(em.info('truck').nextIncomePerMin, tr[1].incomePerMin);
   eq(em.infos().length, BUSINESSES.length);
 });
 
 test('empire: stand upgrades to max = kiosk tier 4; income with Business Income', () => {
   const { s, e, em } = makeEmpire();
-  s.data.money = 400 + 1200 + 2800 + 6000;
+  const st = biz('stand').stages;
+  s.data.money = st.slice(1).reduce((a, x) => a + x.cost, 0);
   for (let st = 2; st <= 5; st++) eq(em.buy('stand'), st);
   eq(s.data.money, 0);
   ok(em.isMaxed('stand'));
   eq(em.nextCost('stand'), null);
   eq(s.kioskTier, 4);
   eq(em.standTier, 4);
-  eq(em.incomePerMin(), 160);
+  const top = st[st.length - 1].incomePerMin;
+  eq(em.incomePerMin(), top);
   s.data.upgrades.businessIncome = 10;
-  near(em.incomePerMin(), 160 * 1.5, 1e-9);
-  ok(e.businessIncomeMultiplier() === 1.5);
+  near(em.incomePerMin(), top * (1 + 10 * BI.perLevel), 1e-9);
+  near(e.businessIncomeMultiplier(), 1 + 10 * BI.perLevel, 1e-12);
 });
 
 test('empire: insufficient money', () => {

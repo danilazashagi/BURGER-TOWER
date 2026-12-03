@@ -27,8 +27,9 @@ import { Particles } from '../render/Particles';
 import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
 import { loadEmpireAssets } from '../render/Assets';
-import { UI, fmt, type VolumeSetting } from '../ui/UI';
+import { UI, fmt, type ResultRow, type VolumeSetting } from '../ui/UI';
 import { EmpireUI } from '../ui/EmpireUI';
+import { UiIcons } from '../render/UiIcons';
 import { EmpireScene } from './EmpireScene';
 import { Stack, type Layer } from './Stack';
 import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, type Pickup, type Station } from './World';
@@ -114,6 +115,8 @@ export class Game {
   readonly empire: Empire;
   readonly passive: Passive;
   private ui!: UI;
+  /** 3D UI icons (coin, upgrades, businesses, kitchens, stations, obstacles). */
+  uiIcons!: UiIcons;
   private empireUI!: EmpireUI;
   private empireScene: EmpireScene | null = null;
   private empireFrom: 'ready' | 'results' = 'ready';
@@ -152,7 +155,7 @@ export class Game {
   private finishT = 0;
   private finishFlags = { bun: false, box: false, boxed: false, lid: false, sold: false, results: false };
   private finishFrom = { d: 0, x: 0 };
-  private result: { total: number; rows: Array<{ label: string; value: string; neg?: boolean }> } | null = null;
+  private result: { total: number; rows: ResultRow[] } | null = null;
   private stackHidden = false;
   private seenTips: Set<string>;
   private hits: Pickup[] = [];
@@ -247,7 +250,11 @@ export class Game {
   /** Builds icons/UI (needs a live renderer) and loads the saved level. */
   start(): void {
     const icons = renderIcons(this.renderer, this.ing);
-    this.ui = new UI(icons);
+    this.uiIcons = new UiIcons(this.renderer, {
+      environment: this.scene.environment,
+      food: { geometries: this.ing.geometries as Partial<Record<string, THREE.BufferGeometry>>, material: this.ing.matMatte },
+    });
+    this.ui = new UI(icons, this.uiIcons);
     this.ui.onPause = () => { this.audio.unlock(); this.pause(); };
     this.ui.onSfx = (id) => this.audio.play(id);
     this.ui.onMenu = (item) => {
@@ -258,7 +265,9 @@ export class Game {
       else if (item === 'levels') this.showLevels();
       else this.showSettings();
     };
-    this.empireUI = new EmpireUI(document.getElementById('ui')!);
+    this.ui.onPlay = () => { this.audio.unlock(); if (this.state === 'ready' && !this.ui.modalOpen) { this.audio.play('click'); this.onPlayerInput(); } };
+    this.ui.incomeRate = () => this.passive.ratePerMin();
+    this.empireUI = new EmpireUI(document.getElementById('ui')!, this.uiIcons);
     this.ui.setMoney(this.save.data.money);
     this.loadLevel(this.save.data.level);
     // compile shaders up front to avoid hitches on first pickup
@@ -279,6 +288,7 @@ export class Game {
     // no "+$" spam during runs: the counter just counts up quietly
     if (this.state === 'ready' || this.state === 'results' || this.state === 'paused') this.ui.moneyTick(amount);
     if (this.state === 'results') this.ui.refreshResults();
+    else if (this.state === 'ready') this.ui.setReadyGoal(this.empire.nextGoal());
   }
 
   private onExternalReload(): void {
@@ -340,7 +350,10 @@ export class Game {
 
   private showSettings(): void {
     const d = this.save.data;
-    this.ui.showSettings({ sfx: { on: d.sound, volume: d.settings.sfxVolume }, music: { on: d.music, volume: d.settings.musicVolume }, onVolume: this.onVolume });
+    this.ui.showSettings({
+      sfx: { on: d.sound, volume: d.settings.sfxVolume }, music: { on: d.music, volume: d.settings.musicVolume }, onVolume: this.onVolume,
+      onReset: () => { this.save.reset(); location.reload(); },
+    });
   }
 
   private ensureEmpireScene(): EmpireScene {
@@ -409,6 +422,7 @@ export class Game {
     } else {
       this.ui.setHudVisible(true);
       this.ui.setMenuVisible(true);
+      this.ui.setReadyGoal(this.empire.nextGoal());
       this.ui.showHint(true, this.levelIndex === 0 ? 'Drag to Move' : 'Drag to Start');
     }
     if (this.buildKiosk(false)) {
@@ -429,8 +443,8 @@ export class Game {
     this.ui.setMoney(this.save.data.money);
     const es = this.empireScene;
     if (es) { es.setInfos(this.empire.infos()); es.playBuild(id); }
-    this.ui.toastTip(stage === 1 ? `🎉 ${name} opened!` : `⬆️ ${name}: stage ${stage}!`);
-    if (before < 2 && this.empire.ownedCount() >= 2 && this.economy.isUnlocked('businessIncome')) this.ui.toastTip('📈 New upgrade: Business Income');
+    this.ui.toastTip(stage === 1 ? `${name} opened!` : `${name}: stage ${stage}!`, `biz_${id}`);
+    if (before < 2 && this.empire.ownedCount() >= 2 && this.economy.isUnlocked('businessIncome')) this.ui.toastTip('New upgrade: Business Income', 'up_income');
     return true;
   }
 
@@ -473,15 +487,17 @@ export class Game {
     this.ui.setHudVisible(true);
     this.ui.setTopVisible(true);
     this.ui.setMenuVisible(true);
-    this.ui.setLevel(index + 1);
+    this.ui.setLevel(index + 1, kitchen.id);
+    this.ui.setProgressMarks(this.world.level.stations.map((st) => st.d / this.world.finishD));
+    this.ui.setReadyGoal(this.empire.nextGoal());
     this.ui.setMoney(this.save.data.money);
     this.ui.setProgress(0);
     this.ui.showHint(true, lvl.def.tutorial && index === 0 ? 'Drag to Move' : 'Drag to Start');
     if (!this.simulating) {
       const n = index + 1;
       const k = KITCHENS.find((x) => x.id === kitchen.id);
-      if (k && n === k.levels[0] && n > 1) this.ui.toastTip(`🏪 Welcome to the ${k.name}!`);
-      else if (lvl.def.milestone && n > 5) this.ui.toastTip(`${lvl.def.boss ? '👑' : '⭐'} ${lvl.def.name}`);
+      if (k && n === k.levels[0] && n > 1) this.ui.toastTip(`Welcome to the ${k.name}!`, `k_${k.id}`);
+      else if (lvl.def.milestone && n > 5) this.ui.toastTip(lvl.def.name, lvl.def.boss ? 'crown' : 'star');
     }
     this.valueDirty = true;
     this.snapCamera();
@@ -497,6 +513,12 @@ export class Game {
     this.kiosk.position.set(0, 0, -(this.world.finishD + 19));
     this.scene.add(this.kiosk);
     this.kioskTier = tier;
+    // Built before empire.glb arrived (procedural fallback): swap in the Burger Stand model once it loads.
+    if (this.kiosk.userData.empireMissing) {
+      void loadEmpireAssets().then((root) => {
+        if (root && this.kiosk?.userData.empireMissing && this.state !== 'finishing') this.buildKiosk(true);
+      });
+    }
     return changed;
   }
 
@@ -686,7 +708,7 @@ export class Game {
         this.particles.ring(t.x, t.y + 0.3, t.z, '#6ad1ff', 18, 4.5, 0.09);
         this.particles.sparkle(t.x, t.y + 0.5, t.z, '#bfeaff', 12, 3);
         const sc = this.toScreen(t.x, t.y + 1.8, t.z);
-        this.ui.float(sc.x, sc.y - 34, `🛡️ Saved ${saved}!`, '#6ad1ff', 24, 1.0);
+        this.ui.float(sc.x, sc.y - 34, `Saved ${saved}!`, '#6ad1ff', 24, 1.0);
       }
     }
     return k;
@@ -799,7 +821,7 @@ export class Game {
     if (this.simulating || this.seenTips.has(key) || d - this.d > 22 || d < this.d) return;
     this.seenTips.add(key);
     this.platform.setItem('burgerTower.tips', JSON.stringify([...this.seenTips]));
-    this.ui.toastTip(TIPS[key] ?? '');
+    this.ui.toastTip(TIPS[key] ?? '', key);
   }
 
   private collect(p: Pickup): void {
@@ -1308,19 +1330,19 @@ export class Game {
     const level = this.levelIndex + 1;
     const menu = kitchenMenuMultiplier(level);
     const recNames = this.recipeList.filter((r) => rec.counts[r.id]).map((r) => `${r.name.replace(' Burger', '').replace('Cheeseburger', 'Cheese')} x${rec.counts[r.id]}`).join(', ');
-    const rows = [
-      { label: `🍔 Ingredients (${s.layers.length})`, value: `$${fmt(ingredients)}` },
-      { label: `📜 Recipes${recNames ? ` (${recNames})` : ''}`, value: `+$${fmt(rec.bonus)}` },
-      { label: `🔥 Perfectly cooked (${cooked})`, value: `+$${fmt(quality)}` },
-      { label: '📏 Tower height', value: `+$${fmt(height)}` },
-      { label: '✖️ Value multiplier', value: `x${mult.toFixed(2)}`, neg: mult < 1 },
+    const rows: ResultRow[] = [
+      { label: 'Layers', icon: 'burger', count: s.layers.length, value: `$${fmt(ingredients)}` },
+      { label: 'Recipes', icon: 'recipe', count: rec.bonus > 0 ? Object.values(rec.counts).reduce((a, b) => a + b, 0) : undefined, detail: recNames || undefined, value: `+$${fmt(rec.bonus)}` },
+      { label: 'Cooked', icon: 'cooked', count: cooked, value: `+$${fmt(quality)}` },
+      { label: 'Tower height', icon: 'tower', value: `+$${fmt(height)}` },
+      { label: 'Multiplier', icon: 'mult', value: `x${mult.toFixed(2)}`, neg: mult < 1 },
     ];
-    if (this.savedLayers > 0) rows.push({ label: '🛡️ Protected layers', value: `${this.savedLayers} saved`, neg: false });
+    if (this.savedLayers > 0) rows.push({ label: 'Protected', icon: 'protect', value: `${this.savedLayers} saved`, neg: false });
     if (Math.abs(menu - 1) > 1e-9) {
       const name = level > ENDLESS.startsAfterLevel ? 'Endless' : (KITCHENS.find((k) => k.id === this.kitchen)?.name ?? 'Kitchen');
-      rows.push({ label: `🏪 ${name} menu`, value: `x${+menu.toFixed(2)}`, neg: false });
+      rows.push({ label: `${name} menu`, icon: level > ENDLESS.startsAfterLevel ? 'kitchen:endless' : `kitchen:${this.kitchen}`, value: `x${+menu.toFixed(2)}`, neg: false });
     }
-    if (isPayoutMilestone(level)) rows.push({ label: `${this.world.level.def.boss ? '👑 Boss' : '⭐ Milestone'} bonus`, value: `x${PAYOUT.milestoneMult}`, neg: false });
+    if (isPayoutMilestone(level)) rows.push({ label: this.world.level.def.boss ? 'Boss bonus' : 'Milestone bonus', icon: this.world.level.def.boss ? 'boss' : 'milestone', value: `x${PAYOUT.milestoneMult}`, neg: false });
     this.result = { total, rows };
     this.lastV01Payout = v01;
     if (this.simulating) return;

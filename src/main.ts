@@ -5,10 +5,17 @@ import { loadAssets } from './render/Assets';
 async function boot() {
   const platform = createPlatform();
   platform.loadingStart();
-  const bootEl = document.getElementById('boot');
+  const bar = document.querySelector<HTMLElement>('#boot .boot-bar');
+  const txt = document.querySelector<HTMLElement>('#boot .boot-txt');
   await Promise.all([
     platform.init(),
-    loadAssets((f) => { if (bootEl) bootEl.textContent = `Loading… ${Math.round(f * 100)}%`; }),
+    loadAssets((f) => {
+      const pct = Math.round(f * 100);
+      bar?.style.setProperty('--p', `${Math.max(4, pct)}%`);
+      if (txt) txt.textContent = `Loading… ${pct}%`;
+    }),
+    // UI font must be ready before the 3D icons bake their labels (coin "$", badges)
+    document.fonts?.load('900 1em "Nunito UI"').catch(() => undefined),
   ]);
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const game = new Game(canvas, platform);
@@ -29,7 +36,7 @@ async function boot() {
 }
 
 boot().catch((e) => {
-  const b = document.getElementById('boot');
+  const b = document.querySelector('#boot .boot-txt') ?? document.getElementById('boot');
   if (b) b.textContent = `Failed to start: ${e instanceof Error ? e.message : e}`;
   console.error(e);
 });

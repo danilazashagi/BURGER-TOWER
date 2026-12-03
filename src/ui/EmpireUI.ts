@@ -1,11 +1,14 @@
 // DOM layer of the Restaurant Empire screen: header (back, money, total $/min), one floating tag per
-// plot (projected from the 3D scene every frame), and the business card with Buy / Upgrade.
+// plot (projected from the 3D scene every frame), and the business card (bottom sheet on phones)
+// with Buy / Upgrade. Business icons are 3D renders (render/UiIcons.ts).
 
 import type { SfxId } from '../audio/Audio';
 import type { BusinessId } from '../config/economy';
 import type { BusinessInfo } from '../meta/Empire';
 import { BUSINESS_EMOJI } from '../meta/Unlocks';
-import { fmt } from './UI';
+import type { UiIcons } from '../render/UiIcons';
+import { el, fmt } from './UI';
+import { G } from './glyphs';
 
 export interface EmpireUIOpts {
   infos: () => BusinessInfo[];
@@ -23,15 +26,9 @@ export interface EmpireUIOpts {
   project: (i: number, out: { x: number; y: number; on: boolean }) => void;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (html) e.innerHTML = html;
-  return e;
-}
-
-const stars = (n: number, max: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, max - n));
+const COIN = '<i class="coin"></i>';
 const perMin = (v: number) => `$${fmt(v)}/min`;
+const stars = (n: number, max: number) => Array.from({ length: max }, (_, i) => `<span${i < n ? ' class="on"' : ''}>${G.star}</span>`).join('');
 
 export class EmpireUI {
   private root: HTMLElement;
@@ -42,20 +39,22 @@ export class EmpireUI {
   private card: HTMLElement;
   private opts: EmpireUIOpts | null = null;
   private selected: BusinessId | null = null;
+  private cardKey = '';
   private shownMoney = -1;
   private shownIncome = -1;
   private anchor = { x: 0, y: 0, on: false };
 
-  constructor(parent: HTMLElement) {
+  constructor(parent: HTMLElement, private ui3d: UiIcons) {
     this.root = el('div', 'empire gone');
     const header = el('div', 'emp-header');
-    const back = el('button', 'btn blue emp-back', '◀ Back');
+    const back = el('button', 'ibtn ibtn-blue emp-back', `${G.back}<span>Back</span>`);
+    back.setAttribute('aria-label', 'Back');
     back.addEventListener('click', (e) => { e.stopPropagation(); this.opts?.onSfx('close'); this.opts?.onBack(); });
-    const title = el('div', 'emp-title outline', 'Restaurant Empire');
+    const title = el('div', 'emp-title', `${this.img('ui_empire', 128)}<span>Restaurant Empire</span>`);
     const stats = el('div', 'emp-stats');
-    const money = el('div', 'money outline', '<span class="coin">$</span><span></span>');
+    const money = el('div', 'pill money', `${COIN}<span class="num"></span>`);
     this.moneyText = money.lastElementChild as HTMLElement;
-    const income = el('div', 'emp-income outline', '<span class="ic">📈</span><span></span>');
+    const income = el('div', 'pill rate', `${G.up}<span class="num"></span>`);
     this.incomeText = income.lastElementChild as HTMLElement;
     stats.append(money, income);
     header.append(back, title, stats);
@@ -65,6 +64,14 @@ export class EmpireUI {
     header.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.root.append(this.tagsBox, header, this.card);
     parent.append(this.root);
+  }
+
+  private img(name: string, size = 192): string {
+    const src = this.ui3d.get(name, size);
+    return src ? `<img src="${src}" alt="" draggable="false">` : '';
+  }
+  private bizImg(id: BusinessId, size = 192): string {
+    return this.img(`biz_${id}`, size) || `<span class="emo">${BUSINESS_EMOJI[id] ?? '🏪'}</span>`;
   }
 
   get isOpen(): boolean { return this.opts !== null; }
@@ -94,6 +101,7 @@ export class EmpireUI {
   }
 
   select(id: BusinessId | null): void {
+    if (id !== this.selected) this.cardKey = '';
     this.selected = id;
     this.renderCard();
   }
@@ -107,14 +115,20 @@ export class EmpireUI {
       const tag = this.tags[i];
       if (!tag) return;
       const state = b.owned ? 'owned' : b.unlocked ? 'sale' : 'locked';
-      const key = `${state}|${b.stage}|${b.affordable}|${b.nextCost}`;
+      const sel = b.id === this.selected;
+      const key = `${state}|${b.stage}|${b.affordable}|${b.nextCost}|${sel}`;
       if (key === tag.key) return;
       tag.key = key;
-      tag.root.className = `emp-tag ${state}${b.affordable ? ' afford' : ''}`;
-      const ic = BUSINESS_EMOJI[b.id] ?? '🏪';
-      if (b.owned) tag.root.innerHTML = `<span class="nm">${ic} ${b.name}</span><span class="st">${stars(b.stage, b.maxStage)}</span>`;
-      else if (b.unlocked) tag.root.innerHTML = `<span class="nm">${ic} ${b.name}</span><span class="price"><span class="coin">$</span>${fmt(b.nextCost ?? 0)}</span>`;
-      else tag.root.innerHTML = `<span class="st">🔒 Level ${b.unlockLevel}</span><span class="nm">${b.name}</span>`;
+      tag.root.className = `emp-tag ${state}${b.affordable ? ' afford' : ''}${sel ? ' sel' : ''}`;
+      tag.root.setAttribute('aria-label', b.name);
+      if (b.owned) {
+        tag.root.innerHTML = `${this.bizImg(b.id, 128)}<span class="tx"><span class="nm">${b.name}</span>` +
+          `${b.affordable && b.nextCost !== null ? `<span class="sub num">${G.up}${COIN}${fmt(b.nextCost)}</span>` : `<span class="stars">${stars(b.stage, b.maxStage)}</span>`}</span>`;
+      } else if (b.unlocked) {
+        tag.root.innerHTML = `${this.bizImg(b.id, 128)}<span class="tx"><span class="nm">${b.name}</span><span class="sub num">${COIN}${fmt(b.nextCost ?? 0)}</span></span>`;
+      } else {
+        tag.root.innerHTML = `${G.lock}<span class="num">Lv ${b.unlockLevel}</span>`;
+      }
     });
     this.renderCard();
   }
@@ -130,7 +144,7 @@ export class EmpireUI {
       if (this.anchor.on !== t.on) { t.on = this.anchor.on; t.root.classList.toggle('gone', !t.on); }
       if (t.on && (x !== t.x || y !== t.y)) {
         t.x = x; t.y = y;
-        t.root.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+        t.root.style.transform = `translate(${x}px, ${y}px) translate(-50%, calc(-100% - 8px))`;
       }
     }
     const m = Math.floor(o.money());
@@ -146,41 +160,49 @@ export class EmpireUI {
   private renderCard(): void {
     const o = this.opts;
     const id = this.selected;
-    if (!o || !id) { this.card.classList.add('gone'); return; }
+    if (!o || !id) { this.card.classList.add('gone'); this.cardKey = ''; return; }
     const b = o.infos().find((x) => x.id === id);
     if (!b) return;
     const mult = o.incomeMult();
-    this.card.classList.remove('gone');
+    const key = `${id}|${b.stage}|${b.affordable}|${b.unlocked}|${b.nextCost}|${mult}`;
+    if (key === this.cardKey) return; // unchanged: keep the DOM (no flicker / re-animation)
+    const fresh = this.cardKey === '';
+    this.cardKey = key;
     this.card.className = `emp-card ${b.owned ? 'owned' : b.unlocked ? 'sale' : 'locked'}`;
-    const ic = BUSINESS_EMOJI[b.id] ?? '🏪';
-    const head = `<div class="emp-card-head"><span class="ic">${ic}</span><div><div class="nm">${b.name}</div>` +
-      `<div class="st">${b.owned ? `Stage ${b.stage}/${b.maxStage} ${stars(b.stage, b.maxStage)}` : b.unlocked ? 'For sale' : `Unlocks at Level ${b.unlockLevel}`}</div></div></div>`;
-    let body = '';
-    if (b.nextIncomePerMin !== null) {
-      body = `<div class="emp-rate"><span>Income</span><b>${perMin(b.incomePerMin * mult)}</b><span class="arrow">→</span><b class="next">${perMin(b.nextIncomePerMin * mult)}</b></div>`;
-    } else {
-      body = `<div class="emp-rate"><span>Income</span><b>${perMin(b.incomePerMin * mult)}</b><span class="maxed">MAX</span></div>`;
-    }
-    this.card.innerHTML = `<button class="emp-close" aria-label="Close">✕</button>${head}${body}`;
-    const close = this.card.querySelector('.emp-close') as HTMLElement;
-    close.addEventListener('click', (e) => { e.stopPropagation(); o.onSfx('close'); this.select(null); o.onSelect(null); });
+    if (!fresh) this.card.style.animation = 'none';
+    else this.card.style.animation = '';
+    const stage = b.owned
+      ? `<div class="emp-stage">${stars(b.stage, b.maxStage)}<span class="lb">${b.stage >= b.maxStage ? 'MAX' : `Stage ${b.stage}/${b.maxStage}`}</span></div>`
+      : `<div class="emp-stage">${stars(0, b.maxStage)}<span class="lb">${b.unlocked ? 'For sale' : `Level ${b.unlockLevel}`}</span></div>`;
+    const head = `<div class="emp-card-head"><span class="emp-card-ic">${this.bizImg(b.id, 288)}</span><div><div class="emp-card-nm">${b.name}</div>${stage}</div></div>`;
+    const rate = b.nextIncomePerMin !== null
+      ? `<div class="emp-rate num"><span class="cap">Income</span>${b.owned ? `<span>${perMin(b.incomePerMin * mult)}</span>${G.arrow}` : ''}<span class="next">${perMin(b.nextIncomePerMin * mult)}</span></div>`
+      : `<div class="emp-rate num"><span class="cap">Income</span><span>${perMin(b.incomePerMin * mult)}</span><span class="maxed">MAX</span></div>`;
+    this.card.innerHTML = `<button class="x-btn" aria-label="Close">${G.close}</button>${head}${rate}`;
+    const close = this.card.querySelector('.x-btn') as HTMLElement;
+    close.addEventListener('click', (e) => { e.stopPropagation(); o.onSfx('close'); this.select(null); o.onSelect(null); this.refresh(); });
     if (b.nextCost !== null && b.unlocked) {
-      const buy = el('button', `btn emp-buy${b.affordable ? '' : ' cant'}`,
-        `${b.owned ? 'Upgrade' : 'Buy'} <span class="coin">$</span>${fmt(b.nextCost)}`);
+      const buy = el('button', `btn btn-lg emp-buy${b.affordable ? '' : ' is-off'}`,
+        `<span class="lab">${b.owned ? 'UPGRADE' : 'BUY'}</span>${COIN}<span class="num">${fmt(b.nextCost)}</span>`);
       buy.setAttribute('aria-disabled', b.affordable ? 'false' : 'true');
       buy.addEventListener('click', (e) => {
         e.stopPropagation();
         if (!o.onBuy(b.id)) {
           o.onSfx('error');
-          buy.animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 160 });
+          buy.classList.remove('shake');
+          void buy.offsetWidth;
+          buy.classList.add('shake');
           return;
         }
         this.shownMoney = -1;
+        this.cardKey = '';
         this.refresh();
+        const ic = this.card.querySelector('.emp-card-ic') as HTMLElement | null;
+        ic?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-6deg)', offset: 0.35 }, { transform: 'scale(1)' }], { duration: 450, easing: 'cubic-bezier(.3,1.6,.5,1)' });
       });
       this.card.append(buy);
     } else if (!b.unlocked) {
-      this.card.append(el('div', 'emp-lock', `🔒 Reach level ${b.unlockLevel} to buy`));
+      this.card.append(el('div', 'emp-lock', `${G.lock}<span>Reach level ${b.unlockLevel}</span>`));
     }
   }
 }

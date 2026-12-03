@@ -298,6 +298,8 @@ export class Save {
 
   reset(): void {
     this.data = defaultSave();
+    // The legacy v0.1 tips key would be merged back in on the next load.
+    try { this.storage.setItem(SAVE_KEYS.tips, '[]'); } catch { /* ignore */ }
     this.write(true);
   }
 

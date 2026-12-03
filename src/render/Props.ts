@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { GateEffect, StationType } from '../config/segments';
 import { BALANCE } from '../config/balance';
+import { Assets } from './Assets';
 import { Materials, signTexture } from './Materials';
 import { canvasTexture, lathe, merge, paint } from './geo';
 
@@ -15,6 +16,7 @@ function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeom
   return g;
 }
 const BOX = new THREE.BoxGeometry(1, 1, 1);
+const tmpBadge = new THREE.Matrix4();
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 18);
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, shadow = true): THREE.Mesh {
@@ -365,8 +367,10 @@ export class Props {
     return out;
   }
 
-  /** Open-bottom takeaway box that drops over the burger. */
+  /** Open-bottom takeaway box that drops over the burger: unit size, origin at the bottom,
+   *  child 'lid' hinged at the back top edge (Game scales it to (bw, bh, bw) and animates lid.rotation.x). */
   burgerBox(): THREE.Group {
+    if (Assets.box) return this.modelBox(Assets.box);
     const g = new THREE.Group();
     const parts: Array<[number, number, number, number, number, number, THREE.Material]> = [
       [1, 1, 0.06, 0, 0.5, 0.5, this.boxFront],
@@ -384,6 +388,28 @@ export class Props {
     lid.add(lidMesh);
     lid.name = 'lid';
     g.add(lid);
+    return g;
+  }
+
+  /** Blender box (public/models/box.glb). The front badge keeps its aspect when the box is stretched tall. */
+  private modelBox(template: THREE.Object3D): THREE.Group {
+    const g = new THREE.Group();
+    const inst = template.clone(true);
+    inst.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; }
+    });
+    const logo = inst.getObjectByName('box_logo') as THREE.Mesh | undefined;
+    if (logo) {
+      logo.castShadow = false;
+      logo.frustumCulled = false;
+      // matrixWorld is final here (modelView/normal matrices are derived right after this hook)
+      logo.onBeforeRender = () => {
+        const k = g.scale.y > 1e-4 ? g.scale.x / g.scale.y : 1;
+        logo.matrixWorld.multiply(tmpBadge.makeScale(1, k, 1));
+      };
+    }
+    g.add(inst);
     return g;
   }
 

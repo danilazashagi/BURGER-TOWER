@@ -1,4 +1,4 @@
-// Renders the procedural ingredient models into small PNG icons for the UI,
+// Renders the ingredient models into small PNG icons for the UI,
 // so HUD icons always match the in-game art.
 
 import * as THREE from 'three';
@@ -46,7 +46,7 @@ export function renderIcons(renderer: THREE.WebGLRenderer, ing: IngredientRender
   };
   // Separate materials: sharing the in-game ones would compile them for this
   // shadowless scene and break the instanced draw calls afterwards.
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+  const mat = ing.matMatte.clone();
   const add = (g: THREE.Group, v: Variant, y = 0, rx = 0.35) => {
     const m = new THREE.Mesh(ing.geometries[v], mat);
     m.position.y = y;

@@ -1,8 +1,11 @@
-// Procedural, vertex-colored ingredient models. Every model sits on y=0 and its
-// top is at the ingredient's configured height, so the stack never overlaps or gaps.
+// Ingredient geometry. The runtime art comes from Blender (art/blender/build_food.py ->
+// public/models/food.glb, loaded by Assets). The procedural, vertex-colored v0.1 models below
+// are only a fallback if the GLB fails to load. Every model sits on y=0 and its top is at the
+// ingredient's configured height, so the stack never overlaps or gaps.
 
 import * as THREE from 'three';
 import { INGREDIENTS, MELT_HEIGHT, SAUCE_HEIGHT, type Variant } from '../config/ingredients';
+import { Assets } from './Assets';
 import { lathe, merge, paint, rng, roundedDiscProfile, wobbleRadial } from './geo';
 
 const C = (hex: string) => new THREE.Color(hex);
@@ -261,7 +264,12 @@ function pickle(): THREE.BufferGeometry {
   return merge(parts);
 }
 
+/** Loaded Blender geometries, or the procedural fallback (vertex colors) if loading failed. */
 export function buildIngredientGeometries(): Record<Variant, THREE.BufferGeometry> {
+  return Assets.food?.geometries ?? proceduralGeometries();
+}
+
+function proceduralGeometries(): Record<Variant, THREE.BufferGeometry> {
   return {
     bunBottom: bunBottom(),
     bunTop: bunTop(),
@@ -279,7 +287,12 @@ export function buildIngredientGeometries(): Record<Variant, THREE.BufferGeometr
   };
 }
 
+/** Serving plate geometry (vertex colored). Its top surface is at PLATE_TOP. */
 export function buildPlate(): THREE.BufferGeometry {
+  return Assets.food?.plate ?? proceduralPlate();
+}
+
+function proceduralPlate(): THREE.BufferGeometry {
   const prof: Array<[number, number]> = [
     [0, 0.0], [0.7, 0.0], [0.78, 0.02], [0.82, 0.05], [0.9, 0.05], [1.08, 0.1], [1.2, 0.16], [1.23, 0.17], [1.2, 0.13], [1.05, 0.07], [0.9, 0.06], [0, 0.06],
   ];

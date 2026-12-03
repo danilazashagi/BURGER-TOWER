@@ -1,10 +1,15 @@
 import { Game } from './game/Game';
 import { createPlatform } from './platform/Platform';
+import { loadAssets } from './render/Assets';
 
 async function boot() {
   const platform = createPlatform();
   platform.loadingStart();
-  await platform.init();
+  const bootEl = document.getElementById('boot');
+  await Promise.all([
+    platform.init(),
+    loadAssets((f) => { if (bootEl) bootEl.textContent = `Loading… ${Math.round(f * 100)}%`; }),
+  ]);
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const game = new Game(canvas, platform);
   game.start();

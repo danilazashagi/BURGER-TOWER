@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { VARIANTS, type Variant } from '../config/ingredients';
+import { Assets } from './Assets';
 import { buildIngredientGeometries } from './IngredientModels';
 
 const CAPACITY = 480;
@@ -12,13 +13,16 @@ export class IngredientRenderer {
   readonly geometries: Record<Variant, THREE.BufferGeometry>;
   readonly meshes = {} as Record<Variant, THREE.InstancedMesh>;
   private counts = {} as Record<Variant, number>;
+  /** Food material. With the Blender assets both names point to the one atlas material
+   *  (gloss vs matte comes from its roughness map); the fallback keeps two vertex-color materials. */
   readonly matMatte: THREE.MeshStandardMaterial;
   readonly matGloss: THREE.MeshStandardMaterial;
 
   constructor(scene: THREE.Scene) {
     this.geometries = buildIngredientGeometries();
-    this.matMatte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0, envMapIntensity: 0.55 });
-    this.matGloss = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0, envMapIntensity: 0.9 });
+    const food = Assets.food;
+    this.matMatte = food?.material ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0, envMapIntensity: 0.55 });
+    this.matGloss = food?.material ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0, envMapIntensity: 0.9 });
     for (const v of VARIANTS) {
       const gloss = v === 'cheese' || v === 'melt' || v === 'sauce' || v === 'tomato' || v === 'pickle';
       const m = new THREE.InstancedMesh(this.geometries[v], gloss ? this.matGloss : this.matMatte, CAPACITY);

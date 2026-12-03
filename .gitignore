@@ -6,3 +6,4 @@ dist/
 screenshots/*.png
 art/build/
 *.blend1
+__pycache__/

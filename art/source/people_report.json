@@ -1,0 +1,140 @@
+{
+ "bones": [
+  "root",
+  "hips",
+  "spine",
+  "chest",
+  "neck",
+  "head",
+  "shoulder_L",
+  "upperarm_L",
+  "forearm_L",
+  "hand_L",
+  "shoulder_R",
+  "upperarm_R",
+  "forearm_R",
+  "hand_R",
+  "thigh_L",
+  "shin_L",
+  "foot_L",
+  "thigh_R",
+  "shin_R",
+  "foot_R"
+ ],
+ "characters": {
+  "customer_a": {
+   "tris": 2138,
+   "height": 2.38,
+   "scale": 1.0
+  },
+  "customer_b": {
+   "tris": 2194,
+   "height": 2.31,
+   "scale": 0.97
+  },
+  "customer_c": {
+   "tris": 2342,
+   "height": 2.45,
+   "scale": 1.03
+  },
+  "customer_d": {
+   "tris": 2390,
+   "height": 2.38,
+   "scale": 1.0
+  },
+  "customer_e": {
+   "tris": 2222,
+   "height": 2.36,
+   "scale": 0.99
+  },
+  "customer_f": {
+   "tris": 2130,
+   "height": 2.26,
+   "scale": 0.95
+  },
+  "customer_g": {
+   "tris": 2066,
+   "height": 2.33,
+   "scale": 0.98
+  },
+  "customer_h": {
+   "tris": 2462,
+   "height": 1.77,
+   "scale": 0.72
+  },
+  "customer_i": {
+   "tris": 2170,
+   "height": 2.48,
+   "scale": 1.04
+  },
+  "worker_classic": {
+   "tris": 2468,
+   "height": 2.38,
+   "scale": 1.0
+  },
+  "worker_diner": {
+   "tris": 2400,
+   "height": 2.33,
+   "scale": 0.98
+  },
+  "worker_premium": {
+   "tris": 2500,
+   "height": 2.45,
+   "scale": 1.03
+  },
+  "worker_factory": {
+   "tris": 2418,
+   "height": 2.38,
+   "scale": 1.0
+  },
+  "worker_future": {
+   "tris": 2478,
+   "height": 2.38,
+   "scale": 1.0
+  }
+ },
+ "clips": {
+  "idle": {
+   "duration": 3.0,
+   "loop": true
+  },
+  "walk": {
+   "duration": 0.72,
+   "loop": true
+  },
+  "receive": {
+   "duration": 0.6,
+   "loop": false
+  },
+  "cheer": {
+   "duration": 1.0,
+   "loop": false
+  },
+  "pay": {
+   "duration": 0.6,
+   "loop": false
+  },
+  "w_idle": {
+   "duration": 3.2,
+   "loop": true
+  },
+  "w_serve": {
+   "duration": 0.6,
+   "loop": false
+  },
+  "w_present": {
+   "duration": 0.8,
+   "loop": false
+  },
+  "w_wave": {
+   "duration": 1.2,
+   "loop": true
+  }
+ },
+ "walk_speed_u_per_s": 0.794,
+ "_glb_kb": 569.1,
+ "_tris_min_max": [
+  2066,
+  2500
+ ]
+}

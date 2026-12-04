@@ -101,6 +101,7 @@ const idle = (fn: () => void): void => {
   else setTimeout(fn, 300);
 };
 const easeOutBack = (k: number) => { const c = 1.7; const u = k - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
+const smoothstep = (k: number) => { const u = Math.min(1, Math.max(0, k)); return u * u * (3 - 2 * u); };
 const easeInOutCubic = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
 
 export class Game {
@@ -1498,20 +1499,41 @@ export class Game {
     const z = -this.d;
     if (this.state === 'finishing' || this.state === 'results') {
       const t = this.finishT;
+      const E = FEEL.hero;
+      const bt = this.finishFlags.box ? t - (this.box.userData.t0 as number) : -1;
+      // subject: the drawn tower (plate to top bun; the bun counts before it lands), blending to the open box
       const Hv = this.stack.visualHeight;
-      const boxing = this.finishFlags.box && (t - (this.box.userData.t0 as number)) > 0.7;
-      if (!boxing) {
-        const E = FEEL.hero;
-        const a = Math.min(1, Math.max(0, (t - E.orbitDelay) / E.orbitTime));
-        const R0 = Math.max(E.radiusMin, E.radiusBase + Hv * E.radiusPerUnit);
-        const R = portrait ? Math.min(R0 * E.portraitRadius, E.portraitMaxRadius) : R0;
-        const ang = E.swing * (a * a * (3 - 2 * a));
-        outPos.set(Math.sin(ang) * R, E.eyeBase + Hv * E.eyePerUnit, z + Math.cos(ang) * R);
-        outLook.set(0, E.lookBase + Hv * E.lookPerUnit, z);
-      } else {
+      const bunPending = !this.finishFlags.bun || this.stack.flyerCount > 0;
+      let fh = PLATE_TOP + Hv + (bunPending ? INGREDIENTS[this.stack.bunTop].height : 0);
+      let fw = E.towerWidth;
+      let fill = portrait ? E.fillPortrait : E.fillLandscape;
+      if (bt >= 0) {
+        const b = smoothstep(bt / E.boxBlendTime);
+        fill += (E.boxFill - fill) * b;
+        fh += (PLATE_TOP + Hv + E.boxHeadroom + E.boxLidRoom - fh) * b;
+        fw += (E.boxWidth * E.boxSilhouette - fw) * b;
+        const pf = smoothstep((bt - E.flightPrepStart) / E.flightPrepTime);
+        fh += (Math.max(fh, E.flightFrameHeight) - fh) * pf;
+      }
+      // distance that makes the subject fill `fill` of the frame height (and at most maxWidthFill of its width)
+      const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5);
+      const tanH = tanV * this.camera.aspect;
+      const D = Math.max(E.minDistance, (fh * 0.5) / (tanV * fill), (fw * 0.5) / (tanH * E.maxWidthFill));
+      const pitch = THREE.MathUtils.degToRad(E.pitchLow + (E.pitchTall - E.pitchLow) * Math.min(1, Math.max(0, (fh - 2.4) / (E.pitchRefHeight - 2.4))));
+      const a = Math.min(1, Math.max(0, (t - E.orbitDelay) / E.orbitTime));
+      const ang = E.swing * smoothstep(a) + E.drift * Math.max(0, t - E.orbitDelay);
+      const lookY = fh * E.lookFrac, hr = D * Math.cos(pitch);
+      outPos.set(Math.sin(ang) * hr, lookY + D * Math.sin(pitch), z + Math.cos(ang) * hr);
+      outLook.set(0, lookY, z);
+      if (bt > 0.7) {
+        // box flight: the look follows the box, then the eye and look blend to the v0.1 kiosk view
+        const w = smoothstep((bt - 0.7) / E.flightCamTime);
         const kz = -(this.world.finishD + 19);
-        outPos.set(4.5, 5.5 + (portrait ? 2 : 0), kz + 15 + (portrait ? 4 : 0));
-        outLook.set(0, 3.2, kz);
+        const bx = this.box.position, by = bx.y + this.box.scale.y * 0.5;
+        const f = smoothstep((bt - 0.7) / 0.25); // ease the look onto the box so there is no snap at lift-off
+        outLook.set(outLook.x + (bx.x - outLook.x) * f, outLook.y + (by - outLook.y) * f, outLook.z + (bx.z - outLook.z) * f);
+        outPos.lerp(tmpV3.set(4.5, 5.5 + (portrait ? 2 : 0), kz + 15 + (portrait ? 4 : 0)), w);
+        outLook.lerp(tmpV3.set(0, 3.2, kz), w);
       }
       return;
     }
@@ -1534,6 +1556,9 @@ export class Game {
     this.camTargets(tmpV, tmpV2);
     const finishing = this.state === 'finishing' || this.state === 'results';
     const k = 1 - Math.exp(-(finishing ? 3 : C.followSmoothing) * dt);
+    // while the box flies the look tracks it faster, so the rising box never leaves the frame
+    const flying = finishing && this.finishFlags.box && this.finishT - (this.box.userData.t0 as number) > 0.7;
+    const kl = flying ? 1 - Math.exp(-FEEL.hero.flightLookRate * dt) : k;
     if (finishing) {
       this.camPos.lerp(tmpV, k);
     } else {
@@ -1542,7 +1567,7 @@ export class Game {
       this.camPos.y += (tmpV.y - this.camPos.y) * k;
       this.camPos.z = tmpV.z;
     }
-    this.camLook.lerp(tmpV2, finishing ? k : 1 - Math.exp(-10 * dt));
+    this.camLook.lerp(tmpV2, finishing ? kl : 1 - Math.exp(-10 * dt));
     if (!finishing) this.camLook.z = tmpV2.z;
     this.camera.position.copy(this.camPos);
     if (this.shake > 0) {

@@ -62,6 +62,7 @@ NeutralToneMapping, RoomEnvironment reflections, hemisphere light plus a warm di
 
 ## Feel / VFX [I]
 Fly-in arcs, squash on landing, tower sway from steering, sparkles/puffs/steam, falling debris, combo popups, coin fly, screen-space floating texts.
+- Finish hero shot (`FEEL.hero`): the camera distance is solved from the FOV so the drawn tower (plate to top bun) fills ≈ 62–67% of the frame height, centred, from a low 3/4 angle (17° down on short burgers, 9° at the plateau, eye below the top bun) with an eased swing plus a slow drift. Short burgers in portrait are width-limited (≤ 72% of the width). The frame widens to the open box, opens up to the flight arc as the lid shuts, then the look tracks the box into the v0.1 kiosk view.
 
 ## UI [I] (stage 8 design system, `src/ui/style.css`)
 - Look: bright rounded cards on warm paper, chunky 3D buttons (colored face + darker bottom edge), white-outlined text on the scene. English, minimal words; icons carry the meaning.

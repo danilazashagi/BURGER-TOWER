@@ -85,20 +85,34 @@ export const FEEL = {
     debrisMaxPerHit: 16,   // debris pieces per loss (evenly picked from the shown removed layers)
     camMaxHeight: 6.8,     // the run camera follows the visual pending height up to this
   },
-  /** Finish hero shot: low 3/4 orbit around the visual tower (Hv = visual height incl. the top bun). */
+  /**
+   * Finish hero shot: a low 3/4 orbit framed on the drawn tower (plate to top bun, Hf = visual height + the
+   * top bun until it lands). The camera distance is solved from the FOV so the subject fills `fill*` of the
+   * frame height (capped by `maxWidthFill` of the frame width); when the box drops the subject blends to the box.
+   */
   hero: {
     orbitDelay: 0.2,       // s after the finish line before the orbit starts
-    orbitTime: 1.2,        // s of the eased orbit
-    swing: 0.55,           // rad, final orbit angle (≈ 31°)
-    radiusMin: 7.5,
-    radiusBase: 5,         // radius = max(radiusMin, radiusBase + radiusPerUnit * Hv); ≤ 12.5 at the 6.8 ceiling
-    radiusPerUnit: 1.1,
-    portraitRadius: 1.25,  // portrait: radius × this, capped at portraitMaxRadius
-    portraitMaxRadius: 10.4, // = the v0.1 portrait radius at k = 15 + top bun; taller towers stop backing off (tall FOV)
-    eyeBase: 2.4,          // eye height = eyeBase + eyePerUnit * Hv
-    eyePerUnit: 0.55,
-    lookBase: 0.5,         // look-at height = lookBase + lookPerUnit * Hv
-    lookPerUnit: 0.45,
+    orbitTime: 1.2,        // s of the eased orbit swing
+    swing: 0.44,           // rad, eased swing (≈ 25°)
+    drift: 0.05,           // rad/s, slow constant drift from orbitDelay on, so the shot never freezes (≈ 31° at the box)
+    fillLandscape: 0.62,   // subject height / frame height
+    fillPortrait: 0.62,
+    maxWidthFill: 0.72,    // subject width / frame width (short burgers in portrait are width-limited)
+    towerWidth: 2.3,       // framed width of the tower (plate Ø ≈ 2.46, bun Ø ≈ 1.7, melted cheese)
+    minDistance: 4.2,      // closest eye distance (small burgers on desktop)
+    pitchLow: 17,          // deg looking down at a short burger (shows the bun dome)
+    pitchTall: 9,          // deg at the 6.8 u plateau: the eye sits below the top bun, a heroic look up the tower
+    pitchRefHeight: 6.8,
+    lookFrac: 0.52,        // look-at height as a fraction of the subject height (the pitch shifts the frame; ≈ centred)
+    boxFill: 0.54,         // subject height / frame height while the open box is framed (box + lid room)
+    boxBlendTime: 0.35,    // s after the box appears to blend the framing from the tower to the open box
+    boxLidRoom: 0.9,       // framed height above the box for the open lid
+    boxSilhouette: 1.55,   // the square box seen at the orbit angle (≈ 1.37× its width) plus near-side perspective
+    flightPrepStart: 0.5,  // s after the box appears: while the lid shuts the frame opens up to the flight arc...
+    flightPrepTime: 0.35,
+    flightFrameHeight: 7.4, // ...so the subject is at least this tall (the box arc peaks ≈ 7 u)
+    flightCamTime: 0.95,   // s from the box lift-off for the camera to blend from the hero frame to the kiosk view
+    flightLookRate: 9,     // 1/s look smoothing while the box flies (the eye keeps the slower finish smoothing)
     boxWidth: 2.5,         // burger box footprint; its height = Hv + plate + boxHeadroom
     boxHeadroom: 0.5,
   },

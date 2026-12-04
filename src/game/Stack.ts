@@ -210,8 +210,9 @@ export class Stack {
     return l;
   }
 
-  addLayer(kind: Kind, cook: CookState = 0): Layer | null {
-    if (this.layers.length >= BALANCE.stack.maxLayers) return null;
+  /** `closing` = the finish top bun: it ignores the gameplay cap so a capped burger still gets closed. */
+  addLayer(kind: Kind, cook: CookState = 0, closing = false): Layer | null {
+    if (!closing && this.layers.length >= BALANCE.stack.maxLayers) return null;
     const l = this.makeLayer(kind, cook);
     l.age = 0;
     this.layers.push(l);
@@ -225,7 +226,7 @@ export class Stack {
 
   /** Launches an ingredient from a world position toward the top of the stack. `drop` = straight fall (finish bun). */
   fly(kind: Kind, cook: CookState, from: THREE.Vector3, delay = 0, drop = false): boolean {
-    if (!this.canAdd) return false;
+    if (!this.canAdd && !(drop && this.flyers.length === 0)) return false;
     const f = this.flyerPool.pop() ?? ({ from: new THREE.Vector3(), pos: new THREE.Vector3() } as Flyer);
     f.kind = kind; f.cook = cook; f.from.copy(from); f.pos.copy(from);
     f.t = 0; f.dur = BALANCE.stack.flyDuration; f.delay = delay; f.drop = drop;
@@ -790,7 +791,7 @@ export class Stack {
         this.flyers.shift();
         this.flyerPool.push(f);
         i--;
-        const l = this.addLayer(f.kind, f.cook);
+        const l = this.addLayer(f.kind, f.cook, f.drop);
         if (l) {
           l.rotY = f.rotY + f.spin * f.dur;
           this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.visualHeight / 8)) * 9;

@@ -42,6 +42,17 @@ export const BALANCE = {
     followSmoothing: 6,
     zoomSmoothing: 2.2,
     lateralFollow: 0.55,   // how much the camera follows player x
+    maxZoomHeight: 44,     // tower height the camera keeps following (the 220-layer cap is ~40 units)
+    // Tall towers: the camera rises until the sightline over the tower top meets the belt this far ahead,
+    // so the lane ahead stays readable. Inactive below ~20 units (normal L1-5 framing is unchanged).
+    tallSightAhead: 40,
+    tallTopMargin: 1,
+    tallMaxDistance: 26,   // tall towers stop backing off past this (closer + higher = bigger tower, same sightline)
+    // Finish hero orbit: towers taller than heroFitFrom pull the orbit back so the top (and box) fit;
+    // the orbit swing is limited so the camera stays inside the kitchen (walls at x = ±30).
+    heroFitFrom: 16,
+    heroFitPerUnit: 0.012,
+    heroMaxX: 22,
   },
   stations: {
     grillCookValueBonus: 0, // handled through cook state values

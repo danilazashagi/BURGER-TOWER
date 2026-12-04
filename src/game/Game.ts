@@ -93,6 +93,7 @@ const BOT_OFFSETS = [-0.25, 0, 0.25];
 const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpV3 = new THREE.Vector3();
+const FOG_NEAR = 55, FOG_FAR = 170;
 const UP_COLORS = ['#ffe066', '#fff3a0', '#ffffff'];
 /** Runs `fn` when the browser is idle (Safari has no requestIdleCallback: short timeout instead). */
 const idle = (fn: () => void): void => {
@@ -155,6 +156,9 @@ export class Game {
   private zoomH = 0;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
+  /** Extra camera distance of the tall-tower framing (set by camTargets); fog is pushed back by the same amount. */
+  private fogTarget = 0;
+  private fogShift = 0;
   private valueDirty = true;
   private valueTimer = 0;
   private recipeCounts: Record<string, number> = {};
@@ -176,6 +180,12 @@ export class Game {
   private runTime = 0;
   private maxLayers = 0;
   private capLost = 0;
+  /** Run time of the last "MAX!" text (pickups at the layer cap are lost; the text is throttled). */
+  private capFloatAt = -Infinity;
+  /** Pointer input can't start a run before this time (performance.now ms): a double click on NEXT. */
+  private pointerGuardUntil = 0;
+  /** platform.gameplayStart() was sent without its gameplayStop() yet. */
+  private gameplayActive = false;
   private hazardHits = 0;
   /** Layers saved by Obstacle Protection this run. */
   private savedLayers = 0;
@@ -209,7 +219,7 @@ export class Game {
 
     const sky = new THREE.Color('#bfe6fb');
     this.scene.background = sky;
-    this.scene.fog = new THREE.Fog(sky, 55, 170);
+    this.scene.fog = new THREE.Fog(sky, FOG_NEAR, FOG_FAR);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.4;
@@ -235,7 +245,10 @@ export class Game {
     this.scene.add(this.box);
 
     this.input = new Input(canvas);
-    this.input.onFirstInput = () => this.onPlayerInput();
+    // a second click of a double click on NEXT lands on the canvas: it must not start the new run
+    this.input.onFirstInput = () => { if (performance.now() >= this.pointerGuardUntil) this.onPlayerInput(); };
+    // no browser context menu over the game (canvas + DOM overlay)
+    (canvas.parentElement ?? canvas).addEventListener('contextmenu', (e) => e.preventDefault());
     this.stack.onLand = (l, i) => this.onLand(l, i);
     this.stack.fx = this.particles;
 
@@ -274,7 +287,10 @@ export class Game {
       else if (item === 'levels') this.showLevels();
       else this.showSettings();
     };
-    this.ui.onPlay = () => { this.audio.unlock(); if (this.state === 'ready' && !this.ui.modalOpen) { this.audio.play('click'); this.onPlayerInput(); } };
+    this.ui.onPlay = () => {
+      this.audio.unlock();
+      if (this.state === 'ready' && !this.ui.modalOpen && performance.now() >= this.pointerGuardUntil) { this.audio.play('click'); this.onPlayerInput(); }
+    };
     this.ui.incomeRate = () => this.passive.ratePerMin();
     this.empireUI = new EmpireUI(document.getElementById('ui')!, this.uiIcons);
     // icon warm-up waits while a run is on screen (each icon render is a GPU readback)
@@ -460,6 +476,7 @@ export class Game {
   // ------------------------------------------------------------ level flow
   loadLevel(index: number): void {
     this.audio.stopLoops();
+    this.gameplayStop(); // a run left mid-way (dev reload) still closes its gameplay window
     this.levelIndex = index;
     const lvl = this.world.build(index);
     const kitchen = kitchenOfLevel(index + 1);
@@ -472,6 +489,7 @@ export class Game {
     this.stack.recipeList = this.recipeList;
     this.stack.reset(skin.bottom);
     this.runTime = 0; this.maxLayers = 0; this.capLost = 0; this.hazardHits = 0; this.savedLayers = 0;
+    this.capFloatAt = -Infinity;
     this.stackHidden = false;
     this.d = 0; this.x = 0; this.targetX = 0; this.vx = 0;
     this.combo = 0; this.comboTimer = 0;
@@ -582,7 +600,7 @@ export class Game {
     if (this.state === 'ready' && !this.ui.overlayOpen && !this.ui.modalOpen) {
       this.state = 'running';
       this.ui.setMenuVisible(false);
-      this.platform.gameplayStart();
+      this.gameplayStart();
       const tut = this.levelIndex === 0;
       if (tut) this.hintTimer = FEEL.tutorialHintTime;
       else this.ui.showHint(false);
@@ -609,7 +627,7 @@ export class Game {
     if (this.state !== 'running' && this.state !== 'ready') return;
     this.pausedFrom = this.state;
     this.state = 'paused';
-    this.platform.gameplayStop();
+    this.gameplayStop();
     this.audio.stopLoops();
     const d = this.save.data;
     this.ui.showPause({
@@ -632,12 +650,26 @@ export class Game {
   private resume(): void {
     if (this.state !== 'paused') return;
     this.state = this.pausedFrom;
-    if (this.state === 'running') this.platform.gameplayStart();
+    if (this.state === 'running') this.gameplayStart();
     this.last = performance.now();
+  }
+
+  /** platform gameplayStart/Stop always come in pairs (e.g. pausing on the ready screen sends nothing). */
+  private gameplayStart(): void {
+    if (this.gameplayActive) return;
+    this.gameplayActive = true;
+    this.platform.gameplayStart();
+  }
+
+  private gameplayStop(): void {
+    if (!this.gameplayActive) return;
+    this.gameplayActive = false;
+    this.platform.gameplayStop();
   }
 
   nextLevel(): void {
     this.audio.play('click');
+    this.pointerGuardUntil = performance.now() + FEEL.inputGuardMs;
     // replaying an earlier level never moves the saved progress back
     this.save.data.level = Math.max(this.save.data.level, this.levelIndex + 1);
     this.save.write();
@@ -882,7 +914,15 @@ export class Game {
   private collect(p: Pickup): void {
     p.taken = true;
     const from = tmpV2.set(p.x, 0.35, -p.d);
-    if (!this.stack.fly(p.kind, p.cook, from)) { this.capLost++; return; }
+    if (!this.stack.fly(p.kind, p.cook, from)) {
+      // the tower is at the layer cap: the pickup is lost (unchanged), but say so
+      this.capLost++;
+      if (this.runTime - this.capFloatAt >= FEEL.capFloatInterval) {
+        this.capFloatAt = this.runTime;
+        this.stackFloat('MAX!', '#ffe066', 30);
+      }
+      return;
+    }
     const chance = this.economy.doubleChance();
     let bonus = false;
     if (Math.random() < chance && this.stack.fly(p.kind, p.cook, from, 0.07)) bonus = true;
@@ -1271,7 +1311,7 @@ export class Game {
   private beginFinish(): void {
     this.audio.stopLoops();
     this.state = 'finishing';
-    this.platform.gameplayStop();
+    this.gameplayStop();
     this.finishT = 0;
     this.finishFlags = { bun: false, box: false, boxed: false, lid: false, sold: false, results: false };
     this.finishFrom = { d: this.d, x: this.x };
@@ -1345,7 +1385,11 @@ export class Game {
         const e = easeInOutCubic(q);
         const s = 1 - e * 0.75;
         const kz = -(F + 19);
-        this.box.scale.set(bw * s, bh * s, bw * s);
+        // a very tall box shrinks to a kiosk-sized one, its height early in the flight so it stays in frame
+        // (normal boxes end at bh/4 on the same curve as before)
+        const endH = Math.min(bh * 0.25, FEEL.boxFlyMaxHeight);
+        const eh = endH < bh * 0.25 ? 1 - Math.pow(1 - Math.min(1, q), 3) : e;
+        this.box.scale.set(bw * s, bh + (endH - bh) * eh, bw * s);
         this.box.position.set(this.x * (1 - e), Math.sin(q * Math.PI) * 4 + e * 1.6, -this.d + (kz + this.d) * e);
         this.box.rotation.y = e * Math.PI * 2;
       } else {
@@ -1447,7 +1491,7 @@ export class Game {
     const C = BALANCE.camera;
     const H = this.zoomH;
     const portrait = this.camera.aspect < 1;
-    const dist = (C.baseDistance + H * C.distancePerUnit) * (portrait ? 1.12 : 1);
+    const dist = Math.min(C.baseDistance + H * C.distancePerUnit, C.tallMaxDistance) * (portrait ? 1.12 : 1);
     const z = -this.d;
     if (this.state === 'finishing' || this.state === 'results') {
       const t = this.finishT;
@@ -1455,32 +1499,52 @@ export class Game {
       const boxing = this.finishFlags.box && (t - (this.box.userData.t0 as number)) > 0.7;
       if (!boxing) {
         const a = Math.min(1, Math.max(0, (t - 0.2) / 1.2));
-        const ang = 0.55 * (a * a * (3 - 2 * a));
-        const R = Math.max(7.5, H2 * 1.1 + 5) * (portrait ? 1.25 : 1);
+        const R0 = Math.max(7.5, H2 * 1.1 + 5) * (portrait ? 1.25 : 1);
+        // very tall towers: pull back so the top fits, and keep the swing inside the kitchen walls
+        const R = R0 * (1 + Math.max(0, H2 - C.heroFitFrom) * C.heroFitPerUnit);
+        const swing = Math.min(0.55, Math.asin(Math.min(1, C.heroMaxX / R)));
+        const ang = swing * (a * a * (3 - 2 * a));
         outPos.set(Math.sin(ang) * R, H2 * 0.55 + 2.4, z + Math.cos(ang) * R);
         outLook.set(0, H2 * 0.45 + 0.5, z);
+        this.fogTarget = R - R0;
       } else {
         const kz = -(this.world.finishD + 19);
         outPos.set(4.5, 5.5 + (portrait ? 2 : 0), kz + 15 + (portrait ? 4 : 0));
         outLook.set(0, 3.2, kz);
+        this.fogTarget = 0;
       }
       return;
     }
     const lx = this.x * C.lateralFollow;
-    outPos.set(lx, C.baseHeight + H * C.heightPerUnit, z + dist);
+    // Tall towers: rise until the sightline over the top meets the belt tallSightAhead units ahead (the lane
+    // ahead stays visible above the tower). Below ~20 units the normal framing is higher anyway (unchanged).
+    const baseY = C.baseHeight + H * C.heightPerUnit;
+    const top = H + C.tallTopMargin;
+    const y = Math.max(baseY, top + (top * dist) / C.tallSightAhead);
+    this.fogTarget = y - baseY;
+    outPos.set(lx, y, z + dist);
     outLook.set(lx * 0.7, H * C.lookHeightFactor, z - C.lookAhead - H * C.lookAheadPerUnit);
   }
 
   private snapCamera(): void {
-    this.zoomH = this.stack.pendingHeight;
+    this.zoomH = Math.min(BALANCE.camera.maxZoomHeight, this.stack.pendingHeight);
     this.camTargets(this.camPos, this.camLook);
+    this.fogShift = this.fogTarget;
+    this.applyFog();
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.env.setSightTarget(this.x, -this.d, this.camLook);
+  }
+
+  private applyFog(): void {
+    const f = this.scene.fog as THREE.Fog;
+    f.near = FOG_NEAR + this.fogShift;
+    f.far = FOG_FAR + this.fogShift;
   }
 
   private updateCamera(dt: number): void {
     const C = BALANCE.camera;
-    const targetH = Math.min(26, this.stack.pendingHeight);
+    const targetH = Math.min(C.maxZoomHeight, this.stack.pendingHeight);
     this.zoomH += (targetH - this.zoomH) * (1 - Math.exp(-C.zoomSmoothing * dt));
     this.camTargets(tmpV, tmpV2);
     const finishing = this.state === 'finishing' || this.state === 'results';
@@ -1495,6 +1559,9 @@ export class Game {
     }
     this.camLook.lerp(tmpV2, finishing ? k : 1 - Math.exp(-10 * dt));
     if (!finishing) this.camLook.z = tmpV2.z;
+    this.fogShift += (this.fogTarget - this.fogShift) * (1 - Math.exp(-3 * dt));
+    this.applyFog();
+    this.env.setSightTarget(this.x, -this.d, this.camLook);
     this.camera.position.copy(this.camPos);
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);

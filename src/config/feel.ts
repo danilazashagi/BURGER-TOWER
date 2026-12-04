@@ -67,4 +67,7 @@ export const FEEL = {
     countRate: 12,         // money counter exponential count-up rate
   },
   tutorialHintTime: 1.6,   // seconds of run time before the first-level hint hides
+  capFloatInterval: 1.5,   // run seconds between "MAX!" texts when pickups arrive at the layer cap
+  boxFlyMaxHeight: 4,      // the boxed burger flying to the kiosk shrinks to at most this height (tall towers)
+  inputGuardMs: 350,       // after results close, pointer input can't start the run for this long (double clicks)
 } as const;

@@ -1538,8 +1538,12 @@ export class Game {
       return;
     }
     const lx = this.x * C.lateralFollow;
-    outPos.set(lx, C.baseHeight + H * C.heightPerUnit, z + dist);
-    outLook.set(lx * 0.7, H * C.lookHeightFactor, z - C.lookAhead - H * C.lookAheadPerUnit);
+    // tall drawn towers: the eye rises and looks further ahead (blended in past the knee; k <= 15 is the v0.1 framing)
+    const T = FEEL.tower;
+    const blend = Math.min(1, Math.max(0, (this.stack.layers.length - 1 - T.knee) / T.camBlendLayers));
+    const ex = blend * Math.max(0, H - T.camRiseFrom);
+    outPos.set(lx, C.baseHeight + H * C.heightPerUnit + ex * T.camRise, z + dist);
+    outLook.set(lx * 0.7, H * C.lookHeightFactor, z - C.lookAhead - H * C.lookAheadPerUnit - ex * T.camLookFar);
   }
 
   private snapCamera(): void {

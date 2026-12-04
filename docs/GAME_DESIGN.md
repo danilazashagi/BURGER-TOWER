@@ -134,24 +134,26 @@ Measured with the dev fill mix (`debugFill`, h̄ ≈ 0.145):
 
 Up to about k = 15 (2.4 u) nothing changes, so the v0.1 framing and the feel of L1–5 stay. Measured at the 220 cap: scene tris avg 0.75M → 0.38M, finish 0.51M → 0.22M, draw calls max 116 → 96.
 
-**Stability (no popping) [A][I]** (extra rule: up to 3 more hides per landing only to hold the height ceiling; fills only while ≥ 0.5 u under it)
-- Selection is sticky per layer. A layer that leaves the top zone stays shown. The middle is trimmed only when it is over budget by more than 1 and filled only when it is short by more than 1.
-- To trim, hide the shown middle layer with the smallest gap to its shown neighbours. Ties go first to a layer whose kind matches a neighbour (so variety stays visible), then to the lower layer. To fill, reveal the centre of the largest hidden run.
-- At most one hide or reveal per landing, and only on events (landing, loss, transformation). Never on a timer or camera move. Never hide a layer that is flashing, revealing or younger than 0.45 s.
-- Layers above a change slide to their new y over about 0.12 s. Sampling never moves the bottom zone.
+**Stability (no popping) [A][I]** (QA pass 2026-12-04)
+- Selection is sticky per layer. The middle is trimmed only when it is over budget by more than 1 (or above the ceiling) and filled only when it is short by more than 1.
+- **A landing never makes the drawn tower shorter.** It may hide at most 2 layers, and only layers whose combined height is ≤ the layer that just landed. The visual height can therefore sit slightly above the ceiling for a moment.
+- **Hides go deep:** always the lowest eligible middle layer (first in, first out), just above the bottom zone. A layer that leaves the top zone stays shown through the next 6 layers (`recentKeep`) and is never the one hidden by a landing.
+- **Settle trim:** once 0.6 s pass with no landing and nothing in flight, the middle converges to budget (every 0.25 s: 1 + excess/8 hides). It catches over-budget displays such as the Auto Slicer (+6 middle layers) or a synchronous fill. A loss trims at once.
+- Never hide a layer that is flashing, revealing or younger than 0.45 s. Fills reveal at most one layer per event (a loss: as many as needed) and only while ≥ 0.5 u under the ceiling.
+- Layers above a hidden one close the gap with a critically damped slide (`slideTime` 0.08 s, ≈ 95% after 0.38 s). Sampling never moves the bottom zone.
 - After a big loss (knife, press) the selection may be rebuilt at once; the hit-stop and debris mask it.
 - Transformation sweeps run over the shown layers only, so sweepMax stays 0.55 s.
 
-**Camera framing [A][I]** (the v0.1 formula fed with visual pending height capped at 6.8)
-- The camera reads visual pending height (shown + in flight), capped at 6.8 u. It then stops at ≤ 12.2 u back and ≤ 16 u high (portrait ≤ 13.6 back). Today at the cap it is 26 / 29 u back.
-- **Occlusion:** the sightline over the tower top meets the belt **≤ 10 u** ahead of the plate (estimates: 7.0 landscape / 7.8 portrait at 5.5 u; 8.9 / 10.0 at 6.8 u). Today the cap hides the centre lane for about 40 u (3 s). Every hazard is therefore clearly visible from about 85 u down to 10 u, which is ≥ 5 s even at 13.5 u/s. Side lanes are never covered.
-- **Screen space:** the tower top stays at ≤ 50% of the viewport height (estimate: 48% landscape, 50% portrait). The upper half always shows the road ahead.
+**Camera framing [A][I]** (the v0.1 formula fed with visual pending height capped at 6.8, plus a tall-tower lift)
+- The camera reads visual pending height (shown + in flight), capped at 6.8 u. Above 3.0 u the eye rises 1.2 u and the look moves 0.5 u further ahead per unit (`camRise`, `camLookFar`). The lift blends in over the 10 real layers after the knee, so k ≤ 15 framing is bit-identical to v0.1.
+- **Occlusion:** the sightline over the tower top meets the belt **≤ 10 u** ahead of the plate. Measured (QA `sizes`, k = 30–1000): 6.5–8.5 u on desktop and 7–9.5 u on portrait (k = 10: 3 u). Every hazard is clearly visible from about 85 u down to 10 u, which is ≥ 5 s even at 13.5 u/s. Side lanes are never covered.
+- **Screen space:** the tower top stays in the lower half of the viewport: measured 53–55% from the top on desktop and 51–52% on portrait for k ≥ 30. The plate stays above the value pill (bottom ≤ 88.6% on desktop).
 - **Desktop vs portrait:** desktop keeps FOV 52°. Portrait keeps FOV 66° and ×1.12 distance; the full 7.2 u belt must stay in view at the plate.
 - The tall-tower keys (`tallSightAhead`, `tallMaxDistance`, `heroFit*`, `maxZoomHeight`), the fog push-back and the hanging-lamp sight culling were removed (lead decision): with a bounded tower they never trigger.
 
 **Finish hero shot [A][I]**
 - It reads visual height and keeps today's timing: a 1.2 s orbit ease, then the box at about 1.7 s. No added time.
-- Camera: a low 3/4 angle (pitch 17° on short burgers → 9° at the plateau), distance solved from the FOV so plate-to-top-bun fills ≈ 62% of the frame height (width-capped at 72%), centred; 1.2 s eased swing plus a slow drift. The box phase reframes to the open box, the camera tracks the box flight and eases into the v0.1 kiosk view. Measured fill: desktop 66–67% (10/50/1000 layers), portrait 67% (50/1000), 39% at 10 layers (width-limited); the box stays in frame. The top bun closes the burger even at the 220 cap.
+- Camera: a low 3/4 angle (pitch 17° on short burgers → 9° at the plateau), distance solved from the FOV so plate-to-top-bun fills ≈ 62% of the frame height (width-capped at 72%), centred; 1.2 s eased swing plus a slow drift. The box phase reframes to the open box (`boxLidRoom` 2.4 u: the open lid reaches ≈ 2.7 u above the box; at the landing it stays 4–15% below the frame top, measured at k = 10/30/50/220 on desktop and portrait), the camera tracks the box flight and eases into the v0.1 kiosk view. Measured fill: desktop 66–67% (10/50/1000 layers), portrait 67% (50/1000), 39% at 10 layers (width-limited); the box stays in frame. The top bun closes the burger even at the 220 cap.
 - Framing: the whole tower from plate to top bun is in frame with ≥ 10% headroom and fills 55–70% of the viewport height. No HUD element sits over the top bun.
 - The box is sized to the visual tower (≤ about 7.6 u), not the real height. The top-bun drop, finish ripple and confetti stay.
 

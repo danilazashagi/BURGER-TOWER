@@ -66,12 +66,13 @@ export interface Layer {
   vy: number;
   /** Index in the display list (hidden layer: the shown layer below it). */
   di: number;
-  /** Extra space under this shown layer after a layer below it was hidden; slides to 0. */
+  /** Extra space under this shown layer after the shown layer below it was hidden; eases to 0. */
   gap: number;
+  gapV: number;
 }
 
 /** Display list update events: how much the selection may change at once. */
-const Sel = { Land: 0, Loss: 1, Change: 2, Rebuild: 3 } as const;
+const Sel = { Land: 0, Loss: 1, Change: 2, Rebuild: 3, Settle: 4 } as const;
 type SelEvent = (typeof Sel)[keyof typeof Sel];
 /** Fills only happen while the shown stack stays this far under the height ceiling (no hide/reveal churn). */
 const FILL_MARGIN = 0.5;
@@ -155,6 +156,9 @@ export class Stack {
   /** Zone bounds from the last selection: [zLo, zHi) is the sampled middle (bottom zone below, top zone above). */
   private zLo = 1;
   private zHi = 1;
+  /** Seconds since the last landing, and until the next convergence step of the display list. */
+  private sinceLand = 0;
+  private settleT = 0;
   /** Particle density for the current transformation sweep (fewer per layer on huge towers). */
   private fxDensity = 1;
   /** Real height (stack space): gameplay truth. */
@@ -206,7 +210,7 @@ export class Stack {
     l.age = 10; l.flash = 0; l.y = 0; l.h = INGREDIENTS[kind].height;
     l.shownCook = cook; l.shownSpoiled = false; l.shownCharred = false;
     l.fxT = 10; l.fxKind = Fx.None; l.meltT = 10; l.sauceT = 10; l.bbqT = 10;
-    l.shown = true; l.vy = 0; l.di = 0; l.gap = 0;
+    l.shown = true; l.vy = 0; l.di = 0; l.gap = 0; l.gapV = 0;
     return l;
   }
 
@@ -271,7 +275,7 @@ export class Stack {
   }
 
   private show(l: Layer): void {
-    if (!l.shown) { l.shown = true; l.gap = 0; }
+    if (!l.shown) { l.shown = true; l.gap = 0; l.gapV = 0; }
   }
 
   /** Visual effects still playing on the layer: it must not disappear now. */
@@ -282,9 +286,12 @@ export class Stack {
   }
 
   /**
-   * Updates which real layers are drawn. Sticky: layers keep their state unless the shown count is off
-   * target by more than `hysteresis` (one hide or reveal per event; after a loss it converges at once),
-   * or the shown stack is over the height ceiling.
+   * Updates which real layers are drawn. Sticky; changes only on events:
+   * - Land: hides only while over target (count + hysteresis, or the height ceiling), at most landHidesMax, and
+   *   their total height never exceeds the landed layer, so a landing never lowers the visual height.
+   * - Loss: converges at once (hit-stop and debris mask it).
+   * - Change (melt, sauce, slicer): no hides; Settle trims later.
+   * - Settle (from update: nothing in flight, no recent landing): gentle convergence back to the curve.
    */
   private select(ev: SelEvent): void {
     const L = this.layers, n = L.length, T = FEEL.tower;
@@ -301,52 +308,59 @@ export class Stack {
     for (let i = 0; i < n; i++) if (L[i].shown) { if (i > 0) shown++; vh += L[i].h; }
     const target = Math.min(k, Math.max(shownTarget(k), this.zLo - 1 + T.topZone));
     const ceil = this.ceiling();
-    const many = ev === Sel.Loss;
-    let ops = 0;
-    while (shown > target + T.hysteresis && (many || ops < 1)) {
-      const h = this.hideOne();
-      if (h < 0) break;
-      shown--; vh -= h; ops++;
+    const over = () => shown > target + T.hysteresis || vh > ceil + 1e-6;
+    let hides = 0;
+    if (ev === Sel.Land) {
+      let budget = L[n - 1].h + 1e-6;
+      while (hides < T.landHidesMax && over()) {
+        const h = this.hideOne(budget, false);
+        if (h < 0) break;
+        budget -= h; shown--; vh -= h; hides++;
+      }
+    } else if (ev === Sel.Loss || ev === Sel.Settle) {
+      const max = ev === Sel.Loss ? Infinity : 1 + Math.floor(Math.max(0, shown - target - T.hysteresis) / 8);
+      while (hides < max && over()) {
+        const h = this.hideOne(Infinity, true);
+        if (h < 0) break;
+        shown--; vh -= h; hides++;
+      }
     }
-    while (ops === 0 && shown < target - T.hysteresis) {
-      const h = this.revealOne(ceil - FILL_MARGIN - vh);
-      if (h < 0) break;
-      shown++; vh += h;
-      if (!many) break;
-    }
-    for (let c = 0; vh > ceil && (many || c < T.ceilingHidesPerEvent); c++) {
-      const h = this.hideOne();
-      if (h < 0) break;
-      vh -= h;
+    if (hides === 0 && ev !== Sel.Change) {
+      for (let f = 0; shown < target - T.hysteresis && (ev === Sel.Loss || f < 1); f++) {
+        const h = this.revealOne(ceil - FILL_MARGIN - vh);
+        if (h < 0) break;
+        shown++; vh += h;
+      }
     }
     this.layoutVisual();
   }
 
   /**
-   * Hides the shown middle layer with the smallest span between its shown neighbours (ties: a layer whose
-   * kind matches a neighbour, then the lower one). The layers above slide down. Returns its height or -1.
+   * Hides the lowest shown middle layer no taller than `maxH` that is not busy (the oldest sampled layer, right
+   * above the bottom zone, well below where the player looks). The `recentKeep` layers under the top zone are only
+   * taken by Settle/Loss when nothing else fits (never on a landing). The middle therefore keeps the most recent layers, in order (no reshuffling).
+   * The layers above it keep their place and ease down. Returns its height or -1.
    */
-  private hideOne(): number {
-    const L = this.layers, lo = this.zLo, hi = this.zHi;
-    let best = -1, bestNext = -1, bestScore = Infinity;
-    let p2 = -1, p1 = lo - 1; // the last two shown indices (L[lo - 1] is the bun or in the bottom zone)
-    for (let i = lo; i <= hi && i < L.length; i++) {
-      if (!L[i].shown) continue;
-      if (p1 >= lo && p2 >= 0) {
-        const c = L[p1];
-        if (!this.busy(c)) {
-          const match = L[p2].kind === c.kind || L[i].kind === c.kind;
-          const score = (i - p2) * 2 + (match ? 0 : 1);
-          if (score < bestScore) { bestScore = score; best = p1; bestNext = i; }
-        }
+  private hideOne(maxH: number, allowRecent: boolean): number {
+    const L = this.layers, T = FEEL.tower, lo = this.zLo, hi = this.zHi;
+    const keepFrom = Math.max(lo, hi - T.recentKeep);
+    let best = -1, bestNext = -1;
+    for (let pass = 0; pass < (allowRecent ? 2 : 1) && best < 0; pass++) {
+      const end = pass === 0 ? keepFrom : hi;
+      for (let i = lo; i < end; i++) {
+        const c = L[i];
+        if (c.shown && c.h <= maxH && !this.busy(c)) { best = i; break; }
       }
-      p2 = p1; p1 = i;
     }
+    if (best < 0) return -1;
+    for (let i = best + 1; i < L.length; i++) if (L[i].shown) { bestNext = i; break; }
     if (best < 0) return -1;
     const l = L[best];
     l.shown = false;
+    // the layers above keep their place and close the space with a critically damped ease (no jump)
     L[bestNext].gap += l.h + l.gap;
-    l.gap = 0;
+    L[bestNext].gapV += l.gapV;
+    l.gap = 0; l.gapV = 0;
     return l.h;
   }
 
@@ -367,7 +381,7 @@ export class Stack {
   /** Fresh even sample of the middle (dev fills, resets); shrinks the sample to fit the height ceiling. */
   private sampleEven(): void {
     const L = this.layers, n = L.length;
-    for (const l of L) { l.shown = false; l.gap = 0; }
+    for (const l of L) { l.shown = false; l.gap = 0; l.gapV = 0; }
     this.forceZones();
     const lo = this.zLo, len = this.zHi - lo;
     let forced = 0, fh = 0;
@@ -799,6 +813,7 @@ export class Stack {
           // a new landing restarts the ripple; keep the stronger of the two if one is still ringing
           this.landAmp = this.landT < 0.15 ? Math.max(this.landAmp, amp) : amp;
           this.landT = 0;
+          this.sinceLand = 0;
           landed.push(l);
           this.onLand?.(l, this.layers.length - 1);
         }
@@ -867,9 +882,22 @@ export class Stack {
         if (prev < 0 && l.bbqT >= 0) this.revealSpread(l, i, '#5a2412', '#c0683a');
       }
     }
-    // display list: layers above a just-hidden layer slide down into place
-    const slide = Math.exp((-3 * dt) / FEEL.tower.slideTime);
-    for (const l of this.disp) if (l.gap !== 0) { l.gap *= slide; if (l.gap < 1e-4) l.gap = 0; }
+    // display list: the tower above a just-hidden layer sinks into place (gentle, no snap)
+    const T = FEEL.tower;
+    for (const l of this.disp) {
+      if (l.gap === 0 && l.gapV === 0) continue;
+      const w = 1 / T.slideTime; // critically damped: starts at rest, ~95% closed after 4.7·slideTime
+      l.gapV += (-l.gap * w * w - 2 * w * l.gapV) * dt;
+      l.gap += l.gapV * dt;
+      if (l.gap < 1e-4) { l.gap = 0; l.gapV = 0; }
+    }
+    // display list convergence: once nothing is in flight and no landing happened for a moment
+    this.sinceLand += dt;
+    this.settleT -= dt;
+    if (this.settleT <= 0) {
+      this.settleT = T.settleInterval;
+      if (!this.frozen && this.flyers.length === 0 && this.sinceLand >= T.settleDelay && this.layers.length - 1 > T.knee) this.select(Sel.Settle);
+    }
     // debris
     const B = FEEL.debris.bounce;
     for (let i = this.debris.length - 1; i >= 0; i--) {

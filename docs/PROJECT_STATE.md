@@ -14,6 +14,7 @@ _Updated: 2026-12-04_
   - passive and offline income
   - economy balance pass, UI/UX overhaul
   - performance pass and QA bug fixes
+- **Visual stack & camera** (user request 2026-12-04) is implemented: the drawn tower plateaus at about 37 layers / 6 u (≈ 3.5 bun Ø) whatever the real count; the camera is bounded; the finish has a separate hero shot. Gameplay, economy and recipes still use the real stack. Spec: GAME_DESIGN "Visual stack & camera".
 - Specs: GAME_DESIGN (content, economy), ARCHITECTURE (code, perf numbers), ART_DIRECTION (art, assets, licenses), AUDIO_LICENSES.
 - `main` holds only the initial commit.
 
@@ -25,10 +26,13 @@ _Updated: 2026-12-04_
   - 100 levels plus endless replace the v0.1 loop
   - kitchen payout multiplier
   - Burger Value max raised to 25
+- 2026-12-04: visual stack requested by the user (full height for 15 layers, plateau by about 50, 3–4 bun Ø, real stack drives gameplay).
 - CrazyGames SDK and ads are **not** connected; they wait for an explicit request.
 - No publishing without the user's approval. Commit to `prototype` only.
 
 ## Needs the user's decision
+- **220-layer gameplay cap** was kept. Raising it would change payouts and economy. 500/1000 layers are tested through a dev hook only.
+- **Finish top bun on capped burgers:** the closing bun now ignores the cap, so a capped burger is always closed. It adds the small bun value only on capped runs; all 330 sim payouts are unchanged.
 - **Food texture resolution:** the shared food atlas now holds 33 variants. Tiles went from 512 to 341 px, which is not visible at gameplay distance. A second atlas would restore 512 px at about +20 MB GPU.
 - **Optional perf ideas that would cost visual quality:** not applied; listed by the performance pass.
   - Shadow-pass LOD for stack layers.
@@ -55,13 +59,21 @@ _Updated: 2026-12-04_
   - cross-origin iframe, no external requests in the prod build
 - Perf probe (`tools/perf.mjs`): CPU-submit 1.4–2.5 ms/frame, ≤ 154 draw calls. No shader compiles mid-run. Geometry stays flat over 40 level loads (details in ARCHITECTURE).
 - Visual review by screenshots: desktop 1280×720 and mobile 375×812 (emulated), all kitchens, Empire, all UI screens, and the tall-tower case (220 layers).
+- Visual stack (2026-12-04), stacks of 10/30/50/100/220/500/1000 at 1280×720 and 375×812:
+  - All 330 sim payouts are identical before and after; L1–5 framing at k ≤ 15 is unchanged.
+  - Knife, laser and press remove the exact real counts. Layers are never scaled.
+  - Filmstrips (×2 patties at k = 50, mega dispenser at k = 70): the drawn tower never drops on a landing.
+  - Road hidden behind the tower is ≤ 8.5 u (desktop) / ≤ 9.5 u (mobile). The hero shot fills 63–67% of the frame; the box lid stays in frame.
+  - 1000 layers: 1.7 ms/frame CPU-submit. At the 220 cap, max tris drop from 0.83M to 0.51M.
+  - Comparison sheets: `screenshots/stack_sizes_*.png`, `stack_before_after.png` (gitignored).
 
 ## Not tested yet
 - Real devices: FPS, control feel, touch, iOS Safari, Firefox.
 - Audio by ear.
 - The real CrazyGames QA tool.
 - Throttled-network load: Slow 4G is about 15 s to interactive in the emulator.
-- Real-time camera feel while the tower grows past about 20 units.
+- Real-time feel of the tower plateau and camera (growth feeling past k ≈ 50, the brief overshoot above 6.2 u, the settle trim).
+- Box-lid framing at k = 500/1000.
 
 ## Known issues / tech debt
 - Some station signs and tips still use emoji. HUD pills and recipe chips look small at 1920×1080. Upgrade pips are thin.
@@ -80,5 +92,6 @@ _Updated: 2026-12-04_
 4. CrazyGames SDK v3 + ads, on request. Then a QA pass with the CrazyGames QA tool before any submission.
 
 ## Recent changes
+- 2026-12-04: visual stack + bounded camera + finish hero shot (`085f713`, `cf56fa5`, QA fixes after `122236f`).
 - `04b7782` v0.1 → `9a5e3aa` studio setup.
 - v0.2 work on `prototype`, in this order: design spec, audio, game feel, models, content, meta, balance, empire models, ingredients, UI, Empire scene, kitchens, then the performance pass (`bbf64be`) and QA fixes.

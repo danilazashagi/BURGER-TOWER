@@ -80,10 +80,20 @@ export const FEEL = {
     maxVisualHeight: 6.2,  // ceiling of the shown stack while running (+ the top bun at the finish, ~6.8)
     hysteresis: 1,         // trim/fill only when the shown count is off target by more than this
     protectAge: 0.45,      // never hide a layer younger than this (or one that is flashing / revealing)
-    slideTime: 0.12,       // layers above a hidden layer slide down over about this long
-    ceilingHidesPerEvent: 3, // extra hides allowed per landing to hold the height ceiling (thick bursts)
+    recentKeep: 6,         // the layers just under the top zone stay shown too (a layer leaving the top zone lingers)
+    slideTime: 0.08,       // critically damped close of the space a hidden layer leaves (≈ 95% after 0.38 s)
+    landHidesMax: 2,       // hides per landing; their total height never exceeds the landed layer (Hv never drops)
+    settleDelay: 0.6,      // s after the last landing (and no items in flight) before the display converges
+    settleInterval: 0.25,  // s between convergence steps (1 hide or reveal, +1 per 8 layers of excess)
     debrisMaxPerHit: 16,   // debris pieces per loss (evenly picked from the shown removed layers)
     camMaxHeight: 6.8,     // the run camera follows the visual pending height up to this
+    // Run camera above camRiseFrom (blended in over camBlendLayers layers past the knee, so k <= 15 is untouched):
+    // extra eye height and look-ahead per unit, so the tower top stays in the lower half of the screen and the
+    // sightline over it meets the belt < 10 u ahead.
+    camRiseFrom: 3.0,
+    camRise: 1.2,
+    camLookFar: 0.5,
+    camBlendLayers: 10,
   },
   /**
    * Finish hero shot: a low 3/4 orbit framed on the drawn tower (plate to top bun, Hf = visual height + the
@@ -106,7 +116,7 @@ export const FEEL = {
     lookFrac: 0.52,        // look-at height as a fraction of the subject height (the pitch shifts the frame; ≈ centred)
     boxFill: 0.54,         // subject height / frame height while the open box is framed (box + lid room)
     boxBlendTime: 0.35,    // s after the box appears to blend the framing from the tower to the open box
-    boxLidRoom: 0.9,       // framed height above the box for the open lid
+    boxLidRoom: 2.4,       // framed height above the box for the open lid (it reaches ≈ 2.7 u above the box at landing)
     boxSilhouette: 1.55,   // the square box seen at the orbit angle (≈ 1.37× its width) plus near-side perspective
     flightPrepStart: 0.5,  // s after the box appears: while the lid shuts the frame opens up to the flight arc...
     flightPrepTime: 0.35,

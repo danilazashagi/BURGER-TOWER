@@ -7,6 +7,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { VARIANTS, type Variant } from '../config/ingredients';
+import { loadDecor } from './DecorModels';
+import { loadStationModels } from './StationModels';
+import { loadHazardModels } from './HazardModels';
 
 export interface FoodAssets {
   geometries: Record<Variant, THREE.BufferGeometry>;
@@ -71,7 +74,8 @@ export async function loadAssets(onProgress?: (fraction: number) => void): Promi
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('procedural')) return;
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const base = import.meta.env.BASE_URL;
-  const food = await Promise.allSettled([loadFood(loader, `${base}models/food.glb`, (f) => onProgress?.(f))]).then((r) => r[0]);
+  // the Classic kitchen decor + conveyor (decor_classic.glb) is part of the boot load; it never throws (null = procedural)
+  const [food] = await Promise.allSettled([loadFood(loader, `${base}models/food.glb`, (f) => onProgress?.(f)), loadDecor('classic'), loadStationModels(loader), loadHazardModels(loader)]);
   if (food.status === 'fulfilled') Assets.food = food.value;
   else console.warn('Food models failed to load, using procedural fallback:', food.reason);
 }
@@ -116,4 +120,24 @@ export function loadFinishAssets(): Promise<{ finish: GltfLite | null; people: G
     });
   finishPromise = Promise.all([one('finish.glb'), one('people.glb')]).then(([finish, people]) => ({ finish, people }));
   return finishPromise;
+}
+
+// ---------------------------------------------------------------- optional, lazy: town.glb + player.glb
+// Burger Town map and the player character (contract: docs/ARCHITECTURE.md "Burger Town"). Prefetched after the
+// first results screen; a missing file => null (the town uses empire.glb stages scaled up, people.glb customer_a
+// as a stand-in player, and procedural placeholders). Each file resolves independently.
+let townPromise: Promise<{ town: GltfLite | null; player: GltfLite | null }> | null = null;
+
+export function loadTownAssets(): Promise<{ town: GltfLite | null; player: GltfLite | null }> {
+  if (townPromise) return townPromise;
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('procedural')) return (townPromise = Promise.resolve({ town: null, player: null }));
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const one = (file: string): Promise<GltfLite | null> => loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`)
+    .then((g) => ({ scene: g.scene as THREE.Object3D, animations: g.animations }))
+    .catch((e: unknown) => {
+      console.info(`${file} not available, Burger Town uses placeholders:`, e instanceof Error ? e.message : e);
+      return null;
+    });
+  townPromise = Promise.all([one('town.glb'), one('player.glb')]).then(([town, player]) => ({ town, player }));
+  return townPromise;
 }

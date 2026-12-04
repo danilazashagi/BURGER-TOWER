@@ -21,7 +21,7 @@ const to = Number(opt('--to', '110'));
 const modes = opt('--modes', 'bot,idle').split(',');
 const url = opt('--url', 'http://localhost:5173/');
 // L1-5 bot reference payouts (2026-12-04: pickup density 0.7 + payout compensation; v0.1 was 475/716/676/441/1129)
-const REF = [451, 698, 588, 526, 1115];
+const REF = [451, 702, 601, 662, 1353];
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await (await browser.newContext({ viewport: { width: 640, height: 360 } })).newPage();

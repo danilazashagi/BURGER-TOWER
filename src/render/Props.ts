@@ -108,8 +108,9 @@ export class Props {
     return this.core.hotplate(w, len);
   }
 
-  press(w: number): PropHandles {
-    return this.core.press(w);
+  /** `side` = belt edge the press sits flush to (-1 / 1): a cantilever frame with only the outer post. */
+  press(w: number, side = 0): PropHandles {
+    return this.core.press(w, side);
   }
 
   spoiledMarker(): PropHandles {

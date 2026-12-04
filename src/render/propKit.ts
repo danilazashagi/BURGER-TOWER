@@ -222,6 +222,11 @@ export function arch(out: PropHandles, g: THREE.Group, mats: Materials, w: numbe
 
 /** Warning sign on a short post (hazards). Returns the sign mesh; post goes into the kit. */
 export function warnPost(k: Kit, x: number, z: number, h = 1.5): void {
+  // bevelled foot plate with bolts, post with a base collar and a hazard band, sign bracket on top
   k.rbox(0.5, 0.1, 0.5, 0.04, x, 0, z, { c: '#2b2f37', ...F.steel });
+  for (const [bx, bz] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]]) k.bolt(x + bx, 0.1, z + bz, 0.035, { c: '#c9d3de', ...F.steel }, 0);
+  k.cyl(0.1, 0.11, 0.12, x, 0.1, z - 0.04, { c: '#3a404b', ...F.steel }, 10);
   k.cyl(0.06, 0.06, h, x, 0.1, z - 0.04, { c: '#c9d3de', ...F.steel }, 8);
+  for (let i = 0; i < 4; i++) k.cyl(0.068, 0.068, 0.09, x, 0.42 + i * 0.09, z - 0.04, { c: i & 1 ? '#24262b' : '#ffcc1a', ...F.paint, ao: 0 }, 8);
+  k.rbox(0.34, 0.2, 0.05, 0.02, x, 0.1 + h - 0.22, z - 0.07, { c: '#3a404b', ...F.steel, ao: 0 });
 }

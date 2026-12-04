@@ -11,12 +11,17 @@ import { canvasTexture } from './geo';
 import type { Materials } from './Materials';
 import type { PropHandles } from './Props';
 import { addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
+import { glbStation } from './StationModels';
+import { HZ, HazardModels, LASER_SIGN_DY, hzAdd, hzClawGantry, hzUnit } from './HazardModels';
 
 export interface KitchenHandles extends PropHandles {
   /** Named animated parts (see World.updateKitchenProps). */
   parts: Record<string, THREE.Object3D>;
   /** Per-instance materials whose opacity/colour animates. */
   fx: Record<string, THREE.MeshBasicMaterial>;
+  /** Spatula: hinge-to-tip arm length and its blade part (see spatula()). */
+  armLength?: number;
+  bladeLength?: number;
 }
 
 const PI = Math.PI;
@@ -97,6 +102,8 @@ export class PropsKitchen {
 
   // ---------------------------------------------------------------- stations
   station(type: StationType, w: number, len: number, opt: { kind?: string; n?: number } = {}): KitchenHandles {
+    const glb = glbStation(type, w, len, opt, { coal: this.grillMat }); // stations.glb
+    if (glb) return glb;
     const g = new THREE.Group();
     const out = this.handles(g);
     const m = this.mats;
@@ -266,44 +273,80 @@ export class PropsKitchen {
   }
 
   // ---------------------------------------------------------------- hazards
-  /** Overhead pivot + pendulum spatula; blade height and rod length are set by World each frame. */
-  spatula(): KitchenHandles {
+  /**
+   * Barrier spatula (2026-12-04): a long-handled kitchen spatula hinged on a hazard-striped post just outside
+   * one belt edge; the hinge axis runs along the track (z), so the arm swings in the x-y plane.
+   *
+   * Handle contract (World.updateKitchenHazard drives it; a Blender GLB may replace the placeholder if it keeps
+   * this contract — `public/models/hazards.glb`, node `hz_spatula` with child empties `hz_spatula_pivot` and
+   * `hz_spatula_tip`):
+   * - The group origin is on the belt-top plane (y = 0) at the hinge x (World places it at x = side * hingeX).
+   * - The model is built for side -1 (post on the left, arm pointing +x toward the belt when down). Right-side
+   *   instances mirror the `mount` child with scale.x = -1, so the model must carry no text.
+   * - `parts.pivot`: Object3D at the hinge (local (0, KH.spatula.hingeY, 0)). World animates only rotation.z:
+   *   0 = arm flat over its half of the belt (the blade lies just above the belt), PI/2 = straight up; raised is
+   *   ~1.78 (up and slightly back), the wind-up ~2.12.
+   * - `parts.blade`: the blade group (child of the pivot, origin on the handle axis where the blade starts);
+   *   World scales it for the impact squash. The blade is a flat slotted turner lying in the swing plane, so
+   *   its face looks at the gameplay camera in every pose; its bottom edge is ~0.08 above the belt when flat.
+   * - `armLength`: hinge to blade tip along the arm (= hingeX + tipPastCentre, so the tip stops 0.2 past the
+   *   centre line); `bladeLength`: the blade part of it. The hit depth along the track is KH.spatula.depth.
+   */
+  spatula(side: -1 | 1): KitchenHandles {
     const g = new THREE.Group();
     const out = this.handles(g);
     const m = this.mats;
-    const H = 6.4;
-    gantry(out, g, m, H, 'spatula', (k) => {
-      k.rbox(POST_X * 2 + 0.8, 0.55, 0.7, 0.18, 0, H - 0.28, 0, { c: '#3a404b', ...F.paint }, 0, 0, 0, 2);
-      k.box(POST_X * 2 + 0.82, 0.16, 0.72, 0, H - 0.05, 0, { c: stripes(0.5), ...F.paint, ao: 0 });
-      k.cyl(0.42, 0.42, 0.9, 0, H - 0.1, -0.45, { c: '#e5322b', ...F.gloss }, 18, PI / 2);
-      k.cyl(0.2, 0.2, 0.95, 0, H - 0.1, -0.48, { c: CHROME, ...F.chrome, ao: 0 }, 12, PI / 2);
-      for (const s of [-1, 1]) k.sphere(0.13, s * 1.2, H + 0.05, 0.36, { c: '#ff3b30', glow: true }, 1, 1, 1, 8, 6);
-    });
-    out.parts.pivot = out.lift!;
-    // pendulum (positioned at the pivot by World; rod scaled to length)
-    const pend = new THREE.Group();
-    const rod = unitMesh(pend, m, 'spatRod', (k) => {
-      k.cyl(0.13, 0.13, 1, 0, -0.5, 0, { c: '#e5322b', ...F.gloss, ao: 0 }, 12);
-    });
-    rod.position.y = -0.5;
-    const blade = new THREE.Group();
-    const bw = KH.spatula.bladeHalf * 2;
-    addKit(blade, m, kitGeo('spatBlade', (k) => {
-      // offset neck + wide slotted turner blade, red grip collar
-      k.rbox(0.26, 0.5, 0.2, 0.08, 0, 0.42, 0, { c: '#e5322b', ...F.gloss });
-      k.box(0.16, 0.36, 0.08, 0, 0.12, 0, { c: '#c9d3de', ...F.chrome, ao: 0 });
-      k.rbox(bw, 1.05, 0.1, 0.12, 0, -0.95, 0, { c: (_x, _y, _z, _nx, _ny, nz) => (Math.abs(nz) > 0.5 ? '#f2f6fa' : '#a9b4c1'), ...F.chrome, ao: 0.1 }, 0, 0, 0, 2);
-      for (let i = -2; i <= 2; i++) k.rbox(0.12, 0.62, 0.12, 0.05, i * 0.26, -0.8, 0, { c: '#30343b', r: 0.6, ao: 0 });
-      k.box(bw + 0.02, 0.06, 0.12, 0, -0.95, 0, { c: '#ff3b30', glow: true });
+    const SP = KH.spatula;
+    const HY = SP.hingeY;
+    const L = SP.hingeX + SP.tipPastCentre;
+    const BL = 1.7; // blade length along the arm
+    const BH = 1.1, BT = 0.08; // blade height (swing plane) and thickness (z)
+    const B0 = -(HY - 0.08); // blade bottom edge below the handle axis (just above the belt when flat)
+    const RED = '#e5322b';
+    const mount = new THREE.Group();
+    mount.scale.x = side < 0 ? 1 : -1;
+    g.add(mount);
+    // post (behind the arm plane), hinge housing and axle; a red beacon on top
+    if (!hzAdd(mount, HZ.spatulaPost())) addKit(mount, m, kitGeo('spatPost', (k) => { // hazards.glb
+      k.rbox(1.1, 0.16, 1.1, 0.05, 0, 0, -0.55, { c: DARK, ...F.steel });
+      k.rbox(0.52, HY + 0.42, 0.52, 0.1, 0, 0.16, -0.55, { c: stripes(0.4), ...F.paint });
+      k.rbox(0.62, 0.12, 0.62, 0.04, 0, HY + 0.58, -0.55, { c: CHROME, ...F.chrome, ao: 0 });
+      k.rbox(0.78, 0.78, 0.5, 0.14, 0, HY - 0.39, -0.32, { c: '#3a404b', ...F.paint });
+      k.bar(0.11, 0.78, 0, HY, -0.12, { c: CHROME, ...F.chrome, ao: 0 }, 'z', 12);
+      k.sphere(0.15, 0, HY + 0.82, -0.55, { c: '#ff3b30', glow: true }, 1, 1, 1, 10, 8);
     }));
-    pend.add(blade);
-    g.add(pend);
-    out.lift!.userData.follow = [pend];
-    out.parts.pend = pend; out.parts.rod = rod; out.parts.blade = blade;
-    // no belt markings: the swinging blade casts the real sun shadow
-    const sg = signMesh(signTex('SPATULA!', '!', '#e5322b', { style: 'warn' }), 2.4, 1.2);
-    sg.position.set(POST_X, 3.4, 0.36);
-    g.add(sg);
+    const pivot = new THREE.Group();
+    pivot.position.set(0, HY, 0);
+    const rig = HZ.spatulaRig(); // hazards.glb: pivot / blade / tip from the model (same contract)
+    if (rig) pivot.position.copy(rig.pivot);
+    mount.add(pivot);
+    // arm: striped counterweight behind the hinge, hub, long red handle with a black grip and a chrome ferrule
+    const h1 = L - BL - 0.12;
+    if (!hzAdd(pivot, HZ.spatulaArm())) addKit(pivot, m, kitGeo('spatArm', (k) => {
+      k.rbox(0.8, 0.6, 0.52, 0.12, -0.64, -0.3, 0, { c: (x) => ((Math.floor((x + 10) / 0.22) & 1) ? '#24262b' : '#ffcc1a'), ...F.paint });
+      k.cyl(0.28, 0.28, 0.44, 0, 0, -0.22, { c: DARK, ...F.steel }, 16, PI / 2);
+      k.cyl(0.13, 0.13, 0.48, 0, 0, -0.24, { c: CHROME, ...F.chrome, ao: 0 }, 12, PI / 2);
+      k.bar(0.14, h1 - 0.25, (0.25 + h1) / 2, 0, 0, { c: RED, ...F.gloss, ao: 0 }, 'x', 14);
+      for (let i = 0; i < 4; i++) k.bar(0.155, 0.08, 0.5 + i * 0.17, 0, 0, { c: '#24262b', ...F.rubber, ao: 0 }, 'x', 14);
+      k.bar(0.16, 0.34, h1 - 0.1, 0, 0, { c: CHROME, ...F.chrome, ao: 0 }, 'x', 14);
+    }));
+    // blade: a big slotted stainless turner in the swing plane (its face looks at the camera in every pose),
+    // bottom edge just above the belt when the arm is flat, red safety edge on the tip
+    const blade = new THREE.Group();
+    blade.position.set(L - BL, 0, 0);
+    if (rig) blade.position.copy(rig.blade);
+    if (!hzAdd(blade, HZ.spatulaBlade())) addKit(blade, m, kitGeo('spatBladeBarrier', (k) => {
+      k.rbox(BL, BH, BT, 0.07, BL / 2, B0, 0, { c: (_x, y) => (y > B0 + BH - 0.12 ? '#dfe5ec' : '#eef2f6'), ...F.chrome, ao: 0.12 }, 0, 0, 0, 2);
+      for (let i = 0; i < 4; i++) k.rbox(0.11, BH * 0.56, BT + 0.012, 0.04, 0.42 + i * 0.3, B0 + BH * 0.2, 0, { c: '#30343b', r: 0.6, ao: 0 });
+      k.rbox(0.5, 0.36, BT + 0.08, 0.05, 0.12, -0.2, 0, { c: STEEL, ...F.chrome, ao: 0 }); // rivet plate on the tang
+      for (const x of [0, 0.24]) k.bolt(x, -0.02, (BT + 0.08) / 2, 0.05, { c: DARK, ...F.steel });
+      k.box(0.08, BH - 0.1, BT + 0.02, BL - 0.05, B0 + 0.05, 0, { c: '#ff3b30', glow: true });
+    }));
+    pivot.add(blade);
+    out.parts.mount = mount; out.parts.pivot = pivot; out.parts.blade = blade;
+    out.armLength = L; out.bladeLength = BL;
+    if (rig) { out.armLength = rig.armLength; out.bladeLength = rig.bladeLength; }
+    // no belt markings or sign on the belt: the arm and its real sun shadow carry the read
     return out;
   }
 
@@ -313,8 +356,9 @@ export class PropsKitchen {
     const out = this.handles(g);
     const m = this.mats;
     const sides = side === 0 ? [-1, 1] : [side];
+    const glb = hzAdd(g, HZ.handsStatic(sides)); // hazards.glb: counters + sign board
     for (const s of sides) {
-      addKit(g, m, kitGeo(`handsCounter|${s}`, (k) => {
+      if (!glb) addKit(g, m, kitGeo(`handsCounter|${s}`, (k) => {
         const x = s * 4.85;
         k.rbox(1.5, 1.4, 2.6, 0.12, x, -0.45, 0, { c: '#14b8a6', ...F.gloss });
         k.box(1.56, 0.3, 2.66, x, -0.45, 0, { c: '#e21e3c', ...F.gloss, ao: 0 });
@@ -328,12 +372,12 @@ export class PropsKitchen {
       }));
       // arm: sleeve (cherry) + glove; World sets reach (x) and height
       const arm = new THREE.Group();
-      const sleeve = unitMesh(arm, m, 'handSleeve', (k) => {
+      const sleeve = (glb && hzUnit(arm, 'hz_hands_sleeve')) || unitMesh(arm, m, 'handSleeve', (k) => {
         k.cyl(0.26, 0.26, 1, 0, -0.5, 0, { c: '#e21e3c', ...F.gloss, ao: 0 }, 14);
       });
       sleeve.rotation.z = PI / 2;
       const hand = new THREE.Group();
-      addKit(hand, m, kitGeo(`glove|${s}`, (k) => glove(k, s)));
+      if (!hzAdd(hand, HZ.glove(s))) addKit(hand, m, kitGeo(`glove|${s}`, (k) => glove(k, s)));
       arm.add(hand);
       g.add(arm);
       out.parts[`arm${s}`] = arm;
@@ -355,7 +399,7 @@ export class PropsKitchen {
     const rows = Math.max(1, Math.round(len / 1.5));
     const spots: Array<[number, number]> = [];
     for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) spots.push([(c - (cols - 1) / 2) * (w / cols), -(r + 0.5) * (len / rows)]);
-    addKit(g, m, kitGeo(`flambe|${w}|${len}`, (k) => {
+    if (!hzAdd(g, HZ.flambe(w, len, spots), false)) addKit(g, m, kitGeo(`flambe|${w}|${len}`, (k) => { // hazards.glb
       k.rbox(w, 0.1, len, 0.04, 0, 0, -len / 2, { c: '#1c1d21', ...F.steel });
       for (const [x, zz] of spots) {
         k.torus(0.44, 0.09, x, 0.12, zz, { c: '#c8743a', ...F.brass }, PI / 2, 0, 0, 24, 8);
@@ -400,14 +444,14 @@ export class PropsKitchen {
     const out = this.handles(g);
     const m = this.mats;
     const H = 6.6;
-    const top = gantry(out, g, m, H, 'claw', (k) => {
+    const top = hzClawGantry(out, g, H) ?? gantry(out, g, m, H, 'claw', (k) => { // hazards.glb
       k.rbox(POST_X * 2 + 0.9, 0.62, 0.8, 0.14, 0, H - 0.3, 0, { c: stripes(0.55), ...F.paint }, 0, 0, 0, 2);
       for (const s of [-1, 1]) k.bar(0.06, POST_X * 2, 0, H - 0.36, s * 0.42, { c: CHROME, ...F.chrome, ao: 0 }, 'x', 8);
       for (const s of [-1, 1]) k.rbox(0.5, 0.9, 0.9, 0.12, s * POST_X, H - 0.45, 0, { c: '#ff6d00', ...F.gloss });
     });
     const carriage = new THREE.Group();
     carriage.position.y = H - 0.5;
-    addKit(carriage, m, kitGeo('clawCarriage', (k) => {
+    if (!hzAdd(carriage, HZ.clawCarriage())) addKit(carriage, m, kitGeo('clawCarriage', (k) => {
       k.rbox(1.2, 0.62, 1.1, 0.18, 0, -0.35, 0, { c: '#ff6d00', ...F.gloss }, 0, 0, 0, 2);
       k.cyl(0.26, 0.26, 0.5, 0, 0.2, -0.35, { c: '#3a404b', ...F.steel }, 12, PI / 2);
       for (const s of [-1, 1]) k.cyl(0.14, 0.14, 0.12, s * 0.4, 0.15, 0.56, { c: '#24262b', ...F.paint, ao: 0 }, 10, PI / 2);
@@ -415,19 +459,19 @@ export class PropsKitchen {
     }));
     top.add(carriage);
     out.parts.carriage = carriage;
-    const rod = unitMesh(g, m, 'clawRod', (k) => {
+    const rod = hzUnit(g, 'hz_claw_rod') ?? unitMesh(g, m, 'clawRod', (k) => {
       k.cyl(0.11, 0.11, 1, 0, -0.5, 0, { c: CHROME, ...F.chrome, ao: 0 }, 12);
     });
     out.parts.rod = rod;
     const head = new THREE.Group();
-    addKit(head, m, kitGeo('clawHead', (k) => {
+    if (!hzAdd(head, HZ.clawHead())) addKit(head, m, kitGeo('clawHead', (k) => {
       k.cyl(0.5, 0.36, 0.5, 0, -0.15, 0, { c: '#ff6d00', ...F.gloss }, 18);
       k.cyl(0.52, 0.52, 0.1, 0, 0.3, 0, { c: '#24262b', ...F.paint, ao: 0 }, 18);
       k.sphere(0.2, 0, -0.28, 0, { c: '#3a404b', ...F.steel }, 1, 1, 1, 10, 6);
       k.sphere(0.08, 0, -0.1, 0.48, { c: '#ff3b30', glow: true }, 1, 1, 1, 6, 4);
     }));
     const fingers = new THREE.Group();
-    addKit(fingers, m, kitGeo('clawFingers', (k) => {
+    if (!hzAdd(fingers, HZ.clawFingers())) addKit(fingers, m, kitGeo('clawFingers', (k) => {
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * PI * 2;
         const c = Math.cos(a), s = Math.sin(a);
@@ -453,7 +497,7 @@ export class PropsKitchen {
     const out = this.handles(g);
     const m = this.mats;
     const half = w / 2 + 0.25;
-    addKit(g, m, kitGeo(`laser|${w}|${h}`, (k) => {
+    if (!hzAdd(g, HZ.laser(w, h))) addKit(g, m, kitGeo(`laser|${w}|${h}`, (k) => { // hazards.glb
       for (const s of [-1, 1]) {
         const x = s * half;
         k.rbox(0.8, 0.14, 0.8, 0.06, x, 0, 0, { c: '#eef3fb', ...F.gloss });
@@ -484,7 +528,7 @@ export class PropsKitchen {
     out.parts.dots = dots; out.parts.dots2 = dots2;
     out.fx.dots = dotMat;
     const sg = signMesh(signTex('LASER', '⚡', '#8e24aa', { style: 'warn' }), 2.1, 1.05);
-    sg.position.set(half, h + 1.65, 0);
+    sg.position.set(half, h + (HazardModels.ready ? LASER_SIGN_DY : 1.65), 0);
     g.add(sg);
     return out;
   }

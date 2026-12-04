@@ -17,8 +17,10 @@ export type LaneHazard = 'knife' | 'hotplate' | 'press' | 'spoiled' | 'flambe' |
 /**
  * Timed hazards (hands, flambe, laser): cycle position u = frac(time / period + phase);
  * dangerous while u * period < on, telegraphed during the last telegraph seconds before that.
- * Moving hazards: spatula x = x + amp * sin(2pi (time / period + phase));
- * claw x = triangle wave over [-range, range] at `speed`, `dir` flips it (mirroring).
+ * Spatula (barrier arm, 2026-12-04): hinged at x = side * KH.spatula.hingeX, slams down over its side of the belt
+ * on the same timed cycle (on = slam + hold); `side` flips on mirroring.
+ * Press: always flush to one belt edge (x = ±(belt half width - w/2)), never centred.
+ * Moving hazards: claw x = triangle wave over [-range, range] at `speed`, `dir` flips it (mirroring).
  */
 export type EntitySpec =
   | { t: 'pickup'; kind: Kind; x: number; d: number; cook?: CookState }
@@ -28,7 +30,7 @@ export type EntitySpec =
   | { t: 'hotplate'; x: number; d: number; w: number; len: number }
   | { t: 'spoiled'; x: number; d: number }
   | { t: 'press'; x: number; d: number; w: number; phase: number }
-  | { t: 'spatula'; x: number; d: number; amp: number; period: number; phase: number }
+  | { t: 'spatula'; x: number; d: number; side: -1 | 1; period: number; on: number; phase: number }
   | { t: 'hands'; x: number; d: number; side: -1 | 0 | 1; period: number; on: number; phase: number }
   | { t: 'flambe'; x: number; d: number; w: number; len: number; period: number; on: number; phase: number }
   | { t: 'claw'; x: number; d: number; range: number; speed: number; phase: number; dir: 1 | -1 }
@@ -77,6 +79,19 @@ export interface SegParams {
 const PAD = 5; // breathing room after each segment
 const LANE = 1.9; // x of left/right lanes
 const FULL = 7.2;
+const HALF = BALANCE.track.width / 2;
+/** Widest press that still leaves BALANCE.obstacles.minFreeLane free on the other side. */
+const PRESS_MAX_W = BALANCE.track.width - BALANCE.obstacles.minFreeLane;
+
+/** Press centre x: flush to the belt edge on `side` (never centred; see validateLevel). */
+export function pressX(side: number, w: number): number {
+  return (side < 0 ? -1 : 1) * (HALF - Math.min(w, PRESS_MAX_W) / 2);
+}
+
+/** Spatula side: -1 / 1 (0 or missing = left). */
+function spatulaSide(side?: number): -1 | 1 {
+  return side !== undefined && side > 0 ? 1 : -1;
+}
 
 /** Pickups kept of a line of n (BALANCE.track.pickupDensity, at least 1). */
 function keepCount(n: number): number {
@@ -206,7 +221,7 @@ export const SEGMENTS: Record<string, (p: SegParams) => Segment> = {
       if (st) items.push({ t: 'station', s: st, x, d: len, w: 3.3, len: 4, n: st === 'dispenser' ? KH.dispenserCount : undefined });
       else if (hz === 'knife') items.push({ t: 'knife', x, d: len + 2, r: 1.6 });
       else if (hz === 'hotplate') items.push({ t: 'hotplate', x, d: len, w: 3.2, len: 3.5 });
-      else if (hz === 'press') items.push({ t: 'press', x, d: len + 2, w: 3.0, phase: p.phase ?? 0 });
+      else if (hz === 'press') items.push({ t: 'press', x: pressX(side, BALANCE.obstacles.pressForkWidth), d: len + 2, w: BALANCE.obstacles.pressForkWidth, phase: p.phase ?? 0 });
       else if (hz === 'spoiled') items.push({ t: 'spoiled', x, d: len + 2 });
       else if (hz === 'flambe') items.push({ t: 'flambe', x, d: len, w: 3.2, len: 3.5, period: KH.flambe.period, on: KH.flambe.on, phase: p.phase ?? 0 });
       else if (hz === 'laser') items.push({ t: 'laser', x, d: len + 2, w: 3.4, h: KH.laser.height, period: KH.laser.period, on: KH.laser.on, phase: p.phase ?? 0 });
@@ -231,10 +246,12 @@ export const SEGMENTS: Record<string, (p: SegParams) => Segment> = {
     items: (p.xs ?? [0]).map((x, i) => ({ t: 'spoiled', x, d: 2 + (i % 2) * 1.2 }) as EntitySpec),
   }),
 
-  press: (p) => ({
-    len: 5 + PAD,
-    items: [{ t: 'press', x: p.x ?? 0, d: 3, w: p.w ?? 3.0, phase: p.phase ?? 0 }],
-  }),
+  /** Side press: `side` (or the sign of the legacy `x`) picks the belt edge it sits flush to. */
+  press: (p) => {
+    const w = Math.min(p.w ?? BALANCE.obstacles.pressWidth, PRESS_MAX_W);
+    const side = p.side || Math.sign(p.x ?? 0) || -1;
+    return { len: 5 + PAD, items: [{ t: 'press', x: pressX(side, w), d: 3, w, phase: p.phase ?? 0 }] };
+  },
 
   // ---------------------------------------------------------------- v0.2
   /** Overhead hopper that drops n of `kind` (dispenser / megaDispenser / recipeDispenser). */
@@ -260,10 +277,14 @@ export const SEGMENTS: Record<string, (p: SegParams) => Segment> = {
     };
   },
 
-  spatula: (p) => ({
-    len: 6 + PAD,
-    items: [{ t: 'spatula', x: p.x ?? 0, d: 3, amp: p.amp ?? KH.spatula.amp, period: p.period ?? KH.spatula.period, phase: p.phase ?? 0 }],
-  }),
+  /** Barrier spatula on the `side` belt edge (default left). */
+  spatula: (p) => {
+    const side = spatulaSide(p.side);
+    return {
+      len: 6 + PAD,
+      items: [{ t: 'spatula', x: side * KH.spatula.hingeX, d: 3, side, period: p.period ?? KH.spatula.period, on: KH.spatula.on, phase: p.phase ?? 0 }],
+    };
+  },
 
   hands: (p) => ({
     len: 6 + PAD,
@@ -290,7 +311,7 @@ export const SEGMENTS: Record<string, (p: SegParams) => Segment> = {
 export function mirrorSpec(s: EntitySpec): EntitySpec {
   switch (s.t) {
     case 'divider': return s;
-    case 'spatula': return { ...s, x: -s.x, amp: -s.amp };
+    case 'spatula': return { ...s, x: -s.x, side: s.side === 1 ? -1 : 1 };
     case 'hands': return { ...s, side: (s.side === 0 ? 0 : -s.side) as -1 | 0 | 1 };
     case 'claw': return { ...s, dir: s.dir === 1 ? -1 : 1 };
     default: return { ...s, x: -s.x } as EntitySpec;

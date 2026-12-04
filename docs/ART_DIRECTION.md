@@ -41,8 +41,113 @@ v0.1 visuals are **approved** as the base (2026-12-03). Don't reduce quality wit
 - `kit.ts`: merged vertex-colored parts with per-vertex roughness/metalness (one shared `kit` material + one unlit `kitGlow`), baked vertical AO gradient. Presets: paint, gloss, matte, rubber, steel, chrome, brass, wood, glass.
 - `propKit.ts`: geometry cache, canvas sign textures (station / warn / gate styles, redrawn after the UI font loads), telescopic `arch()`.
 - `PropsCore.ts` (v0.1 stations, gates, hazards, dividers, finish) and `PropsKitchen.ts` (v0.2 stations and hazards) keep the `PropHandles` contract.
-- `EnvKitchens.ts` (per-kitchen art: palette, decor builders, signs, layout) + `Environment.ts` (runtime): one InstancedMesh pair per decor set, instances re-laid in a window around the camera (−26…+180), lite LOD sets beyond 80 units, one sign atlas per kitchen, instanced blob shadows. Decor casts no shadows.
+- `EnvKitchens.ts` (per-kitchen art: palette, decor builders, signs, layout) + `Environment.ts` (runtime): one InstancedMesh pair per decor set, instances re-laid in a window around the camera (−26…+180), lite LOD sets beyond 80 units, one sign atlas per kitchen, instanced blob shadows. Decor casts no shadows. The set geometry comes from the kitchen's decor GLB (Kitchen decor below); the kit builders in `EnvKitchens.ts` stay as the fallback and still own layout, signs, floor/wall/top/belt materials and the holo sets.
 - Budget (desktop, perf probe): 72–120 draw calls, 230–345k tris across L8–L100; keep ≤ 150 calls.
+
+## Kitchen decor [I] (`public/models/decor_<kitchen>.glb`, 2026-12-04)
+- Style: the finish-counter toy-diorama kit (bevels, weighted normals, per-primitive contact-darkened vertex colors) at kitchen scale; detail lives in a small per-kitchen atlas (labels, tiles, wood, marble, posters, screens, gauges). Same footprints, positions and palette as the kit sets they replace; Classic keeps the v0.1 look, better made.
+- Content: conveyor module (chamfered rails, cap, wear strip, splice bolts, cable duct, bearing hubs, legs; `conv` adds a gear-motor drive housing and the layout turns every other module so drives alternate sides), side counters (carcass, doors/drawers, nose, upstand, textured backsplash) with dressing per kitchen: Classic condiment caddies, labelled bottles/jars/cans, bun trays, cups, pots, boards, herbs, fryer, fridges with stocked interiors, ranges, shelves, tiled wall with posters/clock/menu frame; Diner shake machines, pie stands, coffee machines, napkin holders, booths, stools, jukebox, window/neon wall; Premium wine, glasses, candles, cloches, charcuterie, copper pots, wine rack, upholstered dining sets with place settings, pleated floor lamps, panelled wall with paintings and sconces; Factory control consoles, gauge valves, bun crates, toolboxes, patty trays, robot arm with a burger in its gripper, stenciled crate pallets, sauce tank with ladder, labelled drums, cage lamps, pipe runs, safety board/posters; Future holo stands, printer pods, helper bots with visor faces, capsules, smart cups, tablets, server racks, drones with a delivery box, holo pillars, ring lamps, shell-panel wall.
+- Node contract: one node per decor set named exactly like the set in `EnvKitchens.ts` (`conv`, `convLite`, `ctrA…ctrC`, `ctrLite`, `lamp`, `wall` + the kitchen's floor sets and their `*Lite`), in the kit builder's local space. Up to two primitives: material `decor_<k>` (lit: atlas × vertex color, 256² roughness/metal map) and `decor_<k>_glow` (same atlas, unlit). A set gets a glow primitive only if its kit version had glow (the build enforces it), so draw calls never grow. Missing set or file → the kit set.
+- Loading: `decor_classic.glb` is in the boot load; the others load lazily one after another 1.5 s after the first build (current kitchen first). A kitchen built before its file arrived swaps to the GLB at its next build. Dev `?procedural` forces the kit sets.
+- Build: `/opt/bpyenv/bin/python art/blender/build_decor.py` (≈ 5 s for all 5; `--only factory`, `--sets ctrA --no-export`, `--preview` = Cycles contact sheet, 2 threads). Source `art/blender/bt/decor_kit.py` (atlas builder, cells, lean prop helpers), `decor_conv.py` (conveyor + counters), `decor_<kitchen>.py`; optimizer `art/optimize_decor.mjs` (meshopt + quantization); atlases `art/source/textures/decor_<k>_{color,orm}.webp`; report `art/source/decor_report.json`.
+- Budget (measured): per set 150–2.7k tris, LOD-lite sets 150–480; visible environment (probe, gameplay camera) L1/L21/L41/L61/L81 182k/150k/131k/195k/144k tris (kit sets: 136k/169k/148k/149k/115k), environment draw calls unchanged (25/28/28/25/38). GLBs 235 + 180 + 147 + 214 + 142 = 918 KB (atlases 21–48 KB each).
+
+## Stations, gates & arches [I] (`public/models/stations.glb`, 2026-12-04)
+- Style: the toy-diorama kit at prop scale: real kitchen machines (enamel and stainless bodies, chamfers, vents, knobs, gauges, bolts, feet) with the v0.1 colour identity per station. Grill/hot grill/double grill: steel pan, real hex grate bars over the glowing coal bed, burner knobs, side vents (hot grill: red stripes and flames; double grill: chrome lid with handle and glow strip). Ketchup: red squeeze bottle with cap, nozzle and clamp bands. Melter: yellow hood with lamps, vents and cheese drips; cheese wedge on the sign. Dispenser/mega: hopper with glass food window, bands, chute and rings (mega: yellow/black safety). Toaster: chrome tunnel with glowing coils and lever. Slicer: enclosed white machine with a green-rimmed round port and spinning disc, green sign (never reads as the knife). BBQ smoker: barrel with firebox and chimney, sign on the machine. Recipe printer: white print head with LEDs, scan beam and pad.
+- Telescopic arch: foot plinth with bolts, enamel sleeve (tinted, access plate), collar, chrome pole (rises with the lift, ends at the clamp under the header), header beam (tinted, raised panels, chrome trims, louvred end caps, glow strip underneath), chrome-bezel sign frame around the canvas sign (`signTex` stays canvas). Gates: posts with bulb sockets (good: green enamel; bad: red/black stripes), marquee header, feet; the force-field panel and the big sign keep their materials. Finish: barber-striped pillars on feet, bulb-lit checker header, flags; the FINISH banner keeps its canvas material. Dividers: 3 u striped modules + a nose with a beacon. The procedural `warnPost` gained bolts, collar, hazard bands and a sign bracket.
+- Node contract: one root node per part, game space (x right, y up, +z camera side). Extras: `sx` / `sz` = [half extent, rigid margin] → 9-sliced at runtime along x / z (the margin moves rigidly, the middle stretches); `unit` = 'x' / 'y' / 'z' (1 u long, scaled by code). Parts authored white are tinted by multiplying vertex colours. Repeated details (grate bars, bulbs, lamps, coils, vents) are separate parts placed by code, so nothing detailed stretches. Material slots: `stations` (1024² colour atlas × vertex colour, 256² roughness/metal map) and `stations_glow` (same atlas, unlit). Names: `arch_*` (foot, sleeve, collar, pole, pole_top, beam, trim, cap, light_housing, light, board), small parts (rod, rod_dark, bulb_socket, lamp_dome, knob, gauge, flame, flame_core, vent, stripe_panel), `grill_*`, `melter*`, `cheese_*`, `ketchup_bottle` (origin = nozzle tip), `hopper_*`, `dg_*`, `toaster_*`, `slicer_*`, `bbq_smoker`, `printer_*`, `gate_*`, `fin_*`, `div_*`. Missing file or part → the procedural builders.
+- Runtime (`src/render/StationModels.ts`): every static group is merged into one lit + one glow geometry (cached per size), so a station costs the same draw calls as its kit version; animated parts (lift, lid, disc, hopper, roof, chimney, scan) keep the `PropHandles` contract that `World`/`Game` drive.
+- Build: `/opt/bpyenv/bin/python art/blender/build_stations.py` (≈ 5 s; `--no-export`, `--preview` = Cycles contact sheet, 2 threads). Source `art/blender/bt/stations.py` (parts) + `stations_tex.py` (atlas); optimizer `art/optimize_stations.mjs`; atlases `art/source/textures/stations_{color,orm}.webp`; `art/source/stations.blend`, `stations_report.json`.
+- Budget (measured, merged per prop at w 3.4): arch 2.4k tris; station incl. arch and sign: grill 3.8k, hot grill 4.0k, ketchup 3.3k, melter 3.9k, dispenser 3.7k, double grill 4.3k, toaster 4.1k, slicer 3.9k, BBQ 3.4k, mega (w 7.2) 5.0k, printer 3.4k (the machine alone 0.9–2.6k; kit versions were 2.3–3.5k); gate 1.9k, finish arch 2.6k, 20 u divider 1.5k. Draw calls per prop are equal to or below the kit versions. Scene A/B (perf probe, `?nostations` vs GLB): calls max unchanged (L5 103, L86 124, L100 133 → 132, tall 134, finish ≤ 98), run tris max +3–4k (L5 399k), +1 shader program and +2 textures, compiled at load by `warmGpu`. GLB 252 KB (atlas 18 KB). Dev `?nostations` keeps the kit versions.
+
+## Hazard models [I] (`public/models/hazards.glb`, 2026-12-04)
+- Style: the same toy-diorama kit as the finish counters (bevelled blocks, weighted normals, contact-darkened vertex colors), at hazard scale. Danger language on every model: yellow/black or yellow/red stripes, red housings and caps, red beacons, warning triangles; the laser stays magenta/purple (never red or green). Telegraphs live on the model (laser emitters, flambé blue pilot ports, press amber lamps, the spatula's red tip edge). Nothing on the belt floor.
+- The models:
+  - **Knife**: striped post outside the belt with a junction box and beacon, a stretch-safe arm, a red motor head, and a 3-blade brushed rotor with chrome cutting lips and red clamps.
+  - **Hot plate**: steel-framed black ceramic plate with a glowing spiral coil, a control box on the front rail (knobs, flame icon) and a striped sign post.
+  - **Spoiled**: a sign post with three cartoon flies.
+  - **Press**: a side-mounted ram. A pedestal and a column sit outside the belt edge, with guide rails, a festoon cable, a motor house with a CRUSH label and twin beacons. A carriage rides the rails, a beam reaches over the belt, and a striped crushing head has amber lamps and a ridged plate.
+  - **Hungry hands**: teal/cherry diner hatch counters with a striped header and a beacon. The sleeves are cherry with white pinstripes. The gloves are saturated nitrile blue with a dark toon outline (inverted hull) and red/yellow striped cuffs.
+  - **Flambé**: steel tray, copper ring burners with blue pilot ports and cast-iron pan fingers, a gas manifold with a valve wheel and gauge, and a sign post.
+  - **Robot claw**: striped posts with a sign board, a lifting yellow/black rail with a drag chain, an orange carriage, and a bold orange head with a stripe band and a red eye. It has 3 chunky swept fingers.
+  - **Laser**: white/navy posts with cyan LED strips, emitter heads with a chrome lens and magenta lens glow, a LASER label, magenta beacons, and a sign mast over one post.
+  - **Spatula** (barrier arm):
+    - A striped post with a bolted base, bearing block, gas-spring damper, beacon and warning triangle.
+    - The hub carries a yellow/black counterweight.
+    - The grip is red enamel with black rubber rings, rivets and a chrome ferrule.
+    - A cranked steel shank leads to a wide slotted stainless turner in the swing plane, so its face looks at the camera in every pose. The turner has 5 slots, a slight bow, a single-bevel bottom edge, rounded tip corners, a riveted heel plate and a red glowing tip edge.
+- Node contract (three.js space, +z = camera side). Each hazard is a root `hazard_<name>` whose parts are direct children in their rest pose. Parts are built in their own pivot space:
+  - **Knife**:
+    - `hz_knife_post`: floor at a +x post; the arm leaves toward −x.
+    - `hz_knife_arm`: unit length 0..1 along +x, bottom at the arm height (blade + 0.42).
+    - `hz_knife_head`: origin on the blade plane.
+    - `hz_knife_rotor`: built for r 1.7.
+  - **Hot plate**:
+    - `hz_hotplate_body`: 3.4 × 3.5, front edge at z 0, glow coil.
+    - `hz_hotplate_ctrl`: a strip along z, centred at z −1.75.
+  - **Signs**:
+    - `hz_signpost`: post + board for a 2.1 sign at y 2.1; the sign plane is at z 0.
+    - `hz_signpost_s`: 1.3 sign at 1.45.
+    - `hz_board`: board for a 1 × 0.5 sign, origin at the sign centre; scale it by the sign width.
+  - **Press** (built for side +1, the column at +x):
+    - `hz_press_frame`: origin on the belt-top plane at the column (world |x| 4.45 for any w); a pedestal fills down to the conveyor side frame.
+    - `hz_press_lbl`: text, never mirrored.
+    - `hz_press_carriage`: at the column, ram-origin height.
+    - `hz_press_beam`: unit length along +x from the ram centre.
+    - `hz_press_head`: built for w 3.8, block bottom −0.47, plate −0.62; the runtime 9-slices x to w (3.0–3.8), the outer 0.3 stays rigid.
+  - **Hands**:
+    - `hz_hands_counter`: origin at the counter centre, belt toward −x.
+    - `hz_hands_sign`: sign board at y 3.05 over the counter.
+    - `hz_hands_sleeve`: unit along y.
+    - `hz_hands_glove`: palm centre, fingers toward −x.
+  - **Flambé**:
+    - `hz_flambe_tray`: 3.2 × 3, front at z 0.
+    - `hz_flambe_burner`: burner centre.
+    - `hz_flambe_pipe`: unit length along −z.
+    - `hz_flambe_valve`.
+  - **Claw**:
+    - `hz_claw_base`: both posts + board.
+    - `hz_claw_top`: lift poles from −70, rail at 6.6.
+    - `hz_claw_carriage`: at 6.1.
+    - `hz_claw_rod`: unit along y.
+    - `hz_claw_head` / `hz_claw_fingers`: origin at the head.
+  - **Laser** (built for the +x post, lens toward −x):
+    - `hz_laser_base`
+    - `hz_laser_column`: unit height from y 0.22.
+    - `hz_laser_head`: beam axis.
+    - `hz_laser_lbl`: never mirrored.
+    - `hz_laser_mast`.
+  - **Spatula** (built for side −1, post on the left; the arm points +x when down):
+    - `hz_spatula`: post; origin on the belt-top plane at the hinge x/z.
+    - `hz_spatula_pivot`: empty at (0, 0.95, 0).
+    - Pivot children: `hz_spatula_hub`, `hz_spatula_handle`, `hz_spatula_blade` (origin on the handle axis at x = 2.65; the bottom edge is 0.87 below the axis) and the empty `hz_spatula_tip` (4.35, −0.87); the World contact test uses `bladeLength` = tip − shank start (2.29) since the cranked shank hangs as low.
+  - Materials: `hazard` (lit: 1024² colour atlas × vertex color, 256² roughness/metal map; single-sided) and `hazard_glow` (the same atlas, unlit).
+- Runtime (`src/render/HazardModels.ts`):
+  - `hazards.glb` is in the boot load.
+  - Parts are placed, scaled and mirrored per hazard size and side. Each static or animated group is merged into one lit + one glow geometry, cached per size. The press head is 9-sliced to w, and the knife rotor scales by r/1.7.
+  - Every animated handle (rotor, ram, `parts`, `fx`, lift) and every sign texture stays as in the kit builders; World is unchanged.
+  - Text labels are separate parts, so mirroring never flips them.
+  - The procedural kit stays as the fallback (`?procedural`, or if the load fails). The centred two-post press (side 0, unused by the levels) stays procedural.
+- Build:
+  - Command: `/opt/bpyenv/bin/python art/blender/build_hazards.py` (≈ 3 s export; the Cycles contact sheet `art/build/preview_hazards.png` takes ≈ 1–2 min at 2 threads; `--no-preview`; `--only press,spatula` iterates without exporting).
+  - Sources: `art/blender/bt/hazards.py` (geometry) and `hazards_tex.py` (atlas: stripes, brushed / satin steel, coil, gauge, icons, Inter Black labels), reusing `empire_geo`.
+  - Optimizer: `art/optimize_hazards.mjs`.
+  - Outputs: `art/source/hazards.blend`, `hazards_report.json`, and textures `art/source/textures/hazards_{color,orm}.webp`.
+- Budget (measured), tris per part set:
+
+  | Hazard | Tris |
+  |---|---|
+  | knife | 2.4k |
+  | hot plate | 1.0k |
+  | spoiled | 0.8k |
+  | press | 2.7k |
+  | hands | 2.2k per side set; both sides ≈ 4.4k |
+  | flambé | 1.1k part set; a 4-burner instance ≈ 2.9k |
+  | claw | 3.5k |
+  | laser | 1.1k part set; 2 posts ≈ 2.1k |
+  | spatula | 2.3k |
+
+  Draw calls per hazard are the same as the kit, except the press ram (+1, the head's amber lamps). The GLB is 266 KB (textures 52 KB). Probe A/B (2026-12-04, `?nohazardglb` vs GLB, bot runs L2–L83, headless): draw calls avg identical, max +0 (L4 +3); scene tris avg +0.1–0.7%; no new shader programs.
 
 ## Empire models [I] (`public/models/empire.glb`)
 - Style: chunky toy-diorama tiles, bevelled blocks with weighted normals, contact-darkened vertex colors, bright signs; one brand (red/yellow badge) with a tier color each: stand red/yellow, truck teal/orange, fast food red/white, drive-thru yellow/red, premium brick/dark wood/gold, factory steel/yellow, franchise glass/white + brand.
@@ -78,6 +183,23 @@ v0.1 visuals are **approved** as the base (2026-12-03). Don't reduce quality wit
 - Runtime: GLTFLoader de-duplicates node names (`hips_3`), so after load strip `/_\d+$/` from bone names of each `SkeletonUtils.clone` and from the node part of clip track names; then any clip plays on any character.
 - Build: `/opt/bpyenv/bin/python art/blender/build_people.py` (≈ 20 s export + ≈ 10 min Cycles pose sheets; `--no-preview`; `--only customer_a,worker_diner --clips cheer --no-export` to iterate). Source `art/blender/bt/people.py` (meshes, atlas) + `people_rig.py` (skeleton, IK, clips); optimizer `art/optimize_people.mjs`; `art/source/people.blend`, `people_report.json`; previews `art/build/preview_people_*.png`.
 - Budget (measured): 2.07k–2.50k tris per character (≤ 2.5k), ≤ 4 influences, one draw call each. GLB 569 KB.
+
+## Player character [I] (`public/models/player.glb`, Burger Town, 2026-12-04; not integrated yet)
+- Style: the people.glb family at hero detail: the burger-empire owner. Red six-panel cap with mustard piping, button and a mustard brim (the brim shows the facing from the top-down camera), mustard varsity bomber with red/white rib knit (collar, cuffs, hem) open over a white tee, brand badge on the chest, cap and, big, on the back (the town camera mostly sees the back), brown belt with a gold buckle, leather belt pouch, navy jeans with gold side stitching, back pockets and rolled cuffs, white sneakers with red soles and stripes. Four fingers + thumb, eyes with two catchlights, brows, open grin with teeth. Nothing in the hands (money drains from the HUD balance).
+- Scale: built in people rig units (2.52 u tall), exported with the wrapper scaled 0.6747 so the cap button is at **1.70 m** (1 u = 1 m). Multiply the wrapper scale, don't overwrite it.
+- Nodes: `player` (wrapper, `userData.people = 'player'`) → `player_rig` → bones + `player_body` (one SkinnedMesh, ≤ 4 influences); `player_head_top` is an empty under the `head` bone at the top of the cap (name-tag anchor; it follows the head). Same 20 bone names and identity rest rotations as people.glb, so people.glb clips also play on it (and these on people).
+- Clips (in place, hips translation only): `idle` 4.0 s loop (breathing, toy bounce, looks left and right), `walk` 0.5 s loop, `run` 0.333 s loop (flight phase, heel kicks, pumping arms, forward lean), `cheer` 1.2 (purchase: jump with arms up), `wave` 1.6 (district opens), `step_on_pad` 0.5 (dip + look down). Walk/run phase 0 = left foot touchdown, so they crossfade with synced time. One-shots start and end at the idle t = 0 pose. Walk/run sampled at 60 fps, the rest at 30.
+- Speeds (`scene.userData`, m/s at the exported scale, planted feet don't slide at timeScale 1): `walkSpeed` 1.05, `runSpeed` 5.97. Runtime: timeScale = speed / clip speed; walk below ≈ 2 m/s, run above (at 7 m/s run timeScale ≈ 1.17).
+- Build: `/opt/bpyenv/bin/python art/blender/build_player.py` (≈ 2 s export; Cycles sheets ≈ 6 min at 2 threads; `--no-preview`, `--no-export --sheets turn|gaits|actions|face|game`, `--out DIR`). Source `art/blender/bt/player.py` (mesh, 512² atlas; reuses the `people.py` builder) + `bt/player_rig.py` (clips on the people skeleton); optimizer `art/optimize_player.mjs` (keeps the leaf empty); `art/source/player.blend`, `player_report.json`. Reviewer page `art/build/player_view.html` (three.js, dev server).
+- Budget (measured): 6.8k tris (≤ 7k), 1 draw call + 1 shadow pass, 1 material (`player`: 512² color + ORM WebP), GLB 188 KB.
+
+## Town models [I] (`public/models/town.glb`, Burger Town, 2026-12-04; integration by the programmer)
+- Style: the empire toy-diorama kit at real scale (1 u = 1 m, people 1.7 m): bevelled blocks, weighted normals, contact-darkened vertex colours, seamless tiling floors/walls from the atlas (cobble, pavers, checker, tread plate, herringbone, planks, brick, roof tiles, grass, water), framed windows with lit interiors, striped awnings, Pillow-drawn brand signs. Five 40 × 40 m districts around Main Street with the canal: Old Town (cream/terracotta townhouses, fountain plaza, welcome arch), Diner Boulevard (teal/cherry/pastel fronts, checker sidewalks, palms, neon), Riverside (canal quays, bridges, brick houses, plane trees), Docks (harbour, warehouses, containers, gantry), Skyline (glass towers, monorail, glow grid); d0 = outer meadows, hills, forest, roads off-map.
+- Businesses (7, stages per the empire contract): stand cart → booth → bar + stools → neon + roof burger → string-light patio (5); truck plain → branded + roof burger → awning + tables → lights + fries cart (4); fast food diner → pole sign + patio → glass dining annex → roof burger, neon, mascot (4); drive-thru booth + lane → menu board/speaker → second lane → canopy, giant fries, arrow sign, flags (4); premium brick house → terrace decks → red carpet, canopy, taxi → rooftop garden + gold burger (4); factory hall → second hall → water tower, loading dock, truck → roof burger + chimneys with smoke (4); franchise glass tower → globe + flags → airship + kiosk → 24 m tower with crown and fireworks (4). Stage 0 = fenced dirt lot with a COMING SOON board.
+- Node contract (summary; full: the programmer's CONTRACT): per district `d<n>_ground` / `_water` / `_static` (+ colliders) / `_static_lite` / `_fence` (+ `_fence_seg_<k>` fold pivots, local +z outward) / `_props` (instance lists); `d1_arch` = the Old Town welcome arch as its own node (fades when it occludes the player); businesses `<id>` → `_plot`, `_lot`, `_s1…sN` (replace mode, shared mesh data, `*_burger_spin_*`, `*_airship_bob_*`, `*_staff_*`); `markers` (pads, play stop, spawn, gates, queues, car/walk paths, crosswalks, block/water/bridge rects); root `prop_*` meshes for instancing (trees, lamps, benches, bins, beds, hedges, cones, cars, rigid peds with limb pivots, staff, burger, airship, scaffold, pad, play stop, barriers).
+- Materials: `town` (1024² colour atlas × vertex colour, ORM map) and `town_glow` (same atlas, emissive: neon, lit windows, bulbs, glow strips). One node = 1–2 draw calls.
+- Build: `/opt/bpyenv/bin/python art/blender/build_town.py` (≈ 15 s export, then Cycles sheets at 2 threads ≈ 7 min; `--no-preview`; `--only stand,d1 --sheet biz` to iterate; `--out DIR`). Source `art/blender/bt/town_tex.py` (atlas), `town_kit.py` (facades, windows, awnings, signs, tiling), `town_props.py`, `town_map.py` (districts, roads, fences, markers), `town_biz.py` (businesses), `town_preview.py`; optimizer `art/optimize_town.mjs` (meshopt with filters, float positions snapped to 1 mm, 8-bit normals, keeps empties + extras); `art/source/town.blend`, `town_report.json`.
+- Budget (measured): district static 4.4k–12.0k tris (≤ 60k), ground 1.0k–2.6k, fence 6.9k–10.7k, lite 0.9k–2.2k; business max stage 4.1k (franchise) to 9.3k (premium) incl. plot (≤ 15k); props 120–1.3k (trees 0.3k–1.2k, cars 0.75k–1.0k, peds 0.94k–1.13k). three.js check (headless, naive viewer: every chunk full detail, props one InstancedMesh per district and kind, no window culling): gameplay camera 63 calls / 201k tris main pass desktop, 43 / 149k portrait; lite LOD outside Old Town 172k / 133k. Most of the rest is the outer d0 props (≈ 62k tris spread around the map), so the runtime should window-cull instances by camera (like the kitchen decor), use `_static_lite` for far chunks, merge the shown business stage at load (its parts share the 2 materials; naive max stage = 3–14 calls) and keep the shadow frustum tight. GLB 1.80 MB (0.64 MB gzip; atlas 170 KB).
 
 ## Lighting & rendering [I]
 NeutralToneMapping, RoomEnvironment reflections, hemisphere light plus a warm directional sun with a shadow following the player. Food uses one textured atlas material (roughness map gives gloss on bun glaze, cheese, sauce, gel); the procedural v0.1 vertex-color models remain only as a load-failure fallback. Camera high and pitched down; it rises and pulls back as the tower grows.
@@ -116,5 +238,10 @@ Only self-made assets or ones with a verified commercial license. Record every i
 - Empire models and atlas: self-made by `art/blender/build_empire.py`. Sign text is rasterized from Inter Black (OFL 1.1) and DejaVu Serif Bold (Bitstream Vera license, commercial use allowed); no font files ship.
 - Finish counters, props and atlas: self-made by `art/blender/build_finish.py`. Sign text is rasterized from Inter Black (OFL 1.1) and DejaVu Serif Bold (Bitstream Vera license); menu and sticker pictures reuse our own box badge; no font files ship.
 - Finish characters, rig, animations and atlas: self-made by `art/blender/build_people.py` (no text, no third-party assets).
+- Player character (`player.glb`), rig, animations and atlas: self-made by `art/blender/build_player.py` (badge drawn with Pillow shapes; no text, no third-party assets).
+- Stations, gates, arches, finish arch and dividers (`stations.glb`) and their atlas: self-made by `art/blender/build_stations.py` (geometry from code, textures drawn with numpy/Pillow, no text, no third-party assets).
+- Hazard models and atlas: self-made by `art/blender/build_hazards.py` (geometry from code, textures drawn with numpy/Pillow). Label text (CRUSH, LASER, HOT, DANGER) is rasterized from Inter Black (OFL 1.1); no font files ship, no third-party assets.
+- Kitchen decor models and atlases: self-made by `art/blender/build_decor.py` (geometry from code, textures drawn with numpy/Pillow). Label/sign text is rasterized from Inter Black (OFL 1.1) and DejaVu Serif Bold (Bitstream Vera license); pictures reuse our own box badge burger; no font files ship.
+- Burger Town map, businesses, props and atlas (`town.glb`): self-made by `art/blender/build_town.py` (geometry from code, textures drawn with numpy/Pillow). Sign text is rasterized from Inter Black (OFL 1.1) and DejaVu Serif Bold (Bitstream Vera license); badges reuse our own burger art; no font files ship, no third-party assets.
 - UI font Nunito (`src/ui/fonts/Nunito-UI.woff2`): SIL Open Font License 1.1, commercial use allowed. Source github.com/google/fonts `ofl/nunito`, Latin subset, self-hosted. License text: `public/licenses/OFL-Nunito.txt`.
 - UI icons (`UiIcons.ts`, `glyphs.ts`, boot burger SVG): self-made procedural/SVG, no third-party assets.

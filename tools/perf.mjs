@@ -1,5 +1,5 @@
 // Headless CPU-side performance probe for Burger Tower (dev server must be running: npm run dev).
-// Usage: node tools/perf.mjs [--scenarios l5,l86,l100,endless,tall,finish,empire,leak,load] [--json out.json] [--url URL]
+// Usage: node tools/perf.mjs [--scenarios l5,l86,l100,endless,tall,finish,town,leak,load] [--json out.json] [--url URL]
 // Measures per frame (dt 1/60, bot steering): update ms, instance prep ms, renderer.render ms (CPU submit),
 // renderer.info calls/tris/geometries/textures/programs, JS heap after GC (CDP), and level-load ms.
 // Headless Chromium renders with SwiftShader (CPU): wall-clock FPS is NOT valid; GPU raster cost is excluded
@@ -17,7 +17,7 @@ const { chromium } = pw;
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const url = opt('--url', 'http://localhost:5173/');
-const scen = opt('--scenarios', 'l5,l86,l100,endless,tall,finish,empire,load,leak').split(',');
+const scen = opt('--scenarios', 'l5,l86,l100,endless,tall,finish,town,load,leak').split(',');
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
 const page = await (await browser.newContext({ viewport: { width: 640, height: 360 } })).newPage();
@@ -27,7 +27,7 @@ page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning')
 page.on('pageerror', (e) => warnings.push(`[pageerror] ${e.message}`));
 await page.goto(url);
 await page.waitForFunction(() => window.__game, null, { timeout: 90000 });
-await page.waitForTimeout(3500); // let the background empire.glb load + idle icon warmup finish
+await page.waitForTimeout(3500); // let the background GLB loads + idle icon warmup finish
 // CPU mode (default): a tiny drawing buffer and a small shadow map so SwiftShader rasterization (GPU work
 // on a real device) doesn't back-pressure the command buffer; draw calls, state changes and uploads are
 // unchanged, so render() ms ~ CPU submission cost. --full keeps the real 640x360 / 2048 shadow setup.
@@ -154,30 +154,45 @@ for (const s of scen) {
     await page.evaluate(() => { window.__game.autoplay = false; });
     out.alloc = { frames: res.r.frames, totalKB: res.totalKB, perFrameB: Math.round(res.totalKB * 1024 / res.r.frames), top: res.top };
   }
-  if (s === 'empire') {
-    out.empire = await page.evaluate(async () => {
+  if (s === 'town') {
+    // Burger Town: every district open, every business at its max stage (worst case), first prepare (results idle
+    // work) and open times, then a scripted walk over the whole map at desktop 16:9 and portrait 375x812 aspect.
+    out.town = await page.evaluate(async () => {
       const g = window.__game; const d = g.save.data;
-      const keepB = { ...d.businesses }; const keepM = d.maxLevelReached; const keepS = g.state;
-      // max stages
+      const keepB = { ...d.businesses }; const keepM = d.maxLevelReached; const keepT = JSON.parse(JSON.stringify(d.town));
       const { BUSINESSES } = await import('/src/config/economy.ts');
       for (const b of BUSINESSES) d.businesses[b.id] = b.stages.length;
-      d.maxLevelReached = 200;
+      d.maxLevelReached = 200; d.town.districtsSeen = 31;
       window.__perf.closeModals();
       g.loadLevel(g.levelIndex);
-      const t0 = performance.now();
-      g.openEmpire();
-      const openMs = performance.now() - t0;
-      const es = g.empireScene; const info = g.renderer.info;
-      const up = [], ren = []; let calls = 0, tris = 0;
-      const gl = g.renderer.getContext(); const px = new Uint8Array(4);
-      for (let i = 0; i < 600; i++) {
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-        const a = performance.now(); es.update(1 / 60); g.empireUI.update(); const b = performance.now(); es.render(); const c = performance.now();
-        up.push(b - a); ren.push(c - b); calls = Math.max(calls, info.render.calls); tris = Math.max(tris, info.render.triangles);
-      }
-      g.closeEmpire();
-      Object.assign(d.businesses, keepB); d.maxLevelReached = keepM;
-      return { openMs: +openMs.toFixed(1), update: window.__perf.stats(up), render: window.__perf.stats(ren), callsMax: calls, trisMax: tris, programs: info.programs?.length, geometries: info.memory.geometries, textures: info.memory.textures };
+      const t = g.ensureTown();
+      t.loadModels(); await new Promise((r) => setTimeout(r, 1500)); // lazy GLBs (empire/people/town/player)
+      const p0 = performance.now(); t.prepare(); const prepareMs = performance.now() - p0;
+      const info = g.renderer.info; const prog0 = info.programs?.length;
+      const o0 = performance.now(); g.openTown('home'); g.debugStep(0); t.update(1 / 60); t.render(); const openMs = performance.now() - o0;
+      const route = [[0, -1], [1, 0], [0, -1], [-1, 0], [-1, 0], [0, 1], [-1, 0], [1, 1], [1, 0], [1, -1], [0, -1], [0, -1], [1, 0], [0, 1]];
+      const walk = (w, h) => {
+        t.resize(w, h); t.debugTeleport(0, 9);
+        const up = [], ren = []; let calls = 0, tris = 0, sumC = 0, sumT = 0;
+        const gl = g.renderer.getContext(); const px = new Uint8Array(4);
+        for (let i = 0; i < 840; i++) {
+          const r = route[Math.floor(i / 60) % route.length]; t.moveOverride = { x: r[0], z: r[1] };
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          const a = performance.now(); t.update(1 / 60); g.townUI.update(1 / 60); const b = performance.now(); t.render(); const c = performance.now();
+          up.push(b - a); ren.push(c - b); calls = Math.max(calls, info.render.calls); tris = Math.max(tris, info.render.triangles); sumC += info.render.calls; sumT += info.render.triangles;
+        }
+        t.moveOverride = null;
+        return { update: window.__perf.stats(up), render: window.__perf.stats(ren), callsAvg: Math.round(sumC / 840), callsMax: calls, trisAvg: Math.round(sumT / 840), trisMax: tris };
+      };
+      const desktop = walk(1280, 720);
+      const portrait = walk(375, 812);
+      const progAfter = info.programs?.length;
+      g.leaveTown();
+      const o1 = performance.now(); g.openTown('home'); t.update(1 / 60); t.render(); const reopenMs = performance.now() - o1;
+      g.leaveTown();
+      t.resize(innerWidth, innerHeight);
+      Object.assign(d.businesses, keepB); d.maxLevelReached = keepM; d.town = keepT; t.syncState();
+      return { prepareMs: +prepareMs.toFixed(1), openMs: +openMs.toFixed(1), reopenMs: +reopenMs.toFixed(1), programsBeforeOpen: prog0, programsAfterWalk: progAfter, desktop, portrait, glb: t.debugInfo().glb, player: t.debugInfo().player, geometries: info.memory.geometries, textures: info.memory.textures };
     });
   }
   if (s === 'load') {
@@ -198,7 +213,7 @@ for (const s of scen) {
       await page.evaluate((round) => {
         const g = window.__game;
         for (let k = 0; k < 10; k++) { g.loadLevel((round * 10 + k) * 2 + 1); g.debugStep(0.2); }
-        for (let k = 0; k < (round < 2 ? 5 : 0); k++) { g.openEmpire(); g.empireScene.update(1 / 60); g.empireScene.render(); g.closeEmpire(); g.debugStep(0); }
+        for (let k = 0; k < (round < 2 ? 5 : 0); k++) { window.__perf.closeModals(); if (g.openTown('home')) { g.town.update(1 / 60); g.town.render(); g.leaveTown(); } g.debugStep(0); }
       }, round);
       pts.push({ step: (round + 1) * 10, heapMB: await heapMB(), ...(await page.evaluate(() => { const i = window.__game.renderer.info; return { geo: i.memory.geometries, tex: i.memory.textures, prog: i.programs.length }; })) });
     }

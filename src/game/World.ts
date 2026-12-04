@@ -14,7 +14,7 @@ import type { Materials } from '../render/Materials';
 import { collectGeometries, disposeOrphanGeometries } from '../render/geo';
 import { drawVariant } from './drawVariant';
 import { levelDef } from './LevelComposer';
-import { expandLevel, validateLevel } from './LevelCheck';
+import { expandLevel, spatulaBand, validateLevel } from './LevelCheck';
 
 export { levelDef, expandLevel, validateLevel };
 
@@ -32,7 +32,7 @@ export type HazardType = 'knife' | 'hotplate' | 'spoiled' | 'press' | 'spatula' 
 export interface Hazard extends Base {
   type: HazardType; w: number; len: number; r: number; phase: number; hitTimer: number;
   // ---- v0.2 timing / motion (see EntitySpec docs in segments.ts)
-  period: number; on: number; tele: number; amp: number; side: -1 | 0 | 1; h: number; range: number; speed: number; dir: 1 | -1;
+  period: number; on: number; tele: number; side: -1 | 0 | 1; h: number; range: number; speed: number; dir: 1 | -1;
 }
 export interface Divider { d: number; len: number; props: PropHandles }
 
@@ -68,9 +68,13 @@ const C_FLAME_HOT = col('#ffd060');
 const C_BBQ_SMOKE = col('#5b4d46');
 const C_CYAN = col('#7ff6ff');
 const C_LASER = col('#ff6bff');
-const TAU = Math.PI * 2;
 const frac = (x: number) => ((x % 1) + 1) % 1;
-const NO_TIMING = { period: 1, on: 0, tele: 0, amp: 0, side: 0 as const, h: 0, range: 0, speed: 0, dir: 1 as const };
+const NO_TIMING = { period: 1, on: 0, tele: 0, side: 0 as const, h: 0, range: 0, speed: 0, dir: 1 as const };
+const C_DUST = col('#efe6da');
+// Spatula arm angles (rad, rotation.z of the pivot): 0 = horizontal over the belt, PI/2 = straight up
+const SP_UP = 1.78;      // raised: up and slightly back (away from the belt)
+const SP_WIND = 2.12;    // telegraph wind-up: lifted further back
+const SP_BOUNCE = 0.26;  // impact rebound amplitude
 
 export class World {
   readonly group = new THREE.Group();
@@ -83,6 +87,8 @@ export class World {
   private time = 0;
   /** First pickup index that can still be on screen (render cursor). */
   private pickStart = 0;
+  /** A spatula slammed onto the empty belt this frame (Game: thud SFX + small kick when close). */
+  onSlam: ((h: Hazard) => void) | null = null;
   private flashGood = new THREE.MeshBasicMaterial({ color: '#7dff96', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   private flashBad = new THREE.MeshBasicMaterial({ color: '#ff5a4a', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
 
@@ -181,15 +187,16 @@ export class World {
           break;
         }
         case 'press': {
-          const h = this.props.press(s.w);
+          const h = this.props.press(s.w, Math.sign(s.x));
           place(h, s.x, s.d);
           pushHazard({ type: 'press', x: s.x, d: s.d, w: s.w, len: 1.7, phase: s.phase, props: h });
           break;
         }
         case 'spatula': {
-          const k = this.kprops.spatula();
+          const k = this.kprops.spatula(s.side);
           place(k, s.x, s.d);
-          pushHazard({ type: 'spatula', x: s.x, d: s.d, w: KH.spatula.bladeHalf * 2, len: 1.0, props: k, kit: k, amp: s.amp, period: s.period, phase: s.phase, tele: KH.spatula.telegraph });
+          const [lo, hi] = spatulaBand(s.side);
+          pushHazard({ type: 'spatula', x: s.x, d: s.d, w: hi - lo, len: KH.spatula.depth, props: k, kit: k, side: s.side, period: s.period, on: onOf(s.period, s.on), phase: s.phase, tele: KH.spatula.telegraph });
           break;
         }
         case 'hands': {
@@ -253,9 +260,24 @@ export class World {
     return frac(t / h.period + h.phase) * h.period;
   }
 
-  /** Lateral blade position of a swinging spatula at time t. */
-  spatulaX(h: Hazard, t = this.time): number {
-    return h.x + h.amp * Math.sin(TAU * (t / h.period + h.phase));
+  /** Is a burger at lateral x inside a down spatula's band (gameplay; `margin` widens it, the bot uses it)? */
+  inSpatulaBand(h: Hazard, x: number, margin = 0): boolean {
+    const reach = KH.spatula.tipPastCentre + BALANCE.player.hitRadius * 0.5 + margin;
+    return h.side < 0 ? x < reach : x > -reach;
+  }
+
+  /** Animated spatula arm angle at cycle time ct (no burger contact): wind-up, slam, bounce, hold, rise, raised. */
+  private spatulaAngle(h: Hazard, ct: number): number {
+    const SP = KH.spatula;
+    const t = this.time;
+    if (ct < SP.slam) { const k = ct / SP.slam; return SP_WIND * (1 - k * k); } // ease-in drop
+    if (ct < h.on) { const q = ct - SP.slam; return SP_BOUNCE * Math.exp(-q * 9) * Math.abs(Math.sin(q * 20)); }
+    if (ct < h.on + SP.rise) { const k = (ct - h.on) / SP.rise; return SP_UP * (1 - (1 - k) * (1 - k) * (1 - k)); } // ease-out
+    const tele = h.period - h.tele;
+    if (ct < tele) return SP_UP + Math.sin(t * 1.7 + h.d) * 0.015;
+    const k = (ct - tele) / h.tele;
+    const wind = 1 - (1 - Math.min(1, k * 1.6)) ** 2;
+    return SP_UP + (SP_WIND - SP_UP) * wind + Math.sin(t * 52) * 0.045 * (0.4 + 0.6 * k); // lift further + shiver
   }
 
   /** Lateral position of a rail claw at time t (triangle wave over [-range, range]). */
@@ -277,8 +299,8 @@ export class World {
     return 0.5;
   }
 
-  /** Visibility window + animations. */
-  update(dt: number, playerD: number, stackTop: number): void {
+  /** Visibility window + animations. `playerX` / `stackTop` (drawn tower top) are visual inputs only. */
+  update(dt: number, playerD: number, stackTop: number, playerX = 0): void {
     this.time += dt;
     // overhead structures rise smoothly to clear the burger
     this.lift += (stackTop - this.lift) * (1 - Math.exp(-4 * dt));
@@ -367,7 +389,7 @@ export class World {
       }
       if (h.kit) {
         if (h.props.lift) liftOf(h.props, h.d + 0.6);
-        this.updateKitchenHazard(h, dt, stackTop, playerD);
+        this.updateKitchenHazard(h, dt, stackTop, playerD, playerX);
       }
     }
     for (const dv of this.level.dividers) vis(dv.d, dv.len, dv.props.group);
@@ -407,24 +429,45 @@ export class World {
     }
   }
 
-  private updateKitchenHazard(h: Hazard, dt: number, stackTop: number, playerD: number): void {
+  private updateKitchenHazard(h: Hazard, dt: number, stackTop: number, playerD: number, playerX: number): void {
     const k = h.kit!;
     const P = k.parts;
     const t = this.time;
     const lift = h.props.lift?.position.y ?? 0;
     switch (h.type) {
       case 'spatula': {
-        // the blade sweeps at the top of the burger: it visibly flips off the top layers
-        const pivotY = 6.3 + lift;
-        const bladeY = Math.max(0.85, Math.min(pivotY - 1.5, stackTop - 0.25));
-        const L = pivotY - bladeY;
-        const xo = this.spatulaX(h) - h.x;
-        const ang = Math.asin(Math.max(-0.95, Math.min(0.95, xo / L)));
-        P.pend.position.set(0, pivotY, 0);
-        P.pend.rotation.z = ang;
-        P.rod.scale.y = L - 0.5;
-        P.rod.position.y = -(L - 0.5) / 2;
-        P.blade.position.y = -L;
+        // barrier arm: hinge at the pivot origin, rotation.z = arm angle (0 = flat over its half of the belt)
+        const SP = KH.spatula;
+        const ct = this.cycleTime(h);
+        let ang = this.spatulaAngle(h, ct);
+        // contact (visual): while the burger is under the arm, the arm never passes through the drawn tower;
+        // after a hit (hitTimer) it rests on the new top: the clear impact frame
+        const R = BALANCE.player.hitRadius;
+        const u = SP.hingeX - h.side * playerX; // burger centre, measured from the hinge toward the belt
+        const armLen = k.armLength ?? SP.hingeX + SP.tipPastCentre;
+        let contact = 0;
+        if (Math.abs(playerD - h.d) < SP.depth + 0.45 && u - R * 0.7 < armLen) {
+          const uc = Math.max(0.45, u - R * 0.7);
+          // lowest arm edge above the hinge axis: the blade's bottom edge (just above the belt) or the handle
+          const below = uc > armLen - (k.bladeLength ?? 1.7) ? SP.hingeY - 0.08 : 0.15;
+          contact = Math.atan2(stackTop + 0.04 - (SP.hingeY - below), uc);
+          if (h.hitTimer > 0) ang = contact;
+          else ang = Math.max(ang, contact);
+        }
+        // impact on the empty belt: dust puff + event (Game plays the thud / small kick when it is close)
+        const prev = this.cycleTime(h, t - dt);
+        if (prev < SP.slam && ct >= SP.slam && contact < 0.08 && playerD > h.d - 90 && playerD < h.d + 4) {
+          const s = -h.side;
+          for (let i = 0; i < 10; i++) {
+            const x = h.x + s * (SP.hingeX - 0.4 - Math.random() * (armLen - 0.6));
+            this.particles.smoke.emitRaw(x, 0.08, -h.d + (Math.random() - 0.5) * 1.1, s * (Math.random() - 0.3) * 0.8, 0.35 + Math.random() * 0.4, (Math.random() - 0.5) * 1.4, 0.16 + Math.random() * 0.1, C_DUST, 0.55, -0.2, 1, 1.8, 1);
+          }
+          this.onSlam?.(h);
+        }
+        P.pivot.rotation.z = ang;
+        // impact squash on the blade (flattens, then springs back)
+        const q = ct >= SP.slam && ct < SP.slam + 0.22 ? Math.exp(-(ct - SP.slam) * 16) : h.hitTimer > 0 ? h.hitTimer / 0.3 : 0;
+        P.blade.scale.set(1 + q * 0.12, 1 - q * 0.35, 1 + q * 0.08);
         break;
       }
       case 'hands': {
@@ -494,7 +537,8 @@ export class World {
 
   /** Pushes pickups and spoiled items into the instanced renderer. */
   render(r: IngredientRenderer, playerD: number): void {
-    const near = playerD - 3, far = playerD + 85;
+    // ~85 authored units ahead (the track is zScale longer, so the same number of pickups and seconds of warning)
+    const near = playerD - 3, far = playerD + 85 * BALANCE.track.zScale;
     const t = this.time;
     const list = this.level.pickups;
     // pickups are sorted by d and the player only moves forward: skip everything already behind for good

@@ -11,6 +11,10 @@
 //   Milestones / bosses (x0 levels): fixed chunk lists (no RNG except deterministic slot resolution).
 //   Endless (L101+): visual kitchen rotates every 5 levels, archetypes cycle, every 10th level remixes
 //           a milestone, speed 12.0 + 0.02/level (max 13.5), hazard density 2.8, all content unlocked.
+//
+// Units: composition (lengths, pacing, density, reaction gaps) runs in authored units at the authored speed.
+// The finished LevelDef carries the runtime speed (authored x BALANCE.track.speedScale); expandLevel scales the
+// distances by BALANCE.track.zScale (2026-12-04: +20% speed with the same timing).
 
 import {
   HAZARDS_V2, INGREDIENTS_V2, KITCHENS, STATIONS_V2, kitchenForLevel,
@@ -24,6 +28,7 @@ import {
   type Archetype, type ChunkDef, type ChunkParams, type ChunkRole, type IngRef, type IngredientSlot,
 } from '../config/progression';
 import { SEGMENTS, mirrorSpec, type EntitySpec, type SegParams } from '../config/segments';
+import { BALANCE } from '../config/balance';
 import { FINISH_PAD, expandLevel, hazardDensity, segmentLength, validateLevel } from './LevelCheck';
 
 const LAST_LEVEL = ENDLESS.startsAfterLevel; // 100
@@ -350,7 +355,7 @@ function composeSlots(ctx: Ctx, rnd: () => number): Slot[] {
 
 function finishDef(ctx: Ctx, name: string, calls: SegmentCall[], chunks: string[], extra: Partial<LevelDef>): LevelDef {
   return {
-    name, speed: ctx.speed, segments: calls, kitchen: ctx.kitchen.id, archetype: ctx.archetype,
+    name, speed: ctx.speed * BALANCE.track.speedScale, segments: calls, kitchen: ctx.kitchen.id, archetype: ctx.archetype,
     hazardDensity: ctx.density, chunks, lengthSec: ARCHETYPES[ctx.archetype].lengthSec, level: ctx.level, ...extra,
   };
 }
@@ -360,9 +365,9 @@ function finishDef(ctx: Ctx, name: string, calls: SegmentCall[], chunks: string[
  * the previous lateral hazard closer than speed x GENERATOR.minReactionSec, a short gap is inserted
  * before the segment (same rule as the validator). Hazards inside one segment are left as authored.
  */
-type LateralSpec = Extract<EntitySpec, { t: 'knife' | 'hotplate' | 'press' | 'flambe' }>;
+type LateralSpec = Extract<EntitySpec, { t: 'knife' | 'hotplate' | 'press' | 'flambe' | 'spatula' }>;
 function isLateral(e: EntitySpec): e is LateralSpec {
-  return e.t === 'knife' || e.t === 'hotplate' || e.t === 'press' || e.t === 'flambe';
+  return e.t === 'knife' || e.t === 'hotplate' || e.t === 'press' || e.t === 'flambe' || e.t === 'spatula';
 }
 
 function pace(calls: SegmentCall[], speed: number): SegmentCall[] {
@@ -476,7 +481,8 @@ function defForLevel(level: number): LevelDef {
   if (hit) return hit;
   let def: LevelDef;
   if (level <= DIFFICULTY.v01Levels) {
-    def = { ...LEVELS[level - 1], kitchen: 'classic', level, archetype: level === 5 ? 'milestone' : 'standard', milestone: level === 5 };
+    const v01 = LEVELS[level - 1];
+    def = { ...v01, speed: v01.speed * BALANCE.track.speedScale, kitchen: 'classic', level, archetype: level === 5 ? 'milestone' : 'standard', milestone: level === 5 };
   } else {
     // Cooldown needs the previous levels. Levels 6-100 use the real chain (computed in order);
     // endless levels use the previous levels composed without cooldown ("shallow"), so any endless

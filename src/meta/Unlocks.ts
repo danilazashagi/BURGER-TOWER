@@ -60,7 +60,7 @@ export function allUnlocks(): readonly UnlockEntry[] {
   }
   for (const b of BUSINESSES) {
     if (b.ownedAtStart || b.unlockLevel <= 1) continue;
-    out.push({ id: `b:${b.id}`, kind: 'business', name: b.name, level: b.unlockLevel, emoji: BUSINESS_EMOJI[b.id] ?? '🏪', text: 'Available in your Restaurant Empire.' });
+    out.push({ id: `b:${b.id}`, kind: 'business', name: b.name, level: b.unlockLevel, emoji: BUSINESS_EMOJI[b.id] ?? '🏪', text: 'Build it in Burger Town.' });
   }
   for (const i of INGREDIENTS_V2) {
     if (i.unlockLevel <= 1) continue;

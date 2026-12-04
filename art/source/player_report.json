@@ -1,0 +1,35 @@
+{
+ "tris": 6804,
+ "rig_height_u": 2.5196,
+ "scale": 0.67471,
+ "height_m": 1.7,
+ "walk_speed_mps": 1.05,
+ "run_speed_mps": 5.966,
+ "clips": {
+  "idle": {
+   "duration": 4.0,
+   "loop": true
+  },
+  "walk": {
+   "duration": 0.5,
+   "loop": true
+  },
+  "run": {
+   "duration": 0.3333,
+   "loop": true
+  },
+  "cheer": {
+   "duration": 1.2,
+   "loop": false
+  },
+  "wave": {
+   "duration": 1.6,
+   "loop": false
+  },
+  "step_on_pad": {
+   "duration": 0.5,
+   "loop": false
+  }
+ },
+ "_glb_kb": 188.1
+}

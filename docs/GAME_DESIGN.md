@@ -85,8 +85,8 @@ Every hazard keeps red/striped danger cues in every kitchen. Every hazard is pro
 | Knife [I] | L2 | cuts every layer above 2.6 (at least 2) | dodge it, or stay short | v0.1 blade |
 | Spoiled Food [I] | L2 | spoils the top 3 | spot it; the Quality gate repairs | v0.1 green stink |
 | Hot Plate [I] | L3 | chars 4 layers (from the bottom) | change lane | v0.1 glowing plate |
-| Press [I] | L4 | removes the top 5 when down (2.4 s period) | timing or the free lane | v0.1 ram |
-| Swinging Spatula [I] | L13 | pendulum across ±2.4 every 2.2 s; flips off the top 3 | pass on the side it just left | giant red spatula and its real shadow |
+| Press [I] | L4 | removes the top 5 when down (2.4 s period). **Side only [A][I] (user request 2026-12-04):** flush to one belt edge, w 3.8 (`pressWidth`): edge to 0.2 u past the centre, the hit reach of the old x ±1.7 press; ≥ 3.4 u free on the other side (validator rule). A fork-lane press stays w 3.0 inside its lane | take the free side, or time it | v0.1 ram; a side press stands on its outer post only (cantilever + brace), no post in the free lane |
+| Swinging Spatula [I][A] (barrier, user request 2026-12-04) | L13 | long-handled spatula hinged on a post just outside one belt edge (`side`); like a level-crossing barrier it winds up (telegraph 0.45 s, lifts further back and shivers), slams down in 0.12 s (ease-in) flat over its side with a bounce, holds 0.5 s, rises in 0.5 s. Dangerous for slam + hold (0.62 s of a 2.4 s cycle, teach 2.8 s; safe window ≥ 1.78 s). Covers from its belt edge to 0.2 u past the centre; flips off the top 3 toward the free side | take the other side (≥ 3.4 u free), or pass while it is up | red handle, slotted steel blade facing the camera, striped post, counterweight; real shadow only. Impact: the arm rests on the burger top (hit) or thuds on the empty belt with dust; the thud SFX and a small kick only when it is close ahead |
 | Hungry Hands [I] | L27 | edges (abs x ≥ 1.0) are grabbed for 1.0 s of every 2.4 s; top 3 removed | stay in the centre while the hands are out | gloved hands from the diner counter that wiggle 0.4 s first |
 | Flambé Burner [I] | L43 | lane flame, on 0.8 s of every 2.2 s; chars the top 3 | pass between bursts | copper ring, blue pilot flicker, then a tall flame |
 | Robot Claw [I] | L63 | rail claw sweeps ±2.4 at 3 u/s; removes the top 4 | watch the claw head and its shadow on the rail sweep | orange arm on a yellow/black rail |
@@ -148,7 +148,7 @@ Up to k = 15 nothing changes, so the v0.1 framing and the feel of L1–5 stay. M
 
 **Camera framing [A][I]** (the v0.1 formula fed with visual pending height capped at 6.12, plus a tall-tower lift)
 - The camera reads visual pending height (shown + in flight; items absorbed at the cap don't count), capped at 6.12 u (was 6.8, scaled with the ceiling). Above 3.0 u the eye rises 1.2 u and the look moves 0.5 u further ahead per unit (`camRise`, `camLookFar`). The lift blends in over the 10 real layers after the knee, so k ≤ 15 framing is bit-identical to v0.1.
-- **Occlusion:** the sightline over the tower top meets the belt **≤ 10 u** ahead of the plate. Measured (QA `sizes`, k = 30–1000): 6.5–8.5 u on desktop and 7–9.5 u on portrait (k = 10: 3 u). Every hazard is clearly visible from about 85 u down to 10 u, which is ≥ 5 s even at 13.5 u/s. Side lanes are never covered.
+- **Occlusion:** the sightline over the tower top meets the belt **≤ 10 u** ahead of the plate. Measured (QA `sizes`, k = 30–1000): 6.5–8.5 u on desktop and 7–9.5 u on portrait (k = 10: 3 u). Hazards render from 140 u and pickups from 102 u ahead (85 authored u), so everything is visible ≥ 5 s ahead even at the 16.2 u/s endless cap, down to 10 u. Side lanes are never covered.
 - **Screen space:** the tower top stays in the lower half of the viewport: measured 53–55% from the top on desktop and 51–52% on portrait for k ≥ 30. The plate stays above the value pill (bottom ≤ 88.6% on desktop).
 - **Desktop vs portrait:** desktop keeps FOV 52°. Portrait keeps FOV 66° and ×1.12 distance; the full 7.2 u belt must stay in view at the plate.
 - The tall-tower keys (`tallSightAhead`, `tallMaxDistance`, `heroFit*`, `maxZoomHeight`), the fog push-back and the hanging-lamp sight culling were removed (lead decision): with a bounded tower they never trigger.
@@ -207,23 +207,25 @@ Each kitchen has weighted ingredient pools (`content.ts`). The same chunk theref
 | breather | −0.4 | 30–36 s | ×0.5 | quick payout after a hard level |
 | milestone / boss | +0.2 / +0.3 | 44–52 / 46–56 s | ×1.1 / ×1.2 | authored |
 
-**Difficulty curve.** Speed (u/s) and hazard density (per 100 u) rise inside each kitchen and partly reset at each new kitchen (a sawtooth) while new mechanics are taught.
+**Difficulty curve.** Speed (u/s) and hazard density (per 100 authored u) rise inside each kitchen and partly reset at each new kitchen (a sawtooth) while new mechanics are taught.
 
-| Kitchen | Speed | Hazards /100 u | Chunk difficulty |
+**Speed +20% [A][I] (user request 2026-12-04).** Config keeps the authored speeds and distances; the game runs every level at authored speed × 1.2 (`BALANCE.track.speedScale`) and stretches every along-track distance × 1.2 (`zScale`: segment positions, gaps, pickup spacing, hazard/station positions, level length). Object sizes and collision depths stay. So seconds are unchanged: run length, pickups per second, reaction gaps, telegraphs and safe windows; only the on-screen speed is higher. Lateral steering is untouched. Speeds below are runtime (authored in brackets); archetype offsets above are authored (× 1.2 at runtime).
+
+| Kitchen | Speed (runtime) | Hazards /100 authored u | Chunk difficulty |
 |---|---|---|---|
-| Classic | 8.4–10.6 (v0.1), then 9.2→11.0 | 0.8→2.0 | 1–2 → 2–4 |
-| Diner | 10.0→11.6 | 1.6→2.4 | 1–3 → 2–4 |
-| Premium | 10.4→12.0 | 1.8→2.6 | 1–3 → 3–5 |
-| Factory | 10.8→12.4 | 2.0→2.8 | 2–4 → 3–5 |
-| Future | 11.2→12.8 | 2.2→3.0 (cap 3.0) | 2–4 → 3–5 |
+| Classic | 10.1–12.7 (v0.1 8.4–10.6), then 11.0→13.2 (9.2→11.0) | 0.8→2.0 | 1–2 → 2–4 |
+| Diner | 12.0→13.9 (10.0→11.6) | 1.6→2.4 | 1–3 → 2–4 |
+| Premium | 12.5→14.4 (10.4→12.0) | 1.8→2.6 | 1–3 → 3–5 |
+| Factory | 13.0→14.9 (10.8→12.4) | 2.0→2.8 | 2–4 → 3–5 |
+| Future | 13.4→15.4 (11.2→12.8) | 2.2→3.0 (cap 3.0) | 2–4 → 3–5 |
 
-Fairness rules: forced lane changes are at least 1.0 s apart at level speed (target 1.25 s); at least 18 × 0.7 = 12.6 pickups per 100 u; timed hazards always have a telegraph and a safe window of at least 1.2 s.
+Fairness rules: forced lane changes are at least 1.0 s apart at level speed (target 1.25 s); the spatula counts as a side hazard here; at least 18 × 0.7 = 12.6 pickups per 100 authored u (÷ 1.2 per world u); timed hazards always have a telegraph and a safe window of at least 1.2 s; a press or a down spatula never passes the centre by more than 0.2 u and leaves ≥ 3.4 u free.
 
 **Unlock schedule** (something new every 1–3 levels through L20; in the second half of each kitchen a combo debut or milestone every 2–4 levels):
-L2 knife, spoiled, ×2 gates · L3 hot plate, forks, sauce, hot grill, Protection · L4 bacon, press, melter · L5 Mega Burger, Empire screen · L6 dispenser · L7 onion · L8 Food Truck · L9 Onion Crunch · L10 Lunch Rush · L11 Double Grill · L12 debut double-vs-hot · L13 spatula · L15 Spatula Alley · L17 dispenser pairs · L18 Hazard Alley · L20 boss · L21 Diner, chicken, Fast Food · L22 recipe · L23 toaster · L25 egg · L26 recipe · L27 hands · L29 swiss · L30 Rush Hour · L31 Drive-Thru · L32 debut · L33 jalapeño · L35 recipe · L36 debut · L40 boss · L41 Premium, brioche, Premium House · L42 slicer · L43 flambé · L44 debut · L45 wagyu · L46 recipe · L48 mushrooms · L49 recipe · L50 Chef's Table · L53, L56 debuts · L60 boss · L61 Factory, BBQ, Burger Factory · L62 recipe · L63 claw · L66 club bun · L67 recipe · L69 mega dispenser · L70 Assembly Line · L72, L73, L76 debuts · L80 boss · L81 Future, plant, charcoal bun, Franchise · L82 recipe · L83 laser · L84 debut · L85 recipe printer · L87 debut · L90 Orbit Diner · L93 debut · L100 Burger Galaxy → Endless.
+L2 knife, spoiled, ×2 gates · L3 hot plate, forks, sauce, hot grill, Protection · L4 bacon, press, melter · L5 Mega Burger, Burger Town · L6 dispenser · L7 onion · L8 Food Truck · L9 Onion Crunch · L10 Lunch Rush · L11 Double Grill · L12 debut double-vs-hot · L13 spatula · L15 Spatula Alley · L17 dispenser pairs · L18 Hazard Alley · L20 boss · L21 Diner, chicken, Fast Food · L22 recipe · L23 toaster · L25 egg · L26 recipe · L27 hands · L29 swiss · L30 Rush Hour · L31 Drive-Thru · L32 debut · L33 jalapeño · L35 recipe · L36 debut · L40 boss · L41 Premium, brioche, Premium House · L42 slicer · L43 flambé · L44 debut · L45 wagyu · L46 recipe · L48 mushrooms · L49 recipe · L50 Chef's Table · L53, L56 debuts · L60 boss · L61 Factory, BBQ, Burger Factory · L62 recipe · L63 claw · L66 club bun · L67 recipe · L69 mega dispenser · L70 Assembly Line · L72, L73, L76 debuts · L80 boss · L81 Future, plant, charcoal bun, Franchise · L82 recipe · L83 laser · L84 debut · L85 recipe printer · L87 debut · L90 Orbit Diner · L93 debut · L100 Burger Galaxy → Endless.
 
 ## Endless mode [A][I]
-Starts after L100. All content is unlocked. The visual kitchen rotates every 5 levels. Archetypes cycle (standard, feast, gauntlet, route, cook, standard, breather, feast, gauntlet). Every 10th endless level remixes a milestone or boss at endless speed. Speed starts at 12.0, adds 0.02 per level and caps at 13.5. Hazard density is 2.8. Payout uses ×10, plus 5% per 10 endless levels (at most ×2 extra).
+Starts after L100. All content is unlocked. The visual kitchen rotates every 5 levels. Archetypes cycle (standard, feast, gauntlet, route, cook, standard, breather, feast, gauntlet). Every 10th endless level remixes a milestone or boss at endless speed. Speed starts at 14.4, adds 0.024 per level and caps at 16.2 (authored 12.0 + 0.02, cap 13.5, × 1.2 since 2026-12-04). Hazard density is 2.8. Payout uses ×10, plus 5% per 10 endless levels (at most ×2 extra).
 
 ## Economy [A]
 **Payout** [I] = v0.1 payout × kitchen menu multiplier (1 / 1.6 / 3.2 / 5.6 / 10).
@@ -245,7 +247,11 @@ Starts after L100. All content is unlocked. The visual kitchen rotates every 5 l
 
 Totals to max: v0.1 three ≈ $129k; Burger Value 16–25 ≈ $3.5M more ($39.5k → $1.12M per level: the late/endless sink); Protection ≈ $21k; Business Income ≈ $515k.
 
-**Restaurant empire [I].** A 3D Empire screen with 7 plots (drag to pan; locked plots show their unlock level). Tapping a plot opens its card: Buy, or Upgrade to the next stage. Each stage adds visible details. The Burger Stand is the v0.1 kiosk; since 2026-12-04 it lives on the Empire screen only (the run ends at the pickup counter).
+**Burger Town [A][I]** (user-approved 2026-12-04, variant B; replaces the Empire screen). A walkable 3D town (`src/config/town.ts`). The player character walks (WASD / arrows, click-and-hold on PC; floating joystick on touch); camera follows at a fixed yaw, ~50° down. Businesses are bought **only on the map**; the 5 upgrades stay on the results screen. Economy (costs, income) is unchanged.
+- **Pads:** every business has a pad (r 1.4 m) in front of its plot. Stand on it: after a 0.4 s dwell the balance drains into the next stage over T = clamp(0.5 + 0.25·log10(cost), 1, 2) s (HUD money counts down, the ring fills, the price tag counts down). Stepping off stops at once. **Partial pay is kept as a saved deposit** (never refunded, never lost); the tag then shows "Remaining". When the deposit reaches the price the stage is bought: scaffold pop, the stage rises, confetti + build sound, more customers/cars. A pad needs a step-off before it drains again. Locked pads show "Level N" and never drain. No coin stack on the character.
+- **Districts** open free with their kitchen level: Old Town (Stand, Food Truck) L5, Diner Blvd (Fast Food, Drive-Thru) L21, Riverside (Premium House) L41, Docks (Factory) L61, Skyline (Franchise) L81. Locked districts are fenced with "Opens at level N". The first visit after an opening plays a skippable 1.5 s barrier-fold moment with a banner. A business is buyable at max(its unlock level, its district level): the Stand's stage 2 now waits for L5 (was L1).
+- **Life:** pedestrians walk loops, cars loop on Main Street and stop at crossings; shoppers per business scale with its stage; one coin pop per passive-income tick over every owned business.
+- **Entry / return:** Town tile on the ready menu (locked below L5) and on the results screen; BUILD on the next-goal strip opens the town next to that pad. Back to the runs at once: the Play button (shows the next level), Space / Enter / Esc, or walking onto the Play stop; from results this goes straight to the next level's ready screen. The next-goal strip shows what is still missing (cost − deposit).
 - Level select [I]: tabs per kitchen + Endless; any level ≤ the highest reached can be replayed (payout as normal).
 - Unlock popups [I]: one popup per newly reached level lists its unlocks (bigger "NEW KITCHEN" variant); seen ids are saved.
 | Business | Unlock | Stage costs (S1 = buy) | Base $/min per stage |
@@ -258,7 +264,7 @@ Totals to max: v0.1 three ≈ $129k; Burger Value 16–25 ≈ $3.5M more ($39.5k
 | Burger Factory | L61 | 60k / 140k / 220k / 320k | 1050 / 1350 / 1700 / 2200 |
 | International Franchise | L81 | 130k / 300k / 550k / 900k | 2000 / 2500 / 3000 / 3500 |
 
-Pricing rule: a new business (S1) costs about 1.5–2 runs at its unlock level and is priced below the previous business's upper stages, so it is bought soon after it unlocks. Stages 2–4 are the long goals; Factory S4 and Franchise S2–4 carry into endless. Stage counts are fixed by the Empire art.
+Pricing rule: a new business (S1) costs about 1.5–2 runs at its unlock level and is priced below the previous business's upper stages, so it is bought soon after it unlocks. Stages 2–4 are the long goals; Factory S4 and Franchise S2–4 carry into endless. Stage counts are fixed by the town art (one model per stage).
 
 **Passive and offline income [I]**
 - Rate = Σ owned stage $/min × (1 + 5% × Business Income level).
@@ -307,7 +313,7 @@ L1–9 are unchanged: the first upgrade is affordable after run 1 even after a c
 |---|---|---|
 | 0–30 s | L1 | first pickups at about 1.5 s, the grill tip, cooked patties, the tower grows |
 | 30–60 s | L1 end | customers take their portions and pay, coins, first 1–2 upgrades bought |
-| 5 min | L4–5 | 4 hazards learned, Bacon recipe, about 10 upgrade levels, Stand S2 (Empire), Mega Burger, Empire preview |
+| 5 min | L4–5 | 4 hazards learned, Bacon recipe, about 10 upgrade levels, Burger Town opens, Stand S2, Mega Burger |
 | 10 min | L9 | dispenser, onion, Food Truck card, Onion Crunch, Lunch Rush next |
 | 30 min | L27 | Diner since about 22 min: new look, ×1.6 prices, chicken, toaster, egg, hands; Fast Food card (≈ 2 runs if saved) |
 | 1 h | L50 | Fast Food and Drive-Thru owned, Diner boss, Premium kitchen, slicer, flambé, wagyu, Premium House bought |
@@ -322,7 +328,7 @@ L1–9 are unchanged: the first upgrade is affordable after run 1 even after a c
 - Risk 3: without a fail state, skill has no target beyond money. See the stars proposal below.
 
 ## Changes to approved v0.1 behaviour [A] (accepted by the lead 2026-12-03 as direct consequences of the user's v0.2 request)
-1. The kiosk becomes the Burger Stand. Its 5 stages are bought on the Empire screen and map to the v0.1 kiosk tiers. This replaces "the kiosk grows at 3/7/12/18 total upgrade levels". v1 saves start at stage = old tier + 1.
+1. The kiosk becomes the Burger Stand. Its 5 stages are bought in Burger Town (was the Empire screen) and map to the v0.1 kiosk tiers. This replaces "the kiosk grows at 3/7/12/18 total upgrade levels". v1 saves start at stage = old tier + 1.
 2. The level loop ("after L5, loop with +6% speed") is replaced by 100 levels plus endless.
 3. The payout gains the kitchen multiplier (L1–5 unchanged). The milestone ×1.25 was removed in the stage-7 balance pass.
 4. Ingredient Multiplier at max = 100% doubles, so long late levels often hit the 220-layer cap. Since 2026-12-04, items arriving at the cap are absorbed and their value counts.

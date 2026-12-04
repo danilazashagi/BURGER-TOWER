@@ -402,7 +402,8 @@ const CLASSIC: KitchenArt = {
 
 /** Conveyor modules, counters on both sides and wall modules (shared by every kitchen). */
 function standardLayout(p: Placer, ctr: string[], wall = 'wall'): void {
-  for (let z = p.z0; z - CONV_M / 2 > p.zBelt - 0.01; z -= CONV_M) p.put('conv', 0, 0, z);
+  // every other module is turned 180° so the gear motor of the Blender module alternates sides (symmetric otherwise)
+  for (let z = p.z0, k = 0; z - CONV_M / 2 > p.zBelt - 0.01; z -= CONV_M, k++) p.put('conv', 0, 0, z, k % 2 ? PI : 0);
   let n = 0;
   for (let z = p.z0; z > p.z1 - CTR_M && z + CTR_M / 2 > p.zDeck; z -= CTR_M, n++) {
     p.put(ctr[n % ctr.length], 0, 0, z);

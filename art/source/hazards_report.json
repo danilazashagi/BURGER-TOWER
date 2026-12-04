@@ -1,0 +1,85 @@
+{
+ "knife": {
+  "parts": {
+   "hz_knife_arm": 74,
+   "hz_knife_head": 764,
+   "hz_knife_post": 884,
+   "hz_knife_rotor": 724
+  },
+  "total": 2446
+ },
+ "hotplate": {
+  "parts": {
+   "hz_board": 44,
+   "hz_hotplate_body": 444,
+   "hz_hotplate_ctrl": 260,
+   "hz_signpost": 292
+  },
+  "total": 1040
+ },
+ "spoiled": {
+  "parts": {
+   "hz_signpost_s": 796
+  },
+  "total": 796
+ },
+ "press": {
+  "parts": {
+   "hz_press_beam": 64,
+   "hz_press_carriage": 546,
+   "hz_press_frame": 1282,
+   "hz_press_head": 862,
+   "hz_press_lbl": 2
+  },
+  "total": 2756
+ },
+ "hands": {
+  "parts": {
+   "hz_hands_counter": 840,
+   "hz_hands_glove": 1290,
+   "hz_hands_sign": 84,
+   "hz_hands_sleeve": 32
+  },
+  "total": 2246
+ },
+ "flambe": {
+  "parts": {
+   "hz_flambe_burner": 476,
+   "hz_flambe_pipe": 46,
+   "hz_flambe_tray": 220,
+   "hz_flambe_valve": 376
+  },
+  "total": 1118
+ },
+ "claw": {
+  "parts": {
+   "hz_claw_base": 606,
+   "hz_claw_carriage": 486,
+   "hz_claw_fingers": 756,
+   "hz_claw_head": 774,
+   "hz_claw_rod": 36,
+   "hz_claw_top": 858
+  },
+  "total": 3516
+ },
+ "laser": {
+  "parts": {
+   "hz_laser_base": 258,
+   "hz_laser_column": 38,
+   "hz_laser_head": 712,
+   "hz_laser_lbl": 2,
+   "hz_laser_mast": 72
+  },
+  "total": 1082
+ },
+ "spatula": {
+  "parts": {
+   "hz_spatula": 682,
+   "hz_spatula_blade": 530,
+   "hz_spatula_handle": 664,
+   "hz_spatula_hub": 468
+  },
+  "total": 2344
+ },
+ "_glb_kb": 265.9
+}

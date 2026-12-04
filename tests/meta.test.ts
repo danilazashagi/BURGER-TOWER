@@ -1,4 +1,4 @@
-// Meta-progression tests (Save v2, Economy, Empire, Passive). Dependency-free runner.
+// Meta-progression tests (Save v3, Economy, Empire + town deposits, Passive). Dependency-free runner.
 // Run: npm run test   (node --experimental-strip-types with tests/ts-resolve.mjs)
 
 import { Save, SAVE_KEYS, defaultSave, v1KioskTier } from '../src/core/Save';
@@ -60,7 +60,7 @@ test('v1 -> v2 migration (fields, kiosk tier -> stand stage, tips folded)', () =
   const v1Raw = st.getItem(SAVE_KEYS.v1);
   const s = new Save(st);
   eq(s.loadedFrom, 'v1');
-  eq(s.data.version, 2);
+  eq(s.data.version, 3);
   eq(s.data.level, 7);
   eq(s.data.maxLevelReached, 8);
   eq(s.data.money, 1234);
@@ -98,7 +98,7 @@ test('garbage JSON, no backup -> defaults (and repaired on disk)', () => {
   const s = new Save(st);
   eq(s.loadedFrom, 'defaults');
   eq(s.data.money, 0);
-  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 2);
+  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 3);
 });
 
 test('garbage JSON with backup -> backup', () => {
@@ -336,6 +336,7 @@ test('empire: start state, unlock by maxLevelReached, buy', () => {
 
 test('empire: stand upgrades to max = kiosk tier 4; income with Business Income', () => {
   const { s, e, em } = makeEmpire();
+  s.data.maxLevelReached = 5; // Burger Town (Old Town) opens at L5
   const st = biz('stand').stages;
   s.data.money = st.slice(1).reduce((a, x) => a + x.cost, 0);
   for (let st = 2; st <= 5; st++) eq(em.buy('stand'), st);
@@ -368,11 +369,14 @@ test('nextGoal: unlock vs purchase vs kitchen', () => {
   ok(g.items!.includes('Knife'));
   s.data.money = 400;
   g = em.nextGoal(100)!;
+  eq(g.kind, 'unlock', 'no purchase goal before the town opens (L5)');
+  s.data.level = 4; s.data.maxLevelReached = 5;
+  g = em.nextGoal(100)!;
   eq(g.kind, 'stage');
   eq(g.runs, 0);
   eq(g.label, 'Burger Stand stage 2');
   s.data.money = 0;
-  g = em.nextGoal(100)!;  // 4 runs vs next level unlock
+  g = em.nextGoal(100)!;  // 4 runs vs next level unlock (L5 Mega Burger)
   eq(g.kind, 'unlock');
   s.data.level = 19;      // next level L20 boss, L21 Diner
   g = em.nextGoal(0)!;
@@ -387,6 +391,152 @@ test('nextGoal: unlock vs purchase vs kitchen', () => {
   s.data.level = 150;    // endless: purchases only
   g = em.nextGoal(1000)!;
   ok(g.kind === 'business' || g.kind === 'stage');
+});
+
+// ---------------------------------------------------------------- Save v3 + Burger Town deposits
+
+test('v2 -> v3 migration is lossless; open districts seeded as seen; v2 key untouched', () => {
+  const st = new MemStore();
+  const v2 = { ...defaultSave(), version: 2 } as Record<string, unknown>;
+  delete v2.town;
+  Object.assign(v2, {
+    level: 44, maxLevelReached: 45, money: 123456, totalEarned: 999999,
+    upgrades: { startIngredients: 5, burgerValue: 9, multiplier: 3, protection: 2, businessIncome: 4 },
+    businesses: { stand: 5, truck: 4, fastFood: 2, driveThru: 1, premiumHouse: 1, factory: 0, franchise: 0 },
+    sound: false, music: true, settings: { sfxVolume: 0.5, musicVolume: 0.25 },
+    passive: { lastSeenWallMs: T0, highWaterWallMs: T0 + 5, pending: { seq: 3, amount: 777, awayMs: HOUR }, lastClaimedSeq: 2, seq: 3, remainder: 12.5 },
+    seenUnlocks: ['k:diner', '_seeded'], tips: ['grill'], stats: { runs: 50, bestTower: 120, bestPayout: 9000, recent: [{ payout: 5000, sec: 40 }] },
+  });
+  const raw = JSON.stringify(v2);
+  st.setItem(SAVE_KEYS.v2, raw);
+  const s = new Save(st);
+  eq(s.loadedFrom, 'v2');
+  eq(s.data.version, 3);
+  const d = s.data as unknown as Record<string, unknown>;
+  for (const k of ['level', 'maxLevelReached', 'money', 'totalEarned', 'sound', 'music']) eq(d[k], v2[k], k);
+  for (const k of ['upgrades', 'businesses', 'settings', 'passive', 'seenUnlocks', 'tips', 'stats']) eq(JSON.stringify(d[k]), JSON.stringify(v2[k]), k);
+  eq(JSON.stringify(s.data.town.deposits), JSON.stringify({ stand: 0, truck: 0, fastFood: 0, driveThru: 0, premiumHouse: 0, factory: 0, franchise: 0 }));
+  eq(s.data.town.districtsSeen, 0b111, 'oldtown, diner, riverside open at L45');
+  eq(s.data.town.pos, null);
+  eq(st.getItem(SAVE_KEYS.v2), raw, 'v2 key untouched');
+  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 3, 'v3 written');
+  // next load reads v3, not v2 again
+  s.data.town.deposits.truck = 0; s.data.money = 5; s.write();
+  eq(new Save(st).loadedFrom, 'main');
+});
+
+test('v2 backup used when the v2 main is corrupt (no v3 yet)', () => {
+  const st = new MemStore();
+  const good = { ...defaultSave(), version: 2, money: 4242 } as Record<string, unknown>;
+  delete good.town;
+  st.setItem(SAVE_KEYS.v2, '{"version":2,"money":-5}');
+  st.setItem(SAVE_KEYS.v2backup, JSON.stringify(good));
+  const s = new Save(st);
+  eq(s.loadedFrom, 'v2');
+  eq(s.data.money, 4242);
+});
+
+test('v3 town validation: deposits clamped to [0, cost-1], bad values -> corrupt/backup, pos checked', () => {
+  const st = new MemStore();
+  const d = defaultSave();
+  (d.town.deposits as Record<string, number>).stand = 99999; // stand stage 1 -> next cost 400
+  (d.town.deposits as Record<string, number>).truck = 10;   // truck stage 0 -> cost 3000: fine
+  d.town.districtsSeen = 999;
+  d.town.pos = [3.5, -2];
+  st.setItem(SAVE_KEYS.main, JSON.stringify(d));
+  let s = new Save(st);
+  eq(s.loadedFrom, 'main');
+  eq(s.data.town.deposits.stand, biz('stand').stages[1].cost - 1);
+  eq(s.data.town.deposits.truck, 10);
+  eq(s.data.town.districtsSeen, 31, 'clamped to the 5 district bits');
+  eq(JSON.stringify(s.data.town.pos), '[3.5,-2]');
+  // maxed business keeps no deposit
+  const m = defaultSave(); m.businesses.stand = 5; (m.town.deposits as Record<string, number>).stand = 50;
+  st.setItem(SAVE_KEYS.main, JSON.stringify(m));
+  eq(new Save(st).data.town.deposits.stand, 0);
+  // negative / non-finite deposit = corrupt -> backup
+  const bak = defaultSave(); bak.money = 31;
+  st.setItem(SAVE_KEYS.backup, JSON.stringify(bak));
+  st.setItem(SAVE_KEYS.main, '{"version":3,"money":10,"town":{"deposits":{"stand":-4}}}');
+  s = new Save(st);
+  eq(s.loadedFrom, 'backup');
+  eq(s.data.money, 31);
+  st.setItem(SAVE_KEYS.main, '{"version":3,"money":10,"town":{"pos":["a",2]}}');
+  eq(new Save(st).loadedFrom, 'backup');
+});
+
+test('town: partial deposit is kept and saved; remaining + nextGoal use it; completion buys once', () => {
+  const st = new MemStore();
+  const s = new Save(st);
+  const em = new Empire(s, new Economy(s));
+  s.data.maxLevelReached = 5; s.data.level = 4;
+  const cost = biz('stand').stages[1].cost;
+  s.data.money = 150;
+  let r = em.deposit('stand', 1e9, true);
+  eq(r.paid, 150); eq(r.stage, 0);
+  eq(s.data.money, 0);
+  eq(em.deposited('stand'), 150);
+  eq(em.remaining('stand'), cost - 150);
+  eq(JSON.parse(st.getItem(SAVE_KEYS.main)!).town.deposits.stand, 150, 'deposit saved');
+  eq(em.info('stand').remaining, cost - 150);
+  // reload keeps it (never refunded, never lost)
+  const s2 = new Save(st);
+  eq(s2.data.town.deposits.stand, 150);
+  eq(s2.data.money, 0);
+  // nextGoal counts the remaining part
+  s.data.money = cost - 150;
+  let g = em.nextGoal(100)!;
+  eq(g.kind, 'stage'); eq(g.remaining, cost - 150); eq(g.runs, 0);
+  // drain in small steps: exactly one purchase, deposit resets, total spent = cost
+  s.data.money = 10_000;
+  let stages = 0, paid = 0;
+  for (let i = 0; i < 1000 && stages === 0; i++) { r = em.deposit('stand', 7.9); paid += r.paid; if (r.stage) stages++; }
+  eq(stages, 1); eq(em.stage('stand'), 2);
+  eq(paid, cost - 150);
+  eq(s.data.money, 10_000 - (cost - 150));
+  eq(em.deposited('stand'), 0);
+  eq(JSON.parse(st.getItem(SAVE_KEYS.main)!).businesses.stand, 2, 'purchase written');
+  // locked business never drains
+  s.data.money = 1e6;
+  eq(em.deposit('fastFood', 1000).paid, 0);
+  eq(s.data.money, 1e6);
+  // maxed business never drains
+  s.data.businesses.stand = 5;
+  eq(em.deposit('stand', 1000).paid, 0);
+  g = em.nextGoal(1e9)!;
+  ok(g.businessId !== 'stand');
+});
+
+test('town: money + deposits + bought stage costs is conserved over any drain pattern', () => {
+  const s = new Save(new MemStore());
+  const em = new Empire(s, new Economy(s));
+  s.data.maxLevelReached = 100;
+  const start = 2_000_000;
+  s.data.money = start;
+  let spent = 0;
+  const ids = BUSINESSES.map((b) => b.id);
+  for (let i = 0; i < 20000; i++) {
+    const id = ids[i % ids.length];
+    const before = em.nextCost(id);
+    const r = em.deposit(id, (i * 37) % 900 + 0.5);
+    if (r.stage) spent += before!;
+  }
+  let dep = 0;
+  for (const id of ids) dep += s.data.town.deposits[id];
+  eq(s.data.money + dep + spent, start);
+});
+
+test('districts gate businesses: town (Old Town) opens at L5', () => {
+  const s = new Save(new MemStore());
+  const em = new Empire(s, new Economy(s));
+  s.data.money = 1e6;
+  ok(!em.isUnlocked('stand'));
+  eq(em.buy('stand'), 0);
+  s.data.maxLevelReached = 5;
+  ok(em.isUnlocked('stand'));
+  eq(em.unlockLevel('premiumHouse'), 41);
+  eq(em.unlockLevel('stand'), 5);
+  eq(em.buy('stand'), 2);
 });
 
 // ---------------------------------------------------------------- Passive

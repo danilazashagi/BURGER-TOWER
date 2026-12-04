@@ -1,0 +1,197 @@
+{
+ "props": {
+  "prop_tree_round": 544,
+  "prop_tree_plane": 736,
+  "prop_tree_pine": 288,
+  "prop_tree_palm": 1158,
+  "prop_hedge": 362,
+  "prop_flowerbed": 1302,
+  "prop_lamp": 402,
+  "prop_lamp_diner": 358,
+  "prop_lamp_brass": 182,
+  "prop_lamp_dock": 142,
+  "prop_lamp_future": 306,
+  "prop_bench": 300,
+  "prop_bench_dark": 300,
+  "prop_bin": 344,
+  "prop_cone": 122,
+  "prop_burger_giant": 766,
+  "prop_airship": 694,
+  "prop_scaffold": 812,
+  "prop_pad": 734,
+  "prop_playstop": 433,
+  "prop_barrier": 232,
+  "prop_barrier_banner": 144,
+  "prop_car_red": 848,
+  "prop_car_blue": 868,
+  "prop_car_yellow": 1022,
+  "prop_car_green": 848,
+  "prop_car_van": 932,
+  "prop_car_truck": 754,
+  "prop_ped_a": 946,
+  "prop_ped_b": 1070,
+  "prop_ped_c": 1066,
+  "prop_ped_d": 942,
+  "prop_ped_e": 1066,
+  "prop_ped_f": 1026,
+  "prop_staff_chef": 1130,
+  "prop_staff_cashier": 1118,
+  "prop_staff_doorman": 970,
+  "prop_staff_worker": 1036
+ },
+ "districts": {
+  "d0": {
+   "ground": 2552,
+   "water": 36,
+   "static": 4412,
+   "static_lite": 916,
+   "instances": {
+    "prop_tree_pine": 57,
+    "prop_bench": 10,
+    "prop_hedge": 38,
+    "prop_tree_round": 52,
+    "prop_lamp": 9
+   }
+  },
+  "d1": {
+   "ground": 1538,
+   "water": 24,
+   "static": 7744,
+   "static_lite": 1620,
+   "arch": 252,
+   "instances": {
+    "prop_lamp": 8,
+    "prop_tree_round": 8,
+    "prop_bench": 7,
+    "prop_flowerbed": 8,
+    "prop_bin": 2
+   }
+  },
+  "d2": {
+   "ground": 1474,
+   "static": 7412,
+   "static_lite": 1968,
+   "fence": 7780,
+   "instances": {
+    "prop_lamp_diner": 8,
+    "prop_tree_palm": 8,
+    "prop_bench": 2,
+    "prop_bin": 2,
+    "prop_flowerbed": 2
+   }
+  },
+  "d3": {
+   "ground": 1324,
+   "water": 40,
+   "static": 12000,
+   "static_lite": 2224,
+   "fence": 10676,
+   "instances": {
+    "prop_lamp_brass": 8,
+    "prop_tree_plane": 6,
+    "prop_bench_dark": 2,
+    "prop_flowerbed": 2,
+    "prop_bin": 2
+   }
+  },
+  "d4": {
+   "ground": 974,
+   "water": 60,
+   "static": 8076,
+   "static_lite": 1102,
+   "fence": 6940,
+   "instances": {
+    "prop_lamp_dock": 6,
+    "prop_bin": 2,
+    "prop_tree_round": 2,
+    "prop_cone": 2
+   }
+  },
+  "d5": {
+   "ground": 1286,
+   "water": 40,
+   "static": 4776,
+   "static_lite": 1274,
+   "fence": 7548,
+   "instances": {
+    "prop_lamp_future": 6,
+    "prop_tree_round": 3,
+    "prop_bench": 2
+   }
+  }
+ },
+ "businesses": {
+  "stand": {
+   "plot": 564,
+   "lot": 768,
+   "stages": [
+    2692,
+    3382,
+    3998,
+    5140,
+    8938
+   ]
+  },
+  "truck": {
+   "plot": 758,
+   "lot": 788,
+   "stages": [
+    2804,
+    3700,
+    4332,
+    6672
+   ]
+  },
+  "fastFood": {
+   "plot": 622,
+   "lot": 858,
+   "stages": [
+    3392,
+    4926,
+    5306,
+    7380
+   ]
+  },
+  "driveThru": {
+   "plot": 400,
+   "lot": 908,
+   "stages": [
+    2527,
+    3439,
+    3596,
+    4948
+   ]
+  },
+  "premiumHouse": {
+   "plot": 520,
+   "lot": 888,
+   "stages": [
+    2960,
+    4788,
+    6482,
+    9268
+   ]
+  },
+  "factory": {
+   "plot": 380,
+   "lot": 988,
+   "stages": [
+    2296,
+    5078,
+    7326,
+    9140
+   ]
+  },
+  "franchise": {
+   "plot": 316,
+   "lot": 918,
+   "stages": [
+    1904,
+    2880,
+    3676,
+    4128
+   ]
+  }
+ },
+ "_glb_kb": 1803.2
+}

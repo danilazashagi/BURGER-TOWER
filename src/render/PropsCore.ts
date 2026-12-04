@@ -6,11 +6,13 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import type { StationType } from '../config/segments';
-import { F, type Kit, roundRect } from './kit';
+import { F, T, type Kit, roundRect } from './kit';
 import { canvasTexture } from './geo';
 import type { Materials } from './Materials';
 import type { PropHandles } from './Props';
 import { SIGN_FONT, addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
+import { glbDivider, glbFinishArch, glbGate, glbStation } from './StationModels';
+import { HZ, hzAdd } from './HazardModels';
 
 const PI = Math.PI;
 const IRON = '#2a2d33', STEEL = '#c9d3de', CHROME = '#eef2f6';
@@ -105,6 +107,8 @@ export class PropsCore {
 
   // ---------------------------------------------------------------- stations
   station(type: StationType, w: number, len: number): PropHandles {
+    const glb = glbStation(type, w, len, {}, { coal: this.coal, coalHot: this.coalHot, sauce: this.sauceMat }); // stations.glb
+    if (glb) return glb;
     const g = new THREE.Group();
     const out: PropHandles = { group: g };
     const z = -len / 2;
@@ -147,6 +151,8 @@ export class PropsCore {
 
   // ---------------------------------------------------------------- gates
   gate(info: { good: boolean; label: string; icon: string }, w: number): PropHandles {
+    const glb = glbGate(info, w, info.good ? this.gateGood : this.gateBad); // stations.glb
+    if (glb) return glb;
     const g = new THREE.Group();
     const out: PropHandles = { group: g };
     const h = 3.3;
@@ -194,7 +200,7 @@ export class PropsCore {
     const h = BALANCE.obstacles.knifeCutHeight;
     const side = x >= 0 ? 1 : -1;
     const px = side * 4.2 - x;
-    const frame = kitGeo(`knife|${r}|${px.toFixed(2)}`, (k) => {
+    const frame = () => kitGeo(`knife|${r}|${px.toFixed(2)}`, (k) => {
       k.rbox(1.0, 0.18, 1.0, 0.06, px, 0, 0, { c: '#2b2f37', ...F.steel });
       k.cyl(0.3, 0.34, h + 0.55, px, 0.18, 0, { c: (_x, y) => (y < 1.6 ? ((Math.floor((y * 2.5)) & 1) ? '#24262b' : '#ffcc1a') : '#3a404b'), ...F.paint }, 14);
       // arm + motor housing over the blade
@@ -204,11 +210,11 @@ export class PropsCore {
       for (let i = 0; i < 6; i++) k.bolt(Math.cos(i * 1.05) * 0.3, h + 0.88, Math.sin(i * 1.05) * 0.3, 0.05, { c: STEEL, ...F.steel }, 0);
       k.sphere(0.14, px, h + 0.85, 0, { c: '#ff3b30', glow: true }, 1, 1, 1, 8, 6);
     });
-    addKit(g, this.mats, frame);
+    if (!hzAdd(g, HZ.knifeFrame(h, px))) addKit(g, this.mats, frame()); // hazards.glb
     // no floor marker: the spinning rotor reads through its model and its real shadow on the belt
     const rotor = new THREE.Group();
     rotor.position.set(0, h, 0);
-    const blades = kitGeo(`knifeRotor|${r}`, (k) => {
+    const blades = () => kitGeo(`knifeRotor|${r}`, (k) => {
       k.cyl(0.24, 0.24, 0.3, 0, -0.15, 0, { c: '#2b2f37', ...F.steel }, 14);
       for (let i = 0; i < 3; i++) {
         const a = (i / 3) * PI * 2;
@@ -219,7 +225,7 @@ export class PropsCore {
         k.box(0.5, 0.06, 0.3, Math.cos(a) * 0.45, -0.03, -Math.sin(a) * 0.45, { c: '#e5322b', ...F.gloss, ao: 0 }, 0, a);
       }
     });
-    addKit(rotor, this.mats, blades);
+    if (!hzAdd(rotor, HZ.knifeRotor(r))) addKit(rotor, this.mats, blades());
     const plane = new THREE.Mesh(new THREE.CircleGeometry(r, 40).rotateX(-PI / 2), this.cutPlane);
     rotor.add(plane);
     g.add(rotor);
@@ -228,26 +234,36 @@ export class PropsCore {
 
   hotplate(w: number, len: number): PropHandles {
     const g = new THREE.Group();
-    const frame = kitGeo(`hotplate|${w}|${len}`, (k) => {
-      k.rbox(w + 0.1, 0.1, len + 0.1, 0.04, 0, 0, -len / 2, { c: '#1d1f24', ...F.steel });
-      warnPost(k, w / 2 + 0.05, 0.25, 1.5);
-    });
-    addKit(g, this.mats, frame, false);
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.1, len - 0.1).rotateX(-PI / 2), this.coil);
-    plate.position.set(0, 0.105, -len / 2);
-    (this.coil.map as THREE.Texture).repeat.set(1, 1);
-    g.add(plate);
+    if (!hzAdd(g, HZ.hotplate(w, len), false)) { // hazards.glb
+      const frame = kitGeo(`hotplate|${w}|${len}`, (k) => {
+        k.rbox(w + 0.1, 0.1, len + 0.1, 0.04, 0, 0, -len / 2, { c: '#1d1f24', ...F.steel });
+        warnPost(k, w / 2 + 0.05, 0.25, 1.5);
+      });
+      addKit(g, this.mats, frame, false);
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.1, len - 0.1).rotateX(-PI / 2), this.coil);
+      plate.position.set(0, 0.105, -len / 2);
+      (this.coil.map as THREE.Texture).repeat.set(1, 1);
+      g.add(plate);
+    }
     const s = signMesh(signTex('HOT!', '!', '#e5322b', { style: 'warn' }), 2.1, 1.05);
     s.position.set(w / 2 + 0.05, 2.1, 0.27);
     g.add(s);
     return { group: g };
   }
 
-  press(w: number): PropHandles {
+  /** Press frame + ram. `side` != 0: side press flush to that belt edge (2026-12-04), so only the outer post
+   *  stands (outside the belt) and a brace carries the beam; no post ever stands in the free lane. */
+  press(w: number, side = 0): PropHandles {
     const g = new THREE.Group();
     const H = 6.2;
-    const frame = kitGeo(`press|${w}`, (k) => {
+    const frame = () => kitGeo(`press|${w}|${side}`, (k) => {
+      if (side) {
+        const x = side * (w / 2 + 0.35);
+        k.rbox(1.0, 6.0, 0.4, 0.1, x + side * 0.05, 0.2, -0.45, { c: '#3a404b', ...F.paint }); // back web
+        k.add(new THREE.CylinderGeometry(0.13, 0.13, 2.9, 10), { c: '#3a404b', ...F.steel }, T(x - side * 0.85, H - 0.85, 0, 0, 0, side * 0.82));
+      }
       for (const s of [-1, 1]) {
+        if (side && s !== side) continue;
         const x = s * (w / 2 + 0.35);
         k.rbox(1.0, 0.2, 1.1, 0.06, x, 0, 0, { c: '#2b2f37', ...F.steel });
         k.rbox(0.5, H, 0.6, 0.12, x, 0.2, 0, { c: (_x, y) => (y < 2.4 ? ((Math.floor((y + _x * 0.3) / 0.4) & 1) ? '#24262b' : '#ffcc1a') : '#3a404b'), ...F.paint });
@@ -259,9 +275,9 @@ export class PropsCore {
       k.dome(0.3, -w / 2, H + 1.0, 0, { c: '#ff2a12', glow: true }, 1.1, 12);
       k.dome(0.3, w / 2, H + 1.0, 0, { c: '#ff2a12', glow: true }, 1.1, 12);
     });
-    addKit(g, this.mats, frame);
+    if (!(side && hzAdd(g, HZ.pressFrame(w, side)))) addKit(g, this.mats, frame()); // hazards.glb
     const ram = new THREE.Group();
-    const ramGeo = kitGeo(`pressRam|${w}`, (k) => {
+    const ramGeo = () => kitGeo(`pressRam|${w}`, (k) => {
       k.rbox(w, 1.0, 1.7, 0.14, 0, -0.5, 0, { c: (_x, _y, _z, _nx, _ny, nz) => (nz > 0.7 ? '#ffcc1a' : '#9aa6b4'), ...F.steel, ao: 0.25 }, 0, 0, 0, 2);
       k.box(w - 0.3, 0.42, 0.04, 0, -0.21, 0.86, { c: (x) => ((Math.floor((x + 10) / 0.35) & 1) ? '#24262b' : '#ffcc1a'), ...F.paint, ao: 0 });
       for (const s of [-1, 1]) for (const y of [-0.25, 0.25]) k.bolt(s * (w / 2 - 0.2), y, 0.86, 0.07, { c: STEEL, ...F.steel });
@@ -269,7 +285,7 @@ export class PropsCore {
       k.cyl(0.28, 0.28, 6.5, 0, 0.5, 0, { c: CHROME, ...F.chrome, ao: 0 }, 14);
       k.cyl(0.45, 0.45, 0.3, 0, 0.5, 0, { c: '#3a404b', ...F.paint }, 14);
     });
-    addKit(ram, this.mats, ramGeo);
+    if (!(side && hzAdd(ram, HZ.pressRam(w, side)))) addKit(ram, this.mats, ramGeo());
     g.add(ram); // the ram casts the real sun shadow onto the belt (no painted floor zone)
     return { group: g, ram };
   }
@@ -277,7 +293,7 @@ export class PropsCore {
   spoiledMarker(): PropHandles {
     const g = new THREE.Group();
     // the spoiled food itself (World.render) + its stink carry the read; no puddle or ring on the belt
-    addKit(g, this.mats, kitGeo('spoiled', (k) => warnPost(k, 0, -0.05, 1.05)));
+    if (!hzAdd(g, HZ.spoiled())) addKit(g, this.mats, kitGeo('spoiled', (k) => warnPost(k, 0, -0.05, 1.05))); // hazards.glb
     const s = signMesh(signTex('YUCK!', '🤢', '#5f8a1a'), 1.3, 0.65);
     s.position.set(0, 1.45, 0);
     g.add(s);
@@ -285,6 +301,8 @@ export class PropsCore {
   }
 
   divider(len: number): PropHandles {
+    const glb = glbDivider(len); // stations.glb
+    if (glb) return glb;
     const g = new THREE.Group();
     const geo = kitGeo(`divider|${len}`, (k) => {
       k.rbox(0.56, 0.62, len, 0.18, 0, 0, -len / 2, { c: (x, y, z) => ((Math.floor((z - y * 1.2) / 0.6) & 1) ? '#ffffff' : '#e5322b'), ...F.gloss, ao: 0.2 }, 0, 0, 0, 2);
@@ -301,6 +319,8 @@ export class PropsCore {
 
   // ---------------------------------------------------------------- finish
   finishArch(): PropHandles {
+    const glb = glbFinishArch(this.checkerMat, this.finishMat); // stations.glb
+    if (glb) return glb;
     const g = new THREE.Group();
     const out: PropHandles = { group: g };
     const W = BALANCE.track.width;

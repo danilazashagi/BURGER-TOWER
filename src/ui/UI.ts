@@ -1,6 +1,6 @@
 // DOM overlay: HUD, toasts, floating texts, ready menu (Play + next goal), pause,
 // results + upgrades, modals (offline claim, unlock popups, level select, settings).
-// The Empire screen DOM lives in EmpireUI. Visual system: style.css; object icons: render/UiIcons.ts
+// The Burger Town HUD lives in TownUI. Visual system: style.css; object icons: render/UiIcons.ts
 // (3D renders) + render/Icons.ts (ingredient renders); chrome glyphs: glyphs.ts (SVG).
 
 import './style.css';
@@ -9,7 +9,7 @@ import { FEEL } from '../config/feel';
 import { FALLBACK_VARIANT, variantFor, type ExtVariant, type Kind } from '../config/ingredients';
 import { KITCHENS } from '../config/content';
 import { MILESTONES, ENDLESS } from '../config/progression';
-import type { UpgradeIdV2 } from '../config/economy';
+import type { BusinessId, UpgradeIdV2 } from '../config/economy';
 import { kitchenMenuMultiplier, type UpgradeInfo } from '../meta/Economy';
 import type { NextGoal } from '../meta/Empire';
 import { allUnlocks, type UnlockEntry } from '../meta/Unlocks';
@@ -97,7 +97,10 @@ export interface ResultsOpts {
   goal: () => NextGoal | null;
   onBuy: (id: UpgradeIdV2) => boolean;
   onNext: () => void;
-  onEmpire: () => void;
+  /** Opens Burger Town (spawn at the Play stop / last position). */
+  onTown: () => void;
+  /** BUILD on the next-goal strip: opens the town next to that business's pad. */
+  onBuild: (id: BusinessId) => void;
   onLevels: () => void;
   onTotalShown: (x: number, y: number) => void;
 }
@@ -158,7 +161,8 @@ export class UI {
   private shieldFx: HTMLElement;
   private moneyTickEl: HTMLElement;
   private menu: HTMLElement;
-  private empireBadge: HTMLElement;
+  private townBadge: HTMLElement;
+  private pauseBtn!: HTMLElement;
   private readyBar: HTMLElement;
   private readyGoal: HTMLButtonElement;
   private readyGoalData: NextGoal | null = null;
@@ -167,7 +171,9 @@ export class UI {
   private modalQueue: Array<() => HTMLElement> = [];
   onPause: (() => void) | null = null;
   /** Ready-screen menu buttons. */
-  onMenu: ((item: 'empire' | 'levels' | 'settings') => void) | null = null;
+  onMenu: ((item: 'town' | 'levels' | 'settings') => void) | null = null;
+  /** BUILD on the ready screen's next-goal strip. */
+  onBuild: ((id: BusinessId) => void) | null = null;
   /** Ready-screen Play button (same as the first drag). */
   onPlay: (() => void) | null = null;
   /** UI sound hook (clicks, panel open/close, errors). */
@@ -186,6 +192,7 @@ export class UI {
     this.topEl = top;
     const pause = el('button', 'ibtn ibtn-blue pause-btn', G.pause);
     pause.setAttribute('aria-label', 'Pause');
+    this.pauseBtn = pause;
     pause.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.onPause?.(); });
     this.moneyBox = el('div', 'pill money', `${COIN}<span class="num"></span>`);
     this.moneyText = this.moneyBox.querySelector('.num')!;
@@ -224,7 +231,7 @@ export class UI {
 
     // ---- ready menu: side buttons + bottom bar (next goal + Play)
     this.menu = el('div', 'menu-side');
-    const items: Array<['empire' | 'levels' | 'settings', string, string]> = [['empire', 'ui_empire', 'Empire'], ['levels', 'ui_levels', 'Levels'], ['settings', 'ui_settings', 'Settings']];
+    const items: Array<['town' | 'levels' | 'settings', string, string]> = [['town', 'ui_empire', 'Town'], ['levels', 'ui_levels', 'Levels'], ['settings', 'ui_settings', 'Settings']];
     for (const [id, icon, label] of items) {
       const b = el('button', `menu-btn m-${id}`, `${this.img(icon)}<span>${label}</span>`);
       b.setAttribute('aria-label', label);
@@ -232,15 +239,15 @@ export class UI {
       b.addEventListener('click', (e) => { e.stopPropagation(); this.onMenu?.(id); });
       this.menu.append(b);
     }
-    this.empireBadge = el('span', 'badge gone', '!');
-    this.menu.querySelector('.m-empire')!.append(this.empireBadge);
+    this.townBadge = el('span', 'badge gone', '!');
+    this.menu.querySelector('.m-town')!.append(this.townBadge, el('span', 'm-lock gone', G.lock));
     this.readyBar = el('div', 'ready-bar');
     this.readyGoal = el('button', 'goal gone');
     this.readyGoal.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.readyGoal.addEventListener('click', (e) => {
       e.stopPropagation();
       const g = this.readyGoalData;
-      if (g && (g.kind === 'business' || g.kind === 'stage')) this.onMenu?.('empire');
+      if (g && (g.kind === 'business' || g.kind === 'stage') && g.businessId) this.onBuild?.(g.businessId);
     });
     const play = el('button', 'btn btn-play', `${G.play}<span>PLAY</span>`);
     play.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -309,20 +316,28 @@ export class UI {
   setHudVisible(v: boolean): void {
     for (const e of this.hudEls) e.classList.toggle('hidden', !v);
   }
-  /** Whole HUD incl. money (hidden on the Empire screen, which has its own header). */
+  /** Whole top bar incl. money. */
   setTopVisible(v: boolean): void { this.topEl.classList.toggle('gone', !v); }
-  /** Ready-screen menu (Empire / Levels / Settings + Play + next goal). */
+  /** Pause button (hidden in Burger Town, which keeps only money + $/min on top). */
+  setPauseVisible(v: boolean): void { this.pauseBtn.classList.toggle('gone', !v); }
+  /** Town tile on the ready menu: locked (padlock, dimmed) until the town opens. */
+  setTownLocked(locked: boolean): void {
+    const b = this.menu.querySelector('.m-town')!;
+    b.classList.toggle('locked', locked);
+    b.querySelector('.m-lock')!.classList.toggle('gone', !locked);
+  }
+  /** Ready-screen menu (Town / Levels / Settings + Play + next goal). */
   setMenuVisible(v: boolean): void {
     this.menu.classList.toggle('hidden', !v);
     this.readyBar.classList.toggle('hidden', !v);
     this.root.classList.toggle('is-ready', v);
   }
-  /** Ready screen next-goal strip (spec "Next-goal rule") + Empire badge when a purchase is ready. */
+  /** Ready screen next-goal strip (spec "Next-goal rule") + Town badge when a purchase is ready. */
   setReadyGoal(goal: NextGoal | null): void {
     this.readyGoalData = goal;
     this.renderGoal(this.readyGoal, goal, this.targetMoney);
     const ready = !!goal && (goal.kind === 'business' || goal.kind === 'stage') && goal.runs === 0;
-    this.empireBadge.classList.toggle('gone', !ready);
+    this.townBadge.classList.toggle('gone', !ready);
   }
   /** Small "+$X" under the money counter (passive income ticks). */
   moneyTick(amount: number): void {
@@ -682,21 +697,21 @@ export class UI {
     goal.addEventListener('click', (e) => {
       e.stopPropagation();
       const g = opts.goal();
-      if (g && (g.kind === 'business' || g.kind === 'stage')) { this.onSfx?.('click'); opts.onEmpire(); }
+      if (g && (g.kind === 'business' || g.kind === 'stage') && g.businessId) { this.onSfx?.('click'); opts.onBuild(g.businessId); }
     });
     const upsWrap = el('div', 'res-ups', '<div class="sec-title caption">Upgrades</div>');
     const ups = el('div', 'ups');
     upsWrap.append(ups);
-    const empire = el('button', 'tile-btn', `${this.img('ui_empire')}<span>Empire</span>`);
+    const town = el('button', 'tile-btn', `${this.img('ui_empire')}<span>Town</span>`);
     const empBadge = el('span', 'badge gone', '!');
-    empire.append(empBadge);
-    empire.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); opts.onEmpire(); };
+    town.append(empBadge);
+    town.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); opts.onTown(); };
     const levels = el('button', 'tile-btn', `${this.img('ui_levels')}<span>Levels</span>`);
     levels.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); opts.onLevels(); };
     const next = el('button', 'btn btn-lg btn-next', `<span>NEXT</span>${G.play}`);
     next.onclick = (e) => { e.stopPropagation(); opts.onNext(); };
     const actions = el('div', 'actions res-actions');
-    actions.append(empire, levels, next);
+    actions.append(town, levels, next);
 
     const refresh = (bought?: UpgradeIdV2) => {
       ups.innerHTML = '';
@@ -777,11 +792,15 @@ export class UI {
       side = levelSide(goal.level, goal.levelsAway);
     } else {
       icon = goal.businessId ? `biz_${goal.businessId}` : 'ui_empire';
-      cap = goal.kind === 'business' ? 'Next: buy' : `Next: upgrade${goal.stage ? ` to ★${goal.stage}` : ''}`;
+      // the price shown is what is still missing on the pad (partial pay is kept as a deposit)
+      const cost = goal.cost ?? 0;
+      const rem = goal.remaining ?? cost;
+      const eta = goal.runs ? ` · ≈ ${goal.runs} run${goal.runs > 1 ? 's' : ''}` : '';
+      cap = (goal.kind === 'business' ? 'Next: build' : `Next: upgrade${goal.stage ? ` to ★${goal.stage}` : ''}`) + (rem < cost ? ' · left' : '') + eta;
       const label = goal.kind === 'stage' ? goal.label.replace(/\s*stage\s*\d+$/i, '') : goal.label;
-      name = `${label}${COIN}<span class="num">${fmt(goal.cost ?? 0)}</span>`;
-      bar = goal.cost ? Math.min(1, money / goal.cost) : 0;
-      side = goal.runs === 0 ? `GO${G.next}` : goal.runs ? `≈ ${goal.runs} run${goal.runs > 1 ? 's' : ''}` : '';
+      name = `${label}${COIN}<span class="num">${fmt(rem)}</span>`;
+      bar = cost ? Math.min(1, (cost - rem + money) / cost) : 0;
+      side = `<span class="goal-build">BUILD${G.next}</span>`;
     }
     const ready = goal.runs === 0 && (goal.kind === 'business' || goal.kind === 'stage');
     g.className = `goal ${goal.kind}${ready ? ' ready' : ''}${goal.kind === 'business' || goal.kind === 'stage' ? ' clickable' : ''}`;
@@ -795,7 +814,7 @@ export class UI {
 
   get overlayOpen(): boolean { return this.overlay !== null; }
 
-  /** Hides the current panel without destroying it (Empire screen over the results). */
+  /** Hides the current panel without destroying it (Burger Town over the results). */
   setOverlayHidden(hidden: boolean): void { this.overlay?.classList.toggle('gone', hidden); }
 
   // ------------------------------------------------------------ modals (one at a time, queued)

@@ -30,7 +30,8 @@ export type ExistingSegName =
  * NEW segment builders to add to segments.ts (param shapes in ChunkParams):
  * dispenser  { station: 'dispenser'|'megaDispenser'|'recipeDispenser', kind?, n?, x?, w? } overhead hopper, len 4 + PAD
  * dispensers { leftKind, rightKind, n? } two dispensers side by side (x = -1.8 / 1.8, w 3.4), both positive
- * spatula    { x?, amp?, period?, phase? } pendulum centred at x (default 0), swing half-width amp (default 2.4)
+ * spatula    { side?, period?, phase? } barrier arm hinged outside the side -1|1 belt edge (default -1), slams over
+ *            that side up to 0.2 past the centre (2026-12-04; was an overhead pendulum)
  * hands      { side: -1|0|1, period?, on?, phase? } hands from the left/right/both counters, reach |x| >= 1.0
  * flambe     { x?, w?, len?, period?, on?, phase? } lane burner (default w 3.2, len 3)
  * claw       { range?, speed?, phase? } rail claw crossing x in [-range, range]
@@ -137,11 +138,11 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'hz_spoiled_slalom', role: 'hazard', intent: 'Spot the rotten items inside a zigzag.', difficulty: 2, minLevel: 2, segs: [['spoiled', { xs: [-1.6, 1.0] }], ['zigzag', { kinds: ['@patty', '@veg', '@cheese'], n: 9, phase: 2 }]] },
   { id: 'hz_hotplate_lane', role: 'hazard', intent: 'Hot plate lane vs patty lane.', difficulty: 1, minLevel: 3, segs: [['hotplate', { x: 1.8 }], ['line', { kinds: ['@patty', '@cheese', '@patty'], x: -1.8 }]] },
   { id: 'hz_press_side', role: 'hazard', intent: 'Press on one side, timing optional.', difficulty: 2, minLevel: 4, segs: [['press', { x: -1.7, phase: 0 }], ['line', { kinds: ['@patty', '@extra', '@cheese'], x: 1.7 }]] },
-  { id: 'hz_press_center', role: 'hazard', intent: 'Centre press: dodge or time it.', difficulty: 3, minLevel: 5, segs: [['press', { x: 0, w: 3.2, phase: 0.6 }], ['zigzag', { kinds: ['@extra', '@veg', '@cheese'], n: 9 }]] },
+  { id: 'hz_press_center', role: 'hazard', intent: 'Wide side press (was centred): dodge to the other side or time it.', difficulty: 3, minLevel: 5, segs: [['press', { side: -1, phase: 0.6 }], ['zigzag', { kinds: ['@extra', '@veg', '@cheese'], n: 9 }]] },
   { id: 'hz_knife_center', role: 'hazard', intent: 'Centre knife splits the belt.', difficulty: 3, minLevel: 6, segs: [['knife', { x: 0, r: 1.5 }], ['twoLines', { left: ['@patty', '@cheese', '@patty'], right: ['@veg', '@veg', '@cheese'] }]] },
-  { id: 'hz_spatula', role: 'hazard', intent: 'Single spatula after a centre line.', difficulty: 2, minLevel: 13, segs: [['line', { kinds: ['@patty', '@cheese', '@veg'], x: 0 }], ['spatula', { amp: 2.4, period: 2.2 }]] },
+  { id: 'hz_spatula', role: 'hazard', intent: 'Single side spatula after a centre line (side alternates via mirroring).', difficulty: 2, minLevel: 13, segs: [['line', { kinds: ['@patty', '@cheese', '@veg'], x: 0 }], ['spatula', { side: -1 }]] },
   { id: 'hz_alley', role: 'hazard', intent: 'Knife left, hot plate right, spoiled centre (>= 1.1 s apart at max K1 speed).', difficulty: 4, minLevel: 18, segs: [['knife', { x: -1.6 }], ['gap', { len: 4 }], ['hotplate', { x: 1.8 }], ['spoiled', { xs: [0] }]] },
-  { id: 'hz_spatula_pair', role: 'hazard', intent: 'Two spatulas out of phase.', difficulty: 4, minLevel: 15, segs: [['spatula', { amp: 2.4, period: 2.2, phase: 0 }], ['gap', { len: 4 }], ['spatula', { amp: 2.4, period: 2.2, phase: 0.5 }]] },
+  { id: 'hz_spatula_pair', role: 'hazard', intent: 'Two spatulas on opposite sides, out of phase.', difficulty: 4, minLevel: 15, segs: [['spatula', { side: -1, phase: 0 }], ['gap', { len: 4 }], ['spatula', { side: 1, phase: 0.5 }]] },
   { id: 'hz_hands', role: 'hazard', intent: 'Both counters reach; stay centre.', difficulty: 2, minLevel: 27, segs: [['hands', { side: 0, period: 2.4 }], ['line', { kinds: ['@extra', '@cheese', '@extra'], x: 0 }]] },
   { id: 'hz_flambe_pair', role: 'hazard', intent: 'Two lane burners, offset rhythm.', difficulty: 3, minLevel: 43, segs: [['flambe', { x: -1.8, period: 2.2, on: 0.8, phase: 0 }], ['flambe', { x: 1.8, period: 2.2, on: 0.8, phase: 0.5 }]] },
   { id: 'hz_claw', role: 'hazard', intent: 'Rail claw over a zigzag.', difficulty: 3, minLevel: 63, segs: [['claw', { range: 2.4, speed: 3.0 }], ['zigzag', { kinds: ['@patty', '@extra'], n: 8 }]] },
@@ -166,7 +167,7 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'teach_ingredient', role: 'teach', intent: 'New ingredient alone, then mixed.', difficulty: 1, minLevel: 1, mirror: false, segs: [['line', { kind: '@new', n: 4, x: 0 }], ['gap', { len: 4 }], ['cluster', { kinds: ['@new', '@patty', '@new'], rows: 3, cols: 3 }]] },
   { id: 'teach_dispenser', role: 'teach', intent: 'Full-width dispenser, then a one-lane one.', difficulty: 1, minLevel: 6, mirror: false, segs: [['dispenser', { station: 'dispenser', kind: '@cheese', n: 4, x: 0, w: 7.2 }], ['line', { kinds: ['@veg', '@veg'], x: 0 }], ['dispenser', { station: 'dispenser', kind: '@patty', n: 4, x: -1.8 }]] },
   { id: 'teach_doubleGrill', role: 'teach', intent: 'Four raw patties, Double Grill makes eight.', difficulty: 1, minLevel: 11, mirror: false, segs: [['line', { kind: '@patty', n: 4, x: 0, cook: 0 }], ['station', { station: 'doubleGrill' }]] },
-  { id: 'teach_spatula', role: 'teach', intent: 'Slow narrow swing, then normal.', difficulty: 1, minLevel: 13, mirror: false, segs: [['line', { kinds: ['@cheese', '@veg'], x: 0 }], ['spatula', { amp: 2.0, period: 2.8 }], ['gap', { len: 6 }], ['spatula', { amp: 2.4, period: 2.4, phase: 0.3 }]] },
+  { id: 'teach_spatula', role: 'teach', intent: 'Slow spatula on the left, then a normal one on the right.', difficulty: 1, minLevel: 13, mirror: false, segs: [['line', { kinds: ['@cheese', '@veg'], x: 0 }], ['spatula', { side: -1, period: 2.8 }], ['gap', { len: 6 }], ['spatula', { side: 1, period: 2.4, phase: 0.3 }]] },
   { id: 'teach_toaster', role: 'teach', intent: 'Full-width toaster after a short line.', difficulty: 1, minLevel: 23, mirror: false, segs: [['line', { kinds: ['@cheese', '@veg', '@cheese'], x: 0 }], ['station', { station: 'toaster' }]] },
   { id: 'teach_hands', role: 'teach', intent: 'One side slowly, then the other.', difficulty: 1, minLevel: 27, mirror: false, segs: [['line', { kinds: ['@extra', '@extra'], x: 0 }], ['hands', { side: -1, period: 2.8 }], ['gap', { len: 6 }], ['hands', { side: 1, period: 2.4, phase: 0.5 }]] },
   { id: 'teach_slicer', role: 'teach', intent: 'Three veg, slicer makes six.', difficulty: 1, minLevel: 42, mirror: false, segs: [['line', { kinds: ['@veg', '@veg', '@veg'], x: 0 }], ['station', { station: 'slicer' }]] },
@@ -185,11 +186,11 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'fin_bbq', role: 'finale', intent: 'BBQ + good gates finish.', difficulty: 1, minLevel: 61, segs: [['station', { station: 'bbq' }], ['gates', { gateL: 'valueUp', gateR: 'x2patty' }], ['line', { kinds: ['@extra', '@cheese', '@veg'], x: 0 }]] },
 
   // ---- kitchen flavour / combo debuts (forced once on their debut level, then normal pool)
-  { id: 'dn_spatula_hands', role: 'hazard', intent: 'Spatula then hands: read two motions.', difficulty: 4, minLevel: 32, kitchens: ['diner'], segs: [['spatula', { amp: 2.4, period: 2.2 }], ['gap', { len: 6 }], ['hands', { side: 0, period: 2.4, phase: 0.3 }]] },
+  { id: 'dn_spatula_hands', role: 'hazard', intent: 'Spatula then hands: read two motions.', difficulty: 4, minLevel: 32, kitchens: ['diner'], segs: [['spatula', { side: -1 }], ['gap', { len: 6 }], ['hands', { side: 0, period: 2.4, phase: 0.3 }]] },
   { id: 'dn_counter_rush', role: 'collect', intent: 'Breakfast line past the counter into the toaster.', difficulty: 3, minLevel: 36, kitchens: ['diner'], segs: [['line', { kinds: ['egg', 'bacon', 'egg', 'bacon'], x: 0 }], ['hands', { side: 0, period: 2.2 }], ['station', { station: 'toaster' }]] },
   { id: 'pr_tasting_fork', role: 'choice', intent: 'Wagyu on the hot grill (risk) vs mushroom-swiss on the safe grill.', difficulty: 3, minLevel: 53, kitchens: ['premium'], segs: [['fork', { left: ['wagyu', 'wagyu', 'wagyu'], right: ['mushroom', 'swiss', 'mushroom', 'swiss'], leftStation: 'hotgrill', rightStation: 'grill' }]] },
   { id: 'pr_flambe_slicer', role: 'cook', intent: 'Veg past a burner into the slicer.', difficulty: 3, minLevel: 56, kitchens: ['premium'], segs: [['zigzag', { kinds: ['@veg', '@veg', '@cheese'], n: 9 }], ['flambe', { x: 0, w: 3.2, period: 2.2, on: 0.8 }], ['station', { station: 'slicer' }]] },
-  { id: 'fc_assembly', role: 'cook', intent: 'Mega dispenser > press > grill > claw: the assembly line.', difficulty: 4, minLevel: 73, kitchens: ['factory'], segs: [['dispenser', { station: 'megaDispenser', kind: '@patty', n: 8, x: 0, w: 7.2 }], ['press', { x: 0, w: 3.2, phase: 0.3 }], ['station', { station: 'grill' }], ['claw', { range: 2.4, speed: 3.2 }]] },
+  { id: 'fc_assembly', role: 'cook', intent: 'Mega dispenser > press > grill > claw: the assembly line.', difficulty: 4, minLevel: 73, kitchens: ['factory'], segs: [['dispenser', { station: 'megaDispenser', kind: '@patty', n: 8, x: 0, w: 7.2 }], ['press', { side: -1, phase: 0.3 }], ['station', { station: 'grill' }], ['claw', { range: 2.4, speed: 3.2 }]] },
   { id: 'fc_club_tower', role: 'collect', intent: 'Club buns + patties: build a Big Stack.', difficulty: 2, minLevel: 76, kitchens: ['factory', 'future'], segs: [['cluster', { kinds: ['clubBun', '@patty', '@cheese', 'lettuce'], rows: 4, cols: 4 }], ['station', { station: 'grill' }]] },
   { id: 'ft_grid', role: 'hazard', intent: 'Two lasers around a plant-patty slalom.', difficulty: 4, minLevel: 87, kitchens: ['future'], segs: [['laser', { x: -1.3, w: 4.4, h: 2.2, period: 2.0, on: 1.0 }], ['zigzag', { kinds: ['plant', '@veg', '@cheese'], n: 10, amp: 2.3 }], ['laser', { x: 1.3, w: 4.4, h: 2.0, period: 2.0, on: 1.0, phase: 0.5 }]] },
   { id: 'ft_recipe_race', role: 'choice', intent: 'Slicer veg lane vs Double Grill lane, then a recipe kit for everyone.', difficulty: 3, minLevel: 93, kitchens: ['future'], segs: [['fork', { left: ['@veg', '@veg', '@veg', '@veg'], right: ['@patty', '@cheese'], leftStation: 'slicer', rightStation: 'doubleGrill' }], ['dispenser', { station: 'recipeDispenser', x: 0, w: 7.2 }]] },
@@ -226,9 +227,10 @@ export const ARCHETYPES: Readonly<Record<Archetype, ArchetypeSpec>> = {
 // ---------------------------------------------------------------- difficulty curve
 
 export interface KitchenCurve {
-  /** Speed lerps from start (first level of kitchen) to end (last), plus archetype offset. */
+  /** Authored speed lerps from start (first level of kitchen) to end (last), plus archetype offset.
+   *  Runtime speed = authored x BALANCE.track.speedScale (1.2, 2026-12-04). */
   speed: readonly [number, number];
-  /** Hazards per 100 units of track, same lerp. */
+  /** Hazards per 100 authored units of track, same lerp (per second unchanged by the speed/zScale knobs). */
   hazardDensity: readonly [number, number];
   /** Chunk difficulty window grows inside the kitchen: [min, max] at start and at end. */
   difficultyStart: readonly [number, number];
@@ -244,10 +246,11 @@ export const KITCHEN_CURVES: Readonly<Record<KitchenId, KitchenCurve>> = {
 };
 
 export const DIFFICULTY = {
-  /** v0.1 levels 1-5 keep their own speeds (8.4, 9.0, 9.5, 10.0, 10.6). */
+  /** v0.1 levels 1-5 keep their own authored speeds (8.4, 9.0, 9.5, 10.0, 10.6; x speedScale 1.2 at build). */
   v01Levels: 5,
   hazardDensityCap: 3.0,
-  /** Minimum pickups per 100 units (food pillar; v0.1 L1 has ~33). */
+  /** Minimum pickups per 100 authored units (food pillar; v0.1 L1 has ~33). The runtime track is
+   *  BALANCE.track.zScale longer, so the validator divides this by zScale for world units. */
   pickupsPer100Min: 18,
 } as const;
 
@@ -452,6 +455,7 @@ export const ENDLESS = {
   archetypeCycle: ['standard', 'feast', 'gauntlet', 'route', 'cook', 'standard', 'breather', 'feast', 'gauntlet'] as readonly Archetype[],
   /** Every 10th endless level replays a milestone/boss from MILESTONES (chunks source), at endless speed. */
   remixMilestoneEvery: 10,
+  /** Authored: runtime is x BALANCE.track.speedScale, i.e. 14.4 + 0.024/level, cap 16.2 u/s. */
   speedStart: 12.0,
   speedPerLevel: 0.02,
   speedMax: 13.5,

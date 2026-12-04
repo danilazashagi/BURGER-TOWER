@@ -1,6 +1,8 @@
 // Level definitions, built from reusable segments (see segments.ts).
-// LEVELS = the approved v0.1 levels 1-5 (unchanged). Levels 6-100 and endless are composed
-// from progression.ts chunks by src/game/LevelComposer.ts into the same LevelDef shape.
+// LEVELS = the approved v0.1 levels 1-5 (unchanged, except: presses sit flush to a belt edge since 2026-12-04).
+// Levels 6-100 and endless are composed from progression.ts chunks by src/game/LevelComposer.ts into the same
+// LevelDef shape. Speeds and distances here are authored values: LevelComposer multiplies the speed by
+// BALANCE.track.speedScale and LevelCheck.expandLevel the distances by BALANCE.track.zScale (2026-12-04, +20%).
 
 import type { KitchenId } from './content';
 import type { Kind } from './ingredients';
@@ -144,7 +146,7 @@ export const LEVELS: LevelDef[] = [
       ['station', { station: 'cheese' }],
       ['spoiled', { xs: [-1.9, 0.4] }],
       ['cluster', { kinds: ['patty', 'bacon'], rows: 4, cols: 4 }],
-      ['press', { x: 0, w: 3.2, phase: 0.6 }],
+      ['press', { side: -1, phase: 0.6 }], // 2026-12-04: was centred (user: presses only on a side); 3rd press, alternates
       ['zigzag', { kinds: ['bacon', 'lettuce', 'tomato', 'cheese'], n: 12, phase: 2 }],
       ['knife', { x: -1.6 }],
       ['gates', { gateL: 'quality', gateR: 'valueDown' }],
@@ -190,7 +192,7 @@ export const LEVELS: LevelDef[] = [
       ['station', { station: 'grill' }],
       ['gates', { gateL: 'burn', gateR: 'add5' }],
       ['zigzag', { kinds: ['lettuce', 'tomato', 'pickle', 'cheese'], n: 12, amp: 2.4 }],
-      ['press', { x: 0, w: 3.2, phase: 0.1 }],
+      ['press', { side: -1, phase: 0.1 }], // 2026-12-04: was centred; alternates with the right-side press before it
       ['station', { station: 'cheese' }],
       ['station', { station: 'sauce' }],
       ['gates', { gateL: 'valueUp', gateR: 'x2patty' }],

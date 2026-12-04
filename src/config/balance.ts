@@ -11,6 +11,15 @@ export const BALANCE = {
     /** Share of authored track pickups kept (lines/clusters thinned evenly in segments.ts; stations, gates and
      *  start ingredients are unchanged). 2026-12-04 user request: -30% on every level. */
     pickupDensity: 0.7,
+    /** 2026-12-04 user request: belt speed +20%. Every level speed (v0.1 L1-5, kitchen ramps, endless) is
+     *  multiplied by `speedScale` when the LevelDef is built (LevelComposer); the authored numbers in levels.ts /
+     *  progression.ts stay the "authored" speeds. */
+    speedScale: 1.2,
+    /** Along-track scale applied when a level is expanded (LevelCheck.expandLevel): every segment position, gap,
+     *  pickup spacing and the level length grow by this, object sizes (stations, hot plates, collision depths)
+     *  don't. Equal to `speedScale`, so reaction times, run seconds, pickups per second and hazard timing stay
+     *  exactly as before; only the on-screen speed is higher. Authored distances in config are "authored units". */
+    zScale: 1.2,
   },
   player: {
     baseSpeed: 9.2,        // units per second
@@ -59,6 +68,14 @@ export const BALANCE = {
     spoiledLayers: 3,       // top layers spoiled by a rotten ingredient
     pressLayers: 5,         // top layers crushed by a press
     pressPeriod: 2.4,
+    /** Presses sit flush to one belt edge (never centred): footprint crosses the centre line by at most
+     *  `pressMaxCross` and the other side keeps at least `minFreeLane` of belt clear (validator rule). */
+    pressMaxCross: 0.2,
+    minFreeLane: 3.4,
+    /** Edge press width: flush, it spans edge -> 0.2 past centre (the old x ±1.7 w 3.0 hit reach), 3.4 free. */
+    pressWidth: 3.8,
+    /** Fork-lane press: stays inside its lane, clear of the divider (the lane is blocked either way). */
+    pressForkWidth: 3.0,
     hitCooldown: 0.5,
   },
   gates: {
@@ -109,7 +126,28 @@ export const KITCHEN_HAZARDS = {
   dispenserMax: num(st('dispenser').maxCount, 6),
   dispenserWidth: num(st('dispenser').defaultWidth, 3.4),
   megaDispenserCount: num(st('megaDispenser').count, 8),
-  spatula: { layers: hz('spatula').damage.layers, period: hz('spatula').timing!.periodSec, amp: hz('spatula').motion!.halfWidth, telegraph: hz('spatula').timing!.telegraphSec ?? 0.4, bladeHalf: 0.75 },
+  /**
+   * Barrier spatula (2026-12-04 user request): a long-handled spatula hinged on a post outside one belt edge
+   * (hinge axis along the track). Cycle from activation (s = 0): slam (fast ease-in drop to horizontal), hold
+   * down, rise (ease-out), raised, then the telegraph wind-up (`telegraph` s before the next slam).
+   * Dangerous while s < on (= slam + hold). Danger zone: from the hinge-side belt edge to the blade tip, which
+   * stops `tipPastCentre` past the centre line, so the other side keeps width/2 - tipPastCentre (3.4 u) free.
+   */
+  spatula: {
+    layers: hz('spatula').damage.layers,
+    period: hz('spatula').timing!.periodSec,
+    telegraph: hz('spatula').timing!.telegraphSec ?? 0.45,
+    slam: 0.12,
+    hold: 0.5,
+    on: hz('spatula').timing!.activeSec ?? 0.62,
+    rise: 0.5,
+    tipPastCentre: hz('spatula').motion!.halfWidth,
+    /** Hinge x from the belt centre (post just outside the belt edge) and height above the belt. */
+    hingeX: 4.15,
+    hingeY: 0.95,
+    /** Track depth of the hit window (|d - hazard d| <), i.e. the blade width along the belt / 2. */
+    depth: 0.6,
+  },
   hands: { layers: hz('hands').damage.layers, period: hz('hands').timing!.periodSec, on: hz('hands').timing!.activeSec!, telegraph: hz('hands').timing!.telegraphSec ?? 0.4, reach: 1.0 },
   flambe: { layers: hz('flambe').damage.layers, period: hz('flambe').timing!.periodSec, on: hz('flambe').timing!.activeSec!, telegraph: hz('flambe').timing!.telegraphSec ?? 0.5 },
   claw: { layers: hz('claw').damage.layers, range: hz('claw').motion!.halfWidth, speed: hz('claw').motion!.speed ?? 3, ring: 0.85 },

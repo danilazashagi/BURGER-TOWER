@@ -29,6 +29,12 @@ _Updated: 2026-12-04_
     - The finish kiosk and box are removed; the Empire stays separate.
   - **Hazards:** every floor indicator under obstacles is removed. Collisions and timings are unchanged.
   - **HUD:** the top-left recipe chips are removed. Recipes still score, and a toast still announces them.
+- 2026-12-04 "Gameplay & Empire Improvements" (user request), implemented:
+  - **Speed +20%** (`speedScale`/`zScale` 1.2): on-screen speed up, seconds (reaction gaps, run length, telegraphs) unchanged.
+  - **Press side-only:** flush to one belt edge, never past the centre by > 0.2 u, ≥ 3.4 u free (validator rule).
+  - **Spatula = barrier arm** (Blender model, hinged on one side, slam with impact, never full width).
+  - **Blender upgrade of secondary models:** `hazards.glb`, `stations.glb` (stations, gates, arches, dividers), `decor_<kitchen>.glb` ×5 (conveyor, counters, decor). Calls unchanged; procedural fallback kept.
+  - **Burger Town** (concept variant B, approved by the user): walkable 3D town replaces the Empire screen; player model `player.glb`, map `town.glb`; buying on pads only, money drains from the balance, partial deposits saved (save v3); districts open free with their kitchen. Spec: GAME_DESIGN "Burger Town".
 - Specs: GAME_DESIGN (content, economy, finish), ARCHITECTURE (code, perf numbers), ART_DIRECTION (art, assets, licenses), AUDIO_LICENSES.
 - `main` holds only the initial commit.
 
@@ -48,10 +54,14 @@ _Updated: 2026-12-04_
 
   Result: the L1–5 bot reference is now 451/698/588/526/1115 (was 475/716/676/441/1129); the 110-level bot total is +0.0%.
 - 2026-12-04: finish rework, hazard indicator removal and HUD chip removal, requested by the user. The user does not want a video of the finish.
+- 2026-12-04: speed +20%, side press, barrier spatula, model upgrade and Burger Town variant B (no coins in hands, map-only buying, deposits kept, free districts, no extras) requested/approved by the user.
+  - Consequence of the side press + spatula: bot payout +4% (110-level sim), idle +0.9%. New L1–5 bot reference 451/702/601/662/1353 (`tools/sim.mjs`). Not re-balanced; needs the user's OK.
 - CrazyGames SDK and ads are **not** connected; they wait for an explicit request.
 - No publishing without the user's approval. Commit to `prototype` only.
 
 ## Needs the user's decision
+- Accept the +4% bot payout drift from the press/spatula change, or compensate.
+- Stand stage 2+ now waits for L5 (Old Town opens at L5).
 - **Lead decisions taken during the density pass, to confirm:**
   - The stability rule "no shrink while collecting": the drawn tower only drops on a real loss; residual dips under one layer (≤ 0.26 u) are allowed.
   - Flyers land in arrival order.
@@ -65,28 +75,15 @@ _Updated: 2026-12-04_
   - pixel-ratio tiers for weak devices
 
 ## Tests actually run (2026-12-04, headless Chromium + SwiftShader; FPS not valid)
-- `npm run build` passes; `npm test` passes 37/37.
-- Sims:
-  - 220 runs (110 levels × bot/idle): 0 exceptions, L1–5 reference OK, payouts identical before and after the finish fixes.
-  - Earlier today, the 330-run sim showed 0 payout diffs from the finish rework.
-  - Campaign cumulative money: 14.0k / 101k / 353k / 3.11M at runs 10/30/50/100.
-- Finish (QA, real bot play into the line, all 5 kitchens):
-  - Sizes natural/10/50/220 on desktop. Mobile 375×812: L1, L41 and L81 at all sizes, all kitchens at 50.
-  - 10 layers → 2–3 customers, ~50 → 6–7, 83+ → 8. Length 4.03–4.78 s. No console errors.
-  - Queue, plate, portions and coins reset on the next level, on replay, on restart and after the Empire. No stuck customers.
-- Credit-once:
-  - 22/22 real-input cases: taps at 0.15/0.6/2.0/3.4 s, rapid clicks, Space, Enter, tab hidden with coins in flight, pause.
-  - `debugFinishCheck` 10/50/220: 30/30 on desktop and 30/30 on mobile, with passive income stubbed (otherwise passive income adds $1 during the check).
-- First run of a session now ends at the real counter and people: Play at once, the models swap in while the counter is 243 u ahead.
-- Hazards: all 9 checked approaching on desktop and mobile. No floor marks; hits unchanged.
-- HUD: no recipe chips in 5 kitchens at 1280×720, 375×812 and 812×375. The results "Recipes" row is kept.
-- Perf probe:
-  - Runs: 1.2–1.5 ms/frame CPU-submit, ≤ 144 calls.
-  - Finish: 1.4–1.8 ms, ≤ 97 calls, ≤ 285k tris. No shader compiles mid-finish.
-  - Geometry and heap stay flat over 40 loads.
-- Screenshot sheets: `screenshots/pickup_zone_desktop.png`, `pickup_zone_mobile.png` (gitignored).
+- `npm run build` passes; `npm test` passes 43/43.
+- Speed/press/spatula: validator 0 warnings on 110 levels; 330 sim runs, 0 exceptions; run seconds ±0.1%.
+- Model GLBs (probe A/B vs kit): draw calls equal; hazards +0.1–0.7% tris, stations +3–4k tris, decor within budget; no new shader programs mid-run.
+- Burger Town: `debugTownCheck` 10/10 (pad credit-once, partial deposits, step off / Play / hide mid-drain, tab lock); save v2 → v3 migration lossless; open 5–49 ms after `prepare()`; perf desktop 89/98 calls, 222k/263k tris; portrait 71/81, 161k/185k. Screenshots desktop + mobile (`screenshots/town_desktop.png`, `town_mobile.png`, gitignored).
+- Earlier finish tests (credit-once 22/22, `debugFinishCheck` 30/30) are from before this task and were not re-run.
+- **A full QA pass of this task was postponed by the user.**
 
 ## Not tested yet
+- Full QA regression of this task (postponed by the user): all hazards/stations with the new models in every kitchen, town on many devices.
 - Real devices: FPS, control feel, touch, iOS Safari, Firefox.
 - Audio by ear (incl. the new finish sounds).
 - The real CrazyGames QA tool; throttled network.
@@ -95,9 +92,13 @@ _Updated: 2026-12-04_
 - Mobile natural/10/220 finishes for L21 and L61.
 
 ## Known issues / tech debt
+- Decor GLB is not used on the first level of a session if it is in a non-Classic kitchen (loads lazily; the next build swaps it).
+- First town `prepare()` ≈ 0.7 s on SwiftShader (runs in results idle). Portrait town view is narrow (~8 m); a palm can fill the portrait view during the district moment.
+- Town cars use Main Street only. Passive income credited while standing on a pad is not drained until you step off and back.
+- Procedural fallback measured 154 calls at the town spawn; `?procedural` disables the station GLB too. BBQ barrel end reads dark.
 - The 3D pay coins can still briefly cross a neighbour in the queue. The desktop serve frame shows a lot of back wall above the queue (acceptable).
 - At 812×375 the "NEW KITCHEN" popup's button is cut off when many unlocks are listed.
-- Some station signs and tips still use emoji. HUD pills look small at 1920×1080. At Empire stage 4, the Franchise tag overlaps the title.
+- Some station signs and tips still use emoji. HUD pills look small at 1920×1080. 
 - Careless (idle) payouts on L3–5 can be very low; this is the same as v0.1.
 - 32 of 110 levels hit the 220 cap only with maxed upgrades (items are absorbed and credited).
 - If a run starts before the icon warm-up finishes, one icon renders on demand (a small spike).
@@ -112,6 +113,7 @@ _Updated: 2026-12-04_
 
 ## Recent changes
 - 2026-12-04:
+  - speed +20%, side press, barrier spatula, hazards/stations/decor GLBs, Burger Town (this commit)
   - finish fixes: first-run models, portrait camera, pay coins, toasts hidden at the finish
   - before them: `0b6ae4d` finish runtime, hazard and HUD cleanup; `884ded2` people.glb; `186a1ed` finish.glb; `1384409` finish audio; `d6caa4b` density pass; `0988161` stack QA fixes; visual stack `085f713`, `cf56fa5`
 - `04b7782` v0.1 → `9a5e3aa` studio setup, then the v0.2 stages on `prototype`.

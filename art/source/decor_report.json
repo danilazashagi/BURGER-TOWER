@@ -1,0 +1,113 @@
+{
+ "classic": {
+  "conv": 1102,
+  "convLite": 276,
+  "ctrA": 2178,
+  "ctrB": 1772,
+  "ctrC": 1860,
+  "ctrLite": 164,
+  "fridge": 1730,
+  "range": 1894,
+  "rangeLite": 354,
+  "shelf": 2728,
+  "shelfLite": 280,
+  "lamp": 490,
+  "wall": 1546,
+  "_lod": {
+   "conv": "convLite",
+   "ctrA": "ctrLite",
+   "ctrB": "ctrLite",
+   "ctrC": "ctrLite",
+   "range": "rangeLite",
+   "shelf": "shelfLite"
+  },
+  "_glb_kb": 234.6
+ },
+ "diner": {
+  "conv": 1102,
+  "convLite": 276,
+  "ctrA": 1538,
+  "ctrB": 1900,
+  "ctrC": 1156,
+  "ctrLite": 162,
+  "booth": 1382,
+  "boothLite": 378,
+  "jukebox": 648,
+  "stools": 1308,
+  "stoolsLite": 480,
+  "lamp": 406,
+  "wall": 576,
+  "_lod": {
+   "conv": "convLite",
+   "ctrA": "ctrLite",
+   "ctrB": "ctrLite",
+   "ctrC": "ctrLite",
+   "booth": "boothLite",
+   "stools": "stoolsLite"
+  },
+  "_glb_kb": 179.8
+ },
+ "premium": {
+  "conv": 1102,
+  "convLite": 276,
+  "ctrA": 1230,
+  "ctrB": 1362,
+  "ctrC": 1294,
+  "ctrLite": 162,
+  "wineRack": 370,
+  "plant": 1180,
+  "diningTable": 1672,
+  "floorLamp": 410,
+  "lamp": 346,
+  "wall": 398,
+  "_lod": {
+   "conv": "convLite",
+   "ctrA": "ctrLite",
+   "ctrB": "ctrLite",
+   "ctrC": "ctrLite"
+  },
+  "_glb_kb": 146.9
+ },
+ "factory": {
+  "conv": 978,
+  "convLite": 152,
+  "ctrA": 1652,
+  "ctrB": 2372,
+  "ctrC": 2706,
+  "ctrLite": 162,
+  "robotArm": 1412,
+  "crates": 1008,
+  "tank": 1174,
+  "barrels": 1572,
+  "lamp": 634,
+  "wall": 1524,
+  "pipes": 544,
+  "_lod": {
+   "conv": "convLite",
+   "ctrA": "ctrLite",
+   "ctrB": "ctrLite",
+   "ctrC": "ctrLite"
+  },
+  "_glb_kb": 214.0
+ },
+ "future": {
+  "conv": 1202,
+  "convLite": 296,
+  "ctrA": 1568,
+  "ctrB": 1886,
+  "ctrC": 1636,
+  "ctrLite": 162,
+  "serverTower": 342,
+  "drone": 920,
+  "holoPillar": 636,
+  "lamp": 610,
+  "wall": 342,
+  "_lod": {
+   "conv": "convLite",
+   "ctrA": "ctrLite",
+   "ctrB": "ctrLite",
+   "ctrC": "ctrLite"
+  },
+  "_glb_kb": 142.2
+ }
+}

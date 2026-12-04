@@ -1,7 +1,7 @@
 /* =====================================================================================
    Burger Tower UI — design system + screens
    Tokens: palette, radii, shadows, type scale, spacing. Components: btn / ibtn / panel /
-   pill / card / badge / tab. Screens: HUD, ready menu, results, empire, modals.
+   pill / card / badge / tab. Screens: HUD, ready menu, results, Burger Town, modals.
    ===================================================================================== */
 
 /* Nunito (SIL OFL 1.1, Latin subset, weights 600-1000): see docs/ART_DIRECTION.md "Asset policy". */
@@ -140,7 +140,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 .prog-head { position: absolute; left: 0; top: 50%; width: 28px; height: 28px; margin: -15px 0 0 -14px; background: center / contain no-repeat; filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.3)); }
 .prog-goal { position: absolute; right: -14px; top: 50%; width: 26px; height: 26px; margin-top: -13px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(var(--green-1), var(--green-2)); color: #fff; font-size: 14px; box-shadow: 0 0 0 2.5px #fff, 0 2px 4px rgba(0, 0, 0, 0.25); }
 
-.money-wrap { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.money-wrap { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; margin-left: auto; }
 .money { height: 38px; padding: 0 14px 0 3px; gap: 5px; font-size: 20px; color: #fff; background: var(--glass); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14); }
 .money .coin { font-size: 31px; margin: -4px 0 -4px -4px; }
 .rate { height: 24px; padding: 0 9px 0 6px; gap: 3px; font-size: 13px; color: #c9ffb2; background: rgba(18, 92, 44, 0.72); box-shadow: inset 0 0 0 1.5px rgba(160, 255, 160, 0.25); }
@@ -419,55 +419,89 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 .off-note { font-size: 12px; font-weight: 900; color: var(--ink-3); }
 .off-note .rate-mini { color: var(--green-3); }
 
-/* ===================================================================== Empire screen */
-.empire { position: absolute; inset: 0; pointer-events: none; }
-.emp-header { position: absolute; left: var(--left); right: var(--right); top: var(--top); display: flex; align-items: flex-start; gap: 10px; pointer-events: none; z-index: 2; }
-.emp-back { pointer-events: auto; width: auto; padding: 0 16px 0 10px; gap: 4px; font-size: 22px; display: flex; }
-.emp-back span { font-size: 17px; font-weight: 1000; }
-.emp-title { flex: 1; display: flex; align-items: center; justify-content: center; gap: 4px; padding-top: 4px; font-weight: 1000; font-size: 24px; text-shadow: var(--text-ol); white-space: nowrap; }
-.emp-title img { width: 46px; height: 46px; margin: -10px 0; }
-.emp-stats { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; margin-left: auto; }
-.emp-tags { position: absolute; inset: 0; pointer-events: none; }
-.emp-tag { pointer-events: auto; cursor: pointer; position: absolute; left: 0; top: 0; border: 0; height: 40px; padding: 0 12px 0 2px; border-radius: var(--r-pill); display: flex; align-items: center; gap: 4px; white-space: nowrap;
-  font-size: 13px; font-weight: 1000; color: var(--ink); background: #fff; box-shadow: 0 3px 0 var(--card-shade), 0 6px 12px rgba(0, 0, 0, 0.18); will-change: transform; }
-.emp-tag::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: #fff; }
-.emp-tag img { width: 40px; height: 40px; margin: -6px 0; }
-.emp-tag .tx { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
-.emp-tag .nm { font-size: 13px; }
-.emp-tag .sub { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--ink-2); }
-.emp-tag .sub .coin { font-size: 15px; margin: -3px 0; }
-.emp-tag .stars { display: flex; gap: 1px; font-size: 11px; color: #e6d7bf; }
-.emp-tag .stars .on { color: var(--gold-2); }
-.emp-tag.afford { box-shadow: 0 3px 0 var(--green-3), 0 0 0 3px var(--green-1), 0 6px 12px rgba(0, 0, 0, 0.2); animation: tagBob 1.4s ease-in-out infinite; }
-.emp-tag.afford .sub { color: var(--green-3); }
-.emp-tag.locked { height: 32px; padding: 0 10px 0 8px; font-size: 12px; color: #fff; background: rgba(40, 46, 66, 0.82); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.2); }
-.emp-tag.locked::after { border-top-color: rgba(40, 46, 66, 0.82); }
-.emp-tag.locked .gl { font-size: 13px; color: var(--gold-1); }
-.emp-tag.sel { box-shadow: 0 3px 0 var(--blue-3), 0 0 0 3px var(--blue-1), 0 6px 12px rgba(0, 0, 0, 0.2); }
+/* ===================================================================== Burger Town (TownUI) */
+.town { position: absolute; inset: 0; pointer-events: none; }
+.town-tags { position: absolute; inset: 0; pointer-events: none; }
+/* world-space labels (projected every frame; constant size) */
+.town-tag { position: absolute; left: 0; top: 0; height: 40px; padding: 0 12px 0 3px; border-radius: var(--r-pill); display: flex; align-items: center; gap: 4px; white-space: nowrap;
+  font-size: 13px; font-weight: 1000; color: var(--ink); background: #fff; box-shadow: 0 3px 0 var(--card-shade), 0 6px 12px rgba(0, 0, 0, 0.18); will-change: transform; transition: box-shadow 0.15s; }
+.town-tag::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: #fff; }
+.town-tag img { width: 40px; height: 40px; margin: -6px 0; }
+.town-tag .emo { font-size: 24px; width: 34px; text-align: center; }
+.tt-body { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; line-height: 1.05; }
+.tt-stars { display: flex; gap: 1px; font-size: 10px; color: #e6d7bf; }
+.tt-stars .on { color: var(--gold-2); }
+.tt-cap { font-size: 9px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--blue-2); }
+.tt-price { display: flex; align-items: center; gap: 2px; font-size: 15px; }
+.tt-price .coin { font-size: 18px; margin: -3px 0; }
+.tt-bar { width: 64px; height: 5px; border-radius: 3px; background: #efe6d8; overflow: hidden; }
+.tt-bar i { display: block; height: 100%; width: var(--p, 0%); border-radius: inherit; background: linear-gradient(90deg, var(--gold-1), var(--gold-2)); }
+.tt-max { font-size: 11px; color: var(--green-3); }
+.town-tag.pad-ready { box-shadow: 0 3px 0 var(--green-3), 0 0 0 3px var(--green-1), 0 6px 12px rgba(0, 0, 0, 0.2); animation: tagBob 1.4s ease-in-out infinite; }
+.town-tag.pad-ready .tt-price { color: var(--green-3); }
+.town-tag.pad-broke .tt-price { color: var(--ink-3); }
+.town-tag.on { box-shadow: 0 3px 0 var(--blue-3), 0 0 0 3px var(--blue-1), 0 6px 12px rgba(0, 0, 0, 0.2); animation: none; }
+.town-tag.draining { box-shadow: 0 3px 0 var(--green-3), 0 0 0 3px var(--green-1), 0 0 18px rgba(80, 230, 120, 0.7); animation: none; transform-origin: 50% 100%; }
+.town-tag.draining .tt-price { color: var(--green-3); }
+.town-tag.draining .tt-bar i { background: linear-gradient(90deg, var(--green-1), var(--green-2)); }
+.town-tag.pad-locked { height: 30px; padding: 0 10px 0 8px; font-size: 12px; color: #fff; background: rgba(40, 46, 66, 0.84); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.2); animation: none; }
+.town-tag.pad-locked::after { border-top-color: rgba(40, 46, 66, 0.84); }
+.town-tag.pad-locked .gl { font-size: 13px; color: var(--gold-1); }
+.town-tag.district { height: 34px; gap: 6px; font-size: 13px; padding: 0 6px 0 10px; }
+.town-tag.district b { height: 24px; line-height: 24px; padding: 0 8px; border-radius: var(--r-pill); color: #6b3e00; background: linear-gradient(var(--gold-1), var(--gold-2)); }
+.town-tag.pad-max { height: 36px; color: var(--ink); }
+.town-stoptag { height: 32px; padding: 0 12px 0 9px; font-size: 14px; color: #fff; background: linear-gradient(var(--green-1), var(--green-2)); box-shadow: 0 3px 0 var(--green-3), 0 6px 12px rgba(0, 0, 0, 0.2); }
+.town-stoptag::after { border-top-color: var(--green-2); }
+.town-stoptag .gl { font-size: 14px; }
+/* district strip (top-left; the money pill stays top-right) */
+.town-strip { position: absolute; left: var(--left); top: var(--top); display: flex; align-items: center; gap: 6px; max-width: min(56vw, 300px); padding: 4px 12px 6px 4px; border-radius: 18px;
+  color: var(--ink); background: rgba(255, 250, 242, 0.95); box-shadow: var(--sh-float); pointer-events: auto; }
+.ts-ic { width: 44px; height: 44px; flex: none; border-radius: 12px; background: var(--paper-2); display: grid; place-items: center; }
+.ts-ic img { width: 50px; height: 50px; margin-top: -4px; }
+.ts-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ts-row { display: flex; align-items: baseline; gap: 6px; }
+.ts-name { font-size: 15px; font-weight: 1000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ts-built { font-size: 12px; color: var(--green-3); }
+.ts-next { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+.ts-next .gl { font-size: 11px; color: var(--gold-3); }
+.ts-next b { color: var(--orange-3); }
+.ts-next.done { color: var(--green-3); }
+.ts-dots { display: flex; gap: 4px; margin-top: 1px; }
+.ts-dots i { width: 7px; height: 7px; border-radius: 50%; background: #e2d5c0; }
+.ts-dots i.on { background: var(--green-2); }
+.ts-dots i.cur { box-shadow: 0 0 0 2px var(--blue-1); }
+/* Play button: bottom-centre on phones, bottom-right on desktop */
+.town-play { pointer-events: auto; position: absolute; left: 50%; bottom: var(--bottom); transform: translateX(-50%); min-height: 60px; min-width: 210px; padding: 4px 26px; flex-direction: column; gap: 0; line-height: 1; }
+.town-play:active { transform: translateX(-50%) translateY(4px); }
+.tp-main { display: flex; align-items: center; gap: 6px; font-size: 26px; }
+.tp-main .gl { font-size: 22px; }
+.tp-lv { font-size: 13px; opacity: 0.95; letter-spacing: 0.3px; }
+/* floating joystick */
+.town-stick { position: absolute; left: 0; top: 0; width: 112px; height: 112px; border-radius: 50%; background: rgba(26, 32, 58, 0.22); box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.75), 0 4px 14px rgba(0, 0, 0, 0.18); }
+.town-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff, #e9eef6); box-shadow: 0 4px 0 rgba(30, 40, 70, 0.3), 0 6px 12px rgba(0, 0, 0, 0.25); }
+/* first-visit hint, district banner, BUILT ribbon */
+.town-hint { position: absolute; left: 50%; bottom: calc(var(--bottom) + 84px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: var(--r-pill);
+  font-size: 14px; font-weight: 900; white-space: nowrap; background: rgba(26, 32, 58, 0.72); transition: opacity 0.3s; }
+.town-hint kbd { font: 1000 12px var(--font); color: var(--ink); min-width: 24px; height: 24px; line-height: 24px; padding: 0 5px; text-align: center; border-radius: 6px; background: #fff; box-shadow: 0 2px 0 var(--card-shade); }
+.town-hint .hand { width: 30px; height: 34px; display: block; }
+.town-hint .hand .gl { width: 100%; height: 100%; }
+.town-banner { position: absolute; left: 50%; top: calc(var(--top) + 76px); transform: translateX(-50%); text-align: center; padding: 10px 22px 12px; border-radius: 22px; white-space: nowrap;
+  color: #fff; background: linear-gradient(var(--acc, var(--orange-1)), color-mix(in srgb, var(--acc, var(--orange-2)) 70%, #000)); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), var(--sh-pop); }
+.tb-title { font-size: 26px; font-weight: 1000; text-shadow: var(--text-ol); }
+.tb-sub { font-size: 14px; font-weight: 900; opacity: 0.95; }
+.town-ribbon { position: absolute; left: 50%; top: 34%; transform: translateX(-50%); padding: 8px 34px; font-size: 40px; font-weight: 1000; letter-spacing: 2px; color: #fff; text-shadow: var(--text-ol);
+  background: linear-gradient(var(--red-1), var(--red-2)); border-radius: 14px; box-shadow: 0 5px 0 var(--red-3), 0 14px 30px rgba(0, 0, 0, 0.3); }
+.town-fade { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.town-fade.in { animation: townFade 0.35s ease-out; }
+@keyframes townFade { from { opacity: 0.85; } to { opacity: 0; } }
+.town-coin { position: absolute; left: 0; top: 0; font-size: 26px; pointer-events: none; will-change: transform, opacity; }
+.menu-btn.locked { filter: saturate(0.4); }
+.menu-btn.locked img { opacity: 0.55; }
+.m-lock { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; color: var(--gold-1); background: rgba(40, 46, 66, 0.9); box-shadow: 0 0 0 2px #fff; }
+.goal-build { display: flex; align-items: center; gap: 2px; }
+.goal.business .goal-side, .goal.stage .goal-side { min-height: 44px; padding: 0 12px; color: #fff; background: linear-gradient(var(--blue-1), var(--blue-2)); box-shadow: 0 3px 0 var(--blue-3); }
+.goal.ready .goal-side { background: linear-gradient(var(--green-1), var(--green-2)); box-shadow: 0 3px 0 var(--green-3); }
 @keyframes tagBob { 50% { margin-top: -4px; } }
-
-.emp-card { position: absolute; left: 50%; bottom: var(--bottom); width: min(calc(100% - 20px), 420px); transform: translateX(-50%); pointer-events: auto; z-index: 3;
-  color: var(--ink); background: linear-gradient(#fffdf8, var(--paper-2)); border-radius: 26px; padding: 12px 14px 14px; box-shadow: var(--sh-pop); animation: sheetIn 0.35s cubic-bezier(0.3, 1.3, 0.5, 1) both; }
-@keyframes sheetIn { from { transform: translateX(-50%) translateY(110%); } }
-.emp-card .x-btn { top: 12px; transform: none; right: 10px; color: var(--ink-2); background: rgba(120, 80, 40, 0.1); }
-.emp-card .x-btn:active { transform: scale(0.9); }
-.emp-card-head { display: flex; align-items: center; gap: 10px; text-align: left; padding-right: 44px; }
-.emp-card-ic { width: 84px; height: 84px; flex: none; margin: -24px 0 -6px -4px; filter: drop-shadow(0 6px 6px rgba(80, 40, 0, 0.15)); }
-.emp-card-ic img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.emp-card-ic .emo { display: grid; place-items: center; width: 100%; height: 100%; font-size: 56px; }
-.emp-card-nm { font-size: 21px; font-weight: 1000; line-height: 1.05; }
-.emp-stage { display: flex; align-items: center; gap: 2px; margin-top: 4px; font-size: 18px; color: #e9dcc6; }
-.emp-stage .on { color: var(--gold-2); filter: drop-shadow(0 1px 0 var(--gold-3)); }
-.emp-stage .lb { font-size: 12px; font-weight: 1000; color: var(--ink-3); margin-left: 6px; }
-.emp-rate { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 10px 0 0; height: 46px; padding: 0 12px; border-radius: 14px; background: #fff; box-shadow: inset 0 0 0 1.5px var(--line); font-size: 18px; font-weight: 1000; }
-.emp-rate .cap { font-size: 11px; letter-spacing: 0.6px; color: var(--ink-3); text-transform: uppercase; margin-right: auto; }
-.emp-rate .gl { font-size: 18px; color: var(--ink-3); }
-.emp-rate .next { color: var(--green-2); }
-.emp-rate .maxed { height: 26px; padding: 0 10px; border-radius: var(--r-pill); font-size: 13px; color: #6b3e00; background: linear-gradient(var(--gold-1), var(--gold-2)); line-height: 26px; }
-.emp-buy { width: 100%; margin-top: 12px; }
-.emp-buy .lab { font-size: 0.8em; opacity: 0.95; }
-.emp-lock { margin-top: 12px; height: 54px; border-radius: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 17px; font-weight: 1000; color: var(--ink-2); background: #efe6d8; }
-.emp-lock .gl { font-size: 20px; color: var(--gold-3); }
 
 /* ===================================================================== responsive */
 /* wide landscape: results docked right (the kiosk stays visible on the left) */
@@ -480,11 +514,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
   .ready-bar .goal { position: absolute; left: 0; bottom: 0; width: min(380px, calc(50% - 190px)); }
   .ready-bar .btn-play { width: 320px; }
   #ui.is-ready .hint { bottom: calc(var(--bottom) + 96px); }
+  .town-play { left: auto; right: var(--right); transform: none; }
+  .town-play:active { transform: translateY(4px); }
+  .town-hint { bottom: calc(var(--bottom) + 20px); }
 }
 @media (min-width: 1600px) and (min-height: 900px) {
   :root { --edge: 18px; }
   /* big screens: scale cards/panels (not #ui: floats and coin flights use HUD rects) */
-  .panel, .emp-card, .ready-bar { zoom: 1.2; }
+  .panel, .ready-bar, .town-strip, .town-play { zoom: 1.2; }
   .menu-btn { width: 74px; height: 78px; font-size: 13px; }
   .menu-btn img { width: 62px; height: 62px; margin-left: -31px; }
 }
@@ -521,13 +558,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
   .up { flex: 0 0 98px; scroll-snap-align: start; }
   .tile-btn { width: 62px; font-size: 11px; }
   .panel-head { font-size: 23px; min-height: 54px; }
-  .emp-card { left: 0; right: 0; bottom: 0; width: 100%; transform: none; border-radius: 26px 26px 0 0; padding-bottom: max(14px, var(--sab)); animation-name: sheetUp; }
-  .emp-back span, .emp-title { display: none; }
-  .emp-tag { height: 34px; font-size: 12px; padding-right: 9px; }
-  .emp-tag img { width: 34px; height: 34px; }
-  .emp-tag .nm { font-size: 12px; }
-  .emp-tag .sub { font-size: 11px; }
-  .emp-tag.locked { height: 28px; font-size: 11px; }
   .lv { height: 50px; font-size: 19px; }
 }
 @keyframes sheetUp { from { transform: translateY(110%); } }
@@ -597,16 +627,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
   .off-pile img { width: 110px; height: 110px; }
   .offline .panel-body { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; align-items: center; }
   .offline .off-pile { grid-row: span 4; }
-  .emp-card { width: min(calc(100% - 20px), 460px); padding: 8px 12px 10px; }
-  .emp-card-ic { width: 64px; height: 64px; margin-top: -16px; }
-  .emp-rate { height: 38px; margin-top: 6px; }
-  .emp-buy { margin-top: 8px; min-height: 50px; }
-  .emp-back span, .emp-title { display: none; }
 }
 
 /* reduced motion: keep feedback, drop big movement */
 @media (prefers-reduced-motion: reduce) {
-  .rays, .hero-ic img, .off-pile img, .hero-ic::after, .goal.ready, .lv.current, .emp-tag.afford, .badge, .tap-hint, .hint .hand, .boot-burger { animation: none !important; }
-  .panel, .emp-card, .ribbon { animation-duration: 0.01s !important; }
+  .rays, .hero-ic img, .off-pile img, .hero-ic::after, .goal.ready, .lv.current, .town-tag.pad-ready, .badge, .tap-hint, .hint .hand, .boot-burger { animation: none !important; }
+  .panel, .ribbon { animation-duration: 0.01s !important; }
   .toast { animation: toastOut 0.3s ease-in 2.1s forwards; }
 }

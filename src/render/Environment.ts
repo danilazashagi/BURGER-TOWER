@@ -10,6 +10,7 @@ import type { KitchenId } from '../config/content';
 import { canvasTexture, uploadInstances } from './geo';
 import { Kit } from './kit';
 import { CONV_M, COUNTER_Y, FLOOR_Y, KITCHEN_ART, WALL_X, type KitchenArt, type Placer } from './EnvKitchens';
+import { decorReady, loadDecor, onDecorLoaded } from './DecorModels';
 import type { Materials } from './Materials';
 
 const BEHIND = 30;
@@ -35,7 +36,12 @@ interface KitchenRuntime {
   belt: THREE.MeshStandardMaterial;
   top: THREE.MeshStandardMaterial | null;
   sky: THREE.Color;
+  /** Decor sets come from decor_<kitchen>.glb (false = procedural kit sets, swapped at the next build once it loads). */
+  glb: boolean;
 }
+
+/** Order in which the lazily loaded kitchen decor GLBs are fetched in the background after the first build. */
+const DECOR_ORDER: KitchenId[] = ['classic', 'diner', 'premium', 'factory', 'future'];
 
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
@@ -61,6 +67,7 @@ export class Environment {
   private hemi: THREE.HemisphereLight | null = null;
   private sun: THREE.DirectionalLight | null = null;
   private baseLight: { sky: THREE.Color; ground: THREE.Color; hemi: number; sun: THREE.Color; sunI: number } | null = null;
+  private preloadStarted = false;
 
   constructor(private scene: THREE.Scene, mats: Materials) {
     scene.add(this.group);
@@ -108,6 +115,12 @@ export class Environment {
     this.group.add(blob);
     this.blobs = { meshes: [blob], list: [], n: 0, need: 0 };
 
+    // a kitchen whose decor GLB arrives while it is prepared but not shown is rebuilt from the GLB on next use
+    onDecorLoaded((k) => {
+      const r = this.kitchens.get(k);
+      if (r && !r.glb && r !== this.cur && decorReady(k)) this.dropRuntime(k, r);
+    });
+
     // instance window + belt scroll follow the camera
     const prev = scene.onBeforeRender;
     scene.onBeforeRender = (...args) => {
@@ -136,11 +149,16 @@ export class Environment {
     this.group.add(group);
     const beltTex = art.belt();
     const belt = new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.5, metalness: 0.02 });
-    r = { art, group, sets: new Map(), floor: art.floor(), wall: art.wall(), beltTex, belt, top: art.counterTop?.() ?? null, sky: new THREE.Color(art.sky) };
+    const dec = decorReady(k) ?? null;
+    r = { art, group, sets: new Map(), floor: art.floor(), wall: art.wall(), beltTex, belt, top: art.counterTop?.() ?? null, sky: new THREE.Color(art.sky), glb: !!dec };
     const kit = new Kit();
     const addSet = (name: string, build: (k: Kit) => void, holo: boolean) => {
-      build(kit);
-      const g = kit.build();
+      // Blender set (same footprint/space as the kit builder) when the kitchen's decor GLB has it
+      const d = !holo ? dec?.sets.get(name) : undefined;
+      let g: { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null };
+      if (d) g = d;
+      else { build(kit); g = kit.build(); }
+      const litMat = d ? dec!.lit : this.kitMat, glowMat = d ? dec!.glow : this.glowMat;
       const meshes: THREE.InstancedMesh[] = [];
       const mk = (geo: THREE.BufferGeometry | null, mat: THREE.Material) => {
         if (!geo) return;
@@ -149,8 +167,9 @@ export class Environment {
         m.name = name;
         group.add(m); meshes.push(m);
       };
-      mk(g.lit, this.kitMat);
-      if (holo) { mk(g.glow, this.holoBack); mk(g.glow, this.holoFront); } else mk(g.glow, this.glowMat);
+      mk(g.lit, litMat);
+      if (holo) { mk(g.glow, this.holoBack); mk(g.glow, this.holoFront); } else mk(g.glow, glowMat);
+      if (d) for (const m of meshes) m.userData.glb = true;
       r!.sets.set(name, { meshes, list: [], n: 0, need: 0 });
     };
     for (const [name, b] of Object.entries(art.props)) addSet(name, b, false);
@@ -208,6 +227,7 @@ export class Environment {
    * screen) so the next level load only lays it out. Returns its textures for an early GPU upload.
    */
   prepare(kitchen: KitchenId): THREE.Texture[] {
+    void loadDecor(kitchen);
     const r = this.runtime(kitchen);
     const out = new Set<THREE.Texture>();
     const add = (m: THREE.Material | null) => { const map = (m as THREE.MeshStandardMaterial | null)?.map; if (map) out.add(map); };
@@ -220,6 +240,9 @@ export class Environment {
    *  distance `beltEnd` (the finish pickup counter; must be a conveyor module edge, see Environment.beltEndAfter). */
   build(L: number, kitchen: KitchenId = 'classic', beltEnd = L + AHEAD): void {
     this.findLights();
+    this.preloadDecor(kitchen);
+    const old = this.kitchens.get(kitchen);
+    if (old && !old.glb && decorReady(kitchen)) this.dropRuntime(kitchen, old); // the GLB arrived: swap at this load
     const r = this.runtime(kitchen);
     if (this.cur && this.cur !== r) this.cur.group.visible = false;
     this.cur = r;
@@ -307,6 +330,35 @@ export class Environment {
     }
     this.winZ = Infinity;
     this.follow(BEHIND - 10);
+  }
+
+  /** Background-loads the decor GLBs of the other kitchens (current kitchen first), one after another. */
+  private preloadDecor(current: KitchenId): void {
+    void loadDecor(current);
+    if (this.preloadStarted) return;
+    this.preloadStarted = true;
+    const order = [...DECOR_ORDER.slice(DECOR_ORDER.indexOf(current) + 1), ...DECOR_ORDER];
+    setTimeout(() => { void order.reduce((p, k) => p.then(() => loadDecor(k)).then(() => undefined), Promise.resolve()); }, 1500);
+  }
+
+  /** Disposes a procedural kitchen runtime (kit geometry, its textures and sign atlas); it is rebuilt on next use. */
+  private dropRuntime(k: KitchenId, r: KitchenRuntime): void {
+    if (this.cur === r) this.cur = null;
+    r.group.removeFromParent();
+    const mats = new Set<THREE.Material>([r.floor, r.wall, r.belt]);
+    if (r.top) mats.add(r.top);
+    r.group.traverse((o) => {
+      const m = o as THREE.InstancedMesh;
+      if (!m.isInstancedMesh) return;
+      if (!m.userData.glb) m.geometry.dispose();
+      if (m.name.startsWith('sign:')) mats.add(m.material as THREE.Material);
+      m.dispose();
+    });
+    for (const m of mats) {
+      for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose();
+      m.dispose();
+    }
+    this.kitchens.delete(k);
   }
 
   /** First conveyor module edge at least `d` track units ahead (the belt can end there cleanly). */

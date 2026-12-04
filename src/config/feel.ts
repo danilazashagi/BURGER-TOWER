@@ -138,6 +138,7 @@ export const FEEL = {
    */
   finish: {
     counterGap: 9,         // min track distance from the finish line to the counter (snapped up to a conveyor module end)
+    glbSwapAhead: 90,      // finish.glb / people.glb may swap in mid-run only while the counter is at least this far ahead
     deckFront: 2.8,        // the pickup deck reaches this far toward the player past the belt end (finish.glb `_deck`): side counters stop under it
     beltTop: 0.62,         // belt top height in counter space (asset contract): the zone sits at y = -beltTop
     plateStop: 1.35,       // the burger stops this far before the belt end (plate radius ≈ 1.23)
@@ -191,7 +192,7 @@ export const FEEL = {
       pushFrom: 0.6,       // ...from this long after the landing
       pushTime: 2.2,
       landscape: { yaw: -0.12, pitch: 24, fillW: 0.9, fillH: 0.84, frontSlots: 5, worker: false, lookLift: 0, lowBias: 0.6, nearDistance: 7 },
-      portrait: { yaw: -0.2, pitch: 19, fillW: 0.9, fillH: 0.8, frontSlots: 4, worker: false, lookLift: 0, lowBias: 0.7, nearDistance: 8 },
+      portrait: { yaw: -0.5, pitch: 26, fillW: 0.92, fillH: 0.8, frontSlots: 6, worker: false, lookLift: 0, lowBias: 0.95, nearDistance: 6.5 },
     },
   },
   tutorialHintTime: 1.6,   // seconds of run time before the first-level hint hides

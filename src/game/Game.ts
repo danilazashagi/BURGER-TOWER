@@ -326,14 +326,15 @@ export class Game {
     this.showPendingUnlocks();
     // Empire models are optional and not needed for boot: fetch them in the background
     setTimeout(() => { void loadEmpireAssets(); }, 2500);
-    // finish counter + people models (optional): swapped in at a level load, or right away on an idle screen
+    // finish counter + people models (optional): fetched right after boot so even a first run that starts at once
+    // ends at the real counter; swapped in on an idle screen, early in a run (counter far ahead) or at a level load
     setTimeout(() => {
       void loadFinishAssets().then(({ finish, people }) => {
         if (!finish && !people) return;
         this.finishGlbPending = true;
-        if (this.state === 'ready' || this.state === 'results') this.applyFinishGlb();
+        this.applyFinishGlb();
       });
-    }, 3500);
+    }, 300);
     requestAnimationFrame(this.frame);
   }
 
@@ -589,13 +590,15 @@ export class Game {
   private applyFinishGlb(rebuild = true): void {
     if (!this.finishGlbPending) return;
     void loadFinishAssets().then(({ finish, people }) => {
-      if (this.state === 'running' || this.state === 'finishing') return; // the next level load picks them up
+      // mid-run only while the counter is still far ahead (out of view); otherwise the next level load picks them up
+      if (this.state === 'finishing' || (this.state === 'running' && this.counterD - this.d < FEEL.finish.glbSwapAhead)) return;
+      if (this.state === 'paused' || this.state === 'empire') return;
       this.finishGlbPending = false;
       if (!this.finishZone.applyGlb(finish, people)) return;
       this.finishWarm = false;
       if (rebuild) {
         this.finishZone.build(this.kitchen);
-        if (this.state === 'ready') this.finale.reset();
+        if (this.state === 'ready' || this.state === 'running') this.finale.reset();
         this.warmGpu();
       }
     });

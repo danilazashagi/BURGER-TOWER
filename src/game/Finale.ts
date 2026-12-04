@@ -414,12 +414,14 @@ export class Finale {
     this.hooks.onPay(c.share, tmpV);
     this.hooks.sfx('pay', 'coin');
     tmpV.sub(this.origin);
+    tmpV.z += 0.35; // start just in front of the hand (camera side), clear of the head
     let n = 2;
     for (const k of this.coins) {
       if (k.life > 0) continue;
       k.life = 0.75;
       k.pos.copy(tmpV);
-      k.vel.set((n - 1.5) * 1.4, 5.5 + n, 1.2 + n * 0.4);
+      // out of the hand toward the camera and to the side, not straight up past the customer's face
+      k.vel.set((n - 1.5) * 2.2, 2.6 + n * 0.8, 3.4 + n * 0.5);
       k.rot = 0; k.spin = 14 + n * 3;
       if (--n === 0) break;
     }

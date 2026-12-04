@@ -248,7 +248,7 @@ export class UI {
     this.readyBar.append(this.readyGoal, play);
 
     this.root.append(this.vignette, this.shieldFx, top, center, this.valueBox, this.toasts, this.feed, this.hint, this.menu, this.readyBar);
-    this.hudEls = [center, this.valueBox, pause];
+    this.hudEls = [center, this.valueBox, pause, this.toasts, this.feed]; // toasts + recipe feed too: a tip fired just before the line must not sit over the hero shot
     for (let i = 0; i < 24; i++) {
       const f = el('div', 'float');
       f.style.opacity = '0';

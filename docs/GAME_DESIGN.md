@@ -151,7 +151,7 @@ Up to about k = 15 (2.4 u) nothing changes, so the v0.1 framing and the feel of 
 
 **Finish hero shot [A][I]**
 - It reads visual height and keeps today's timing: a 1.2 s orbit ease, then the box at about 1.7 s. No added time.
-- Camera: a low 3/4 angle. Eye at about 0.55·Hv + 2.4, look-at at about 0.45·Hv + 0.5, swing ≤ 31° so layer edges, melts and drips read. Radius max(7.5, 1.1·Hv + 5), ≤ 12.5 u landscape; portrait ×1.25 capped at 10.4 u (= v0.1 at k = 15 + bun; the tall portrait FOV does not need more). Measured fill: ≈ 55% landscape, ≈ 42% portrait (tower in the upper half; art polish pending).
+- Camera: a low 3/4 angle (pitch 17° on short burgers → 9° at the plateau), distance solved from the FOV so plate-to-top-bun fills ≈ 62% of the frame height (width-capped at 72%), centred; 1.2 s eased swing plus a slow drift. The box phase reframes to the open box, the camera tracks the box flight and eases into the v0.1 kiosk view. Measured fill: desktop 66–67% (10/50/1000 layers), portrait 67% (50/1000), 39% at 10 layers (width-limited); the box stays in frame. The top bun closes the burger even at the 220 cap.
 - Framing: the whole tower from plate to top bun is in frame with ≥ 10% headroom and fills 55–70% of the viewport height. No HUD element sits over the top bun.
 - The box is sized to the visual tower (≤ about 7.6 u), not the real height. The top-bun drop, finish ripple and confetti stay.
 

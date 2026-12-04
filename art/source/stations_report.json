@@ -60,5 +60,14 @@
  "fin_top": 1596,
  "div_module": 176,
  "div_nose": 240,
- "_glb_kb": 251.9
+ "open_pedestal": 216,
+ "open_beacon": 94,
+ "open_burner": 290,
+ "open_burner_band": 44,
+ "open_burner_glow": 10,
+ "open_heater": 328,
+ "open_disc_head": 196,
+ "open_lamp_head": 520,
+ "open_fin_head": 912,
+ "_glb_kb": 289.9
 }

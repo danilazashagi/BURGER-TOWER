@@ -13,6 +13,7 @@ import type { PropHandles } from './Props';
 import { addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
 import { glbStation } from './StationModels';
 import { HZ, HazardModels, LASER_SIGN_DY, hzAdd, hzClawGantry, hzUnit } from './HazardModels';
+import { TALL } from '../config/towerMode';
 
 export interface KitchenHandles extends PropHandles {
   /** Named animated parts (see World.updateKitchenProps). */
@@ -306,8 +307,14 @@ export class PropsKitchen {
     const mount = new THREE.Group();
     mount.scale.x = side < 0 ? 1 : -1;
     g.add(mount);
-    // post (behind the arm plane), hinge housing and axle; a red beacon on top
-    if (!hzAdd(mount, HZ.spatulaPost())) addKit(mount, m, kitGeo('spatPost', (k) => { // hazards.glb
+    // TALL (experimental): the post rides `postLift` (World: postLift.y = hingeY - SP.hingeY, pivot.y = hingeY) with a
+    // telescopic extension pole below it, so the hinge can follow a tall drawn tower
+    if (TALL && HZ.spatulaPostTall()) {
+      const postLift = new THREE.Group();
+      mount.add(postLift);
+      hzAdd(postLift, HZ.spatulaPostTall());
+      out.parts.postLift = postLift;
+    } else if (!hzAdd(mount, HZ.spatulaPost())) addKit(mount, m, kitGeo('spatPost', (k) => { // hazards.glb
       k.rbox(1.1, 0.16, 1.1, 0.05, 0, 0, -0.55, { c: DARK, ...F.steel });
       k.rbox(0.52, HY + 0.42, 0.52, 0.1, 0, 0.16, -0.55, { c: stripes(0.4), ...F.paint });
       k.rbox(0.62, 0.12, 0.62, 0.04, 0, HY + 0.58, -0.55, { c: CHROME, ...F.chrome, ao: 0 });
@@ -383,6 +390,16 @@ export class PropsKitchen {
       out.parts[`arm${s}`] = arm;
       out.parts[`sleeve${s}`] = sleeve;
       out.parts[`hand${s}`] = hand;
+    }
+    if (TALL && glb) {
+      // TALL: vertical telescopic masts at the hatches the sleeves ride up on (both in one mesh, unit height from
+      // y 2.2; World: mast.scale.y = sleeveY - 2.2, visible only while sleeveY > 2.3), behind the sign plane
+      const mast = new THREE.Group();
+      mast.position.set(0, 2.2, -0.35);
+      hzAdd(mast, HZ.handsMasts(sides));
+      mast.visible = false;
+      g.add(mast);
+      out.parts.mast = mast;
     }
     const sg = signMesh(signTex('HANDS!', '🙌', '#e5322b', { style: 'warn' }), 2.2, 1.1);
     sg.position.set(sides[0] * 4.85, 3.05, 0);
@@ -497,7 +514,12 @@ export class PropsKitchen {
     const out = this.handles(g);
     const m = this.mats;
     const half = w / 2 + 0.25;
-    if (!hzAdd(g, HZ.laser(w, h))) addKit(g, m, kitGeo(`laser|${w}|${h}`, (k) => { // hazards.glb
+    // TALL: the sign mast goes on the OUTER post (belt-edge side, picked once World has placed the group), so it
+    // never stands over the free lane; posts stay at h + 0.9 (≤ 3.2)
+    const tallMast = TALL && HZ.laserTall(w, h, 1) ? new THREE.Group() : null;
+    if (tallMast) {
+      g.add(tallMast); // filled once the outer side is known (posts + emitters + mast: one geometry)
+    } else if (!hzAdd(g, HZ.laser(w, h))) addKit(g, m, kitGeo(`laser|${w}|${h}`, (k) => { // hazards.glb
       for (const s of [-1, 1]) {
         const x = s * half;
         k.rbox(0.8, 0.14, 0.8, 0.06, x, 0, 0, { c: '#eef3fb', ...F.gloss });
@@ -530,6 +552,19 @@ export class PropsKitchen {
     const sg = signMesh(signTex('LASER', '⚡', '#8e24aa', { style: 'warn' }), 2.1, 1.05);
     sg.position.set(half, h + (HazardModels.ready ? LASER_SIGN_DY : 1.65), 0);
     g.add(sg);
+    if (tallMast) {
+      let placed = false;
+      const orig = g.updateMatrixWorld.bind(g);
+      g.updateMatrixWorld = (force?: boolean) => {
+        if (!placed) {
+          placed = true;
+          const outer = g.position.x < 0 ? -1 : 1;
+          hzAdd(tallMast, HZ.laserTall(w, h, outer));
+          sg.position.x = outer * half;
+        }
+        orig(force);
+      };
+    }
     return out;
   }
 }

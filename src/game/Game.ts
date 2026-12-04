@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BALANCE, KITCHEN_HAZARDS as KH, KITCHEN_STATIONS as KS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
+import { TALL, setTowerMode } from '../config/towerMode';
 import { BUN_SKINS, INGREDIENTS, KIND_BY_ID, isTopBun, type CookState, type Kind } from '../config/ingredients';
 import { activeRecipes, type RecipeDef, type RecipeToken } from '../config/recipes';
 import { HAZARDS_V2, INGREDIENTS_V2, KITCHENS, STATIONS_V2, type KitchenId } from '../config/content';
@@ -113,6 +114,8 @@ const idle = (fn: () => void): void => {
   else setTimeout(fn, 300);
 };
 const smoothstep = (k: number) => { const u = Math.min(1, Math.max(0, k)); return u * u * (3 - 2 * u); };
+/** World y of a prop handle part (stream nozzle, hopper), with its parents' matrices brought up to date. */
+const partWorld = (o: THREE.Object3D, out: THREE.Vector3) => { o.updateWorldMatrix(true, false); return out.setFromMatrixPosition(o.matrixWorld); };
 
 export class Game {
   readonly renderer: THREE.WebGLRenderer;
@@ -171,6 +174,11 @@ export class Game {
   /** Game-time countdown before the first-level hint hides. */
   private hintTimer = 0;
   private zoomH = 0;
+  /** TALL mode: smoothed lateral 3/4 offset and lateral follow of the run camera (rule B). */
+  private camSide = 0;
+  private camFollow: number = BALANCE.camera.lateralFollow;
+  /** TALL mode: finish size factor z (0 = the classic finish; set at the finish line from the drawn height). */
+  private finishZ = 0;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private valueDirty = true;
@@ -255,6 +263,7 @@ export class Game {
     this.particles = new Particles(this.scene);
     this.world = new World(this.scene, this.props, this.particles, this.mats);
     this.world.onSlam = (h) => this.onSpatulaSlam(h);
+    this.world.onTape = () => { if (!this.simulating) this.audio.play('whoosh'); };
     this.plate = new THREE.Mesh(buildPlate(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18, metalness: 0.05 }));
     this.plate.castShadow = true;
     this.plate.receiveShadow = true;
@@ -427,6 +436,7 @@ export class Game {
     this.ui.showSettings({
       sfx: { on: d.sound, volume: d.settings.sfxVolume }, music: { on: d.music, volume: d.settings.musicVolume }, onVolume: this.onVolume,
       onReset: () => { this.save.reset(); location.reload(); },
+      tall: TALL, onTall: (on) => { this.save.write(); setTowerMode(on ? 'tall' : 'classic'); },
     });
   }
 
@@ -586,6 +596,8 @@ export class Game {
     this.state = 'ready';
     this.ui.closeOverlay();
     this.ui.resetRun();
+    this.ui.hideReadout();
+    this.finishZ = 0;
     this.ui.setHudVisible(true);
     this.ui.setTopVisible(true);
     this.ui.setMenuVisible(true);
@@ -723,6 +735,7 @@ export class Game {
       onResume: () => this.resume(),
       onRestart: () => { this.audio.play('click'); this.loadLevel(this.levelIndex); },
       onVolume: this.onVolume,
+      tall: TALL, onTall: (on) => { this.save.write(); setTowerMode(on ? 'tall' : 'classic'); },
     });
   }
 
@@ -1048,6 +1061,7 @@ export class Game {
       this.particles.sparkle(p.x, p.y + 0.6, p.z, '#fff3a0', 26, 5);
       this.particles.dust(p.x, p.y + 0.2, p.z, '#fff4e0', 10, 0.8, 0.16);
       this.ui.flash('#fff2b0', 0.4);
+      if (TALL) this.particles.confettiBurst(p.x, p.y + l.h + 0.3, p.z, Math.round(FEEL.tall.finish.confetti * (1 + this.finishZ)), 6 + 2 * this.finishZ);
       this.hitStop = Math.max(this.hitStop, FEEL.hit.stopFinish);
       this.kick(0, -1.4);
       this.audio.play('recipe');
@@ -1099,7 +1113,8 @@ export class Game {
         s.active = 0.7;
         const stream = s.props.stream;
         if (stream) {
-          const nozzleY = 3.2 + (s.props.lift?.position.y ?? 0);
+          // TALL: the nozzle height comes from the stream handle (open-top models put the bottle on a side arm)
+          const nozzleY = TALL ? partWorld(stream, tmpV3).y : 3.2 + (s.props.lift?.position.y ?? 0);
           stream.scale.y = Math.max(0.2, nozzleY - top.y);
         }
         for (let i = 0; i < 16; i++) this.particles.solid.emit({ x: top.x + (Math.random() - 0.5) * 0.8, y: top.y + 0.1, z: top.z + (Math.random() - 0.5) * 0.8, vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, size: 0.07, color: '#d9261a', life: 0.6, gravity: 14 });
@@ -1118,7 +1133,12 @@ export class Game {
     const top = this.stack.topWorld(tmpV);
     const lift = s.props.lift?.position.y ?? 0;
     s.active = 0.7;
-    const dropFrom = (i: number, n: number) => tmpV2.set(s.x + (n > 1 ? ((i % 4) / 3 - 0.5) * Math.min(s.w - 0.6, 2.4) : 0), 3.0 + lift, -(s.d + s.len / 2));
+    // TALL: items come out of the hopper handle (open-top models hang it on a side boom); classic: under the arch
+    const hop = TALL ? s.kit?.parts.hopper : undefined;
+    if (hop) partWorld(hop, tmpV3);
+    const dropFrom = (i: number, n: number) => (hop
+      ? tmpV2.set(tmpV3.x + (n > 1 ? ((i % 4) / 3 - 0.5) * 0.8 : 0), tmpV3.y, tmpV3.z)
+      : tmpV2.set(s.x + (n > 1 ? ((i % 4) / 3 - 0.5) * Math.min(s.w - 0.6, 2.4) : 0), 3.0 + lift, -(s.d + s.len / 2)));
     switch (s.type) {
       case 'dispenser':
       case 'megaDispenser': {
@@ -1175,7 +1195,7 @@ export class Game {
         this.stack.addBbq();
         this.audio.play('sauce');
         const stream = s.props.stream;
-        if (stream) stream.scale.y = Math.max(0.2, 2.6 + lift - top.y);
+        if (stream) stream.scale.y = Math.max(0.2, (TALL ? partWorld(stream, tmpV3).y : 2.6 + lift) - top.y);
         for (let i = 0; i < 16; i++) this.particles.solid.emit({ x: top.x + (Math.random() - 0.5) * 0.8, y: top.y + 0.1, z: top.z + (Math.random() - 0.5) * 0.8, vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, size: 0.07, color: '#5a2412', life: 0.6, gravity: 14 });
         this.stackFloat(`BBQ +${Math.round(KS.bbqMultiplier * 100)}%`, '#e08a5a');
         break;
@@ -1421,6 +1441,9 @@ export class Game {
     const T = Math.min(F.glideMax, Math.max(F.glideMin, (2 * dist) / Math.max(1, this.speed)));
     this.finishFrom = { d: this.d, x: this.x, v: Math.min(this.speed, (3 * dist) / T), T, landT: -1, hopT: -1 };
     this.ui.setHudVisible(false);
+    // TALL: the bigger the drawn tower at the line, the bigger the spectacle (z = 0: classic finish + readout)
+    const TF = FEEL.tall.finish;
+    this.finishZ = TALL ? smoothstep((this.stack.visualHeight - TF.zFrom) / (TF.zTo - TF.zFrom)) : 0;
     // customers served (visual only): newcomers start walking to the counter now
     const rec = this.stack.recipes();
     let recipes = 0;
@@ -1443,7 +1466,9 @@ export class Game {
       this.x = ff.x * (1 - smoothstep(u));
     }
     // the top bun drops (the existing satisfying drop: ring, sparkles, flash, hit-stop in onLand)
-    if (!fl.bun && t > F.bunAt && this.stack.flyerCount === 0) this.dropTopBun();
+    // TALL: a big tower gets extra time (crane tilt-up before the bun, the scale shot after it); 0 in classic
+    const ex = FEEL.tall.finish.extra * this.finishZ;
+    if (!fl.bun && t > F.bunAt + ex && this.stack.flyerCount === 0) this.dropTopBun();
     // closed: the payout is computed now, exactly once (shown and distributed by the customers' coins)
     if (fl.bun && !fl.landed && this.stack.flyerCount === 0) {
       fl.landed = true;
@@ -1451,9 +1476,10 @@ export class Game {
       this.computeResult();
       if (this.simulating) { this.showResults(); return; }
       this.finale.setTotal(this.result!.total);
+      if (TALL) this.tallLanding();
     }
     // hop from the belt end onto the counter's handoff tray
-    if (fl.landed && !fl.hop && t >= ff.T) { fl.hop = true; ff.hopT = t; }
+    if (fl.landed && !fl.hop && t >= ff.T + ex) { fl.hop = true; ff.hopT = t; }
     if (fl.hop) {
       const q = Math.min(1, (t - ff.hopT) / F.hopTime);
       this.placeOnCounter(smoothstep(q), Math.sin(Math.PI * q) * F.hopArc);
@@ -1476,7 +1502,17 @@ export class Game {
     this.finishFlags.bun = true;
     if (!this.simulating) this.audio.playOr('finish_bun', 'whoosh');
     const top = this.stack.topWorld(tmpV);
-    this.stack.fly(this.stack.bunTop, 0, tmpV2.set(top.x, top.y + 4, top.z), 0, true);
+    this.stack.fly(this.stack.bunTop, 0, tmpV2.set(top.x, top.y + 4 + (TALL ? FEEL.tall.finish.bunHigher * this.finishZ : 0), top.z), 0, true);
+  }
+
+  /** TALL: the top bun has landed: the size readout, and on a big tower the queue looks up and cheers. */
+  private tallLanding(): void {
+    const TF = FEEL.tall.finish;
+    const n = this.stack.layers.length;
+    const ratio = (PLATE_TOP + this.stack.visualHeight) / TF.chefHeight;
+    const tier = n < 30 ? 'Nice!' : n < 80 ? 'Big!' : n < 150 ? 'HUGE!' : 'MEGA TOWER!';
+    this.ui.showReadout(n, ratio >= 2 ? Math.floor(ratio) : 0, tier, TF.readoutTime);
+    if (this.finishZ > 0.05) this.finale.admire(this.finishZ);
   }
 
   /** Finish: once the last portion has left, the empty plate swells, pops away with a puff (the pad ends clean). */
@@ -1582,6 +1618,7 @@ export class Game {
   private showResults(): void {
     this.state = 'results';
     if (this.simulating) return;
+    this.ui.hideReadout();
     idle(() => this.prepareNext());
     idle(() => this.prepareTown());
     const r = this.result!;
@@ -1623,7 +1660,6 @@ export class Game {
     const C = BALANCE.camera;
     const H = this.zoomH;
     const portrait = this.camera.aspect < 1;
-    const dist = (C.baseDistance + H * C.distancePerUnit) * (portrait ? 1.12 : 1);
     const z = -this.d;
     if (this.state === 'finishing' || this.state === 'results') {
       // phase 1: the low 3/4 orbit on the drawn tower (plate to top bun; the bun counts before it lands)
@@ -1641,10 +1677,29 @@ export class Game {
       const lookY = this.baseY + fh * E.lookFrac, hr = D * Math.cos(pitch);
       outPos.set(this.x + Math.sin(ang) * hr, lookY + D * Math.sin(pitch), z + Math.cos(ang) * hr);
       outLook.set(this.x, lookY, z);
+      const zf = this.finishZ, TF = FEEL.tall.finish;
+      // TALL, big tower: crane tilt-up from the plate to the drawn top before the bun drops
+      if (zf > 0) {
+        const c = smoothstep((t - TF.craneFrom) / (TF.craneTo - TF.craneFrom));
+        const y0 = this.baseY + PLATE_TOP, top = this.baseY + fh;
+        const cd = portrait ? TF.craneDistPortrait : TF.craneDist;
+        const a2 = TF.craneYaw + TF.craneDrift * Math.max(0, t - TF.craneFrom);
+        tmpV3.set(this.x + Math.sin(a2) * cd, y0 + TF.craneEyeY + (top - 1.0 - y0 - TF.craneEyeY) * c, z + Math.cos(a2) * cd);
+        tmpV4.set(this.x, y0 + 0.6 + (top + 0.4 - y0 - 0.6) * c, z);
+        outPos.lerp(tmpV3, zf);
+        outLook.lerp(tmpV4, zf);
+      }
       // phase 2 (once the bun has landed): the pickup shot, the burger on the counter + the served customers
       const lt = this.finishFrom.landT;
+      if (zf > 0 && this.finishFlags.landed && lt >= 0) {
+        // TALL: pull back to the scale shot (the whole tower next to the worker) first
+        const wb = smoothstep((t - lt) / TF.scaleTime) * zf;
+        this.scaleShot(bunH, tanV, tanH, portrait, tmpV3, tmpV4);
+        outPos.lerp(tmpV3, wb);
+        outLook.lerp(tmpV4, wb);
+      }
       if (this.finishFlags.landed && lt >= 0) {
-        const w = smoothstep((t - lt) / FEEL.finish.cam.blendTime);
+        const w = smoothstep((t - lt - TF.extra * zf) / FEEL.finish.cam.blendTime);
         this.pickupShot(t - lt, bunH, tanV, tanH, portrait, tmpV3, tmpV4);
         outPos.lerp(tmpV3, w);
         outLook.lerp(tmpV4, w);
@@ -1652,12 +1707,65 @@ export class Game {
       return;
     }
     const lx = this.x * C.lateralFollow;
+    // TALL: rule A = this classic formula up to the classic plateau, then blended into rule B (tallRunCam)
+    const Hc = TALL ? Math.min(H, FEEL.tall.cam.from) : H;
+    const dist = (C.baseDistance + Hc * C.distancePerUnit) * (portrait ? 1.12 : 1);
     // tall drawn towers: the eye rises and looks further ahead (blended in past the knee; k <= 15 is the v0.1 framing)
     const T = FEEL.tower;
     const blend = Math.min(1, Math.max(0, (this.stack.layers.length - 1 - T.knee) / T.camBlendLayers));
-    const ex = blend * Math.max(0, H - T.camRiseFrom);
-    outPos.set(lx, C.baseHeight + H * C.heightPerUnit + ex * T.camRise, z + dist);
-    outLook.set(lx * 0.7, H * C.lookHeightFactor, z - C.lookAhead - H * C.lookAheadPerUnit - ex * T.camLookFar);
+    const ex = blend * Math.max(0, Hc - T.camRiseFrom);
+    outPos.set(lx, C.baseHeight + Hc * C.heightPerUnit + ex * T.camRise, z + dist);
+    outLook.set(lx * 0.7, Hc * C.lookHeightFactor, z - C.lookAhead - Hc * C.lookAheadPerUnit - ex * T.camLookFar);
+    if (TALL && H > FEEL.tall.cam.from) {
+      const w = smoothstep((H - FEEL.tall.cam.from) / FEEL.tall.cam.blend);
+      this.tallRunCam(H, portrait, z, tmpV3, tmpV4);
+      outPos.lerp(tmpV3, w);
+      outLook.lerp(tmpV4, w);
+    }
+  }
+
+  /**
+   * TALL run camera, rule B (drawn pending height H above the classic plateau; GAME_DESIGN [P] tall spec §2):
+   * almost no pull-back (D), the eye height solves the occlusion exactly (the sightline over the top meets the belt
+   * a(H) ahead of the plate), the pitch puts the plate (desktop) / the top (portrait) at a fixed screen fraction, and
+   * a fixed lateral offset to +x (3/4 view) moves the tower's occlusion diagonally off the player's own lane.
+   */
+  private tallRunCam(H: number, portrait: boolean, z: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const K = FEEL.tall.cam;
+    const h = H - K.from, top = H + 0.08;
+    const D = (K.dist + K.distPerUnit * h) * (portrait ? 1.12 : 1);
+    const a = portrait ? Math.min(K.shadowPMax, K.shadowP + K.shadowPPerUnit * h) : Math.min(K.shadowLMax, K.shadowL + K.shadowLPerUnit * h);
+    const Y = top * (1 + D / a);
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5);
+    let pitch: number;
+    if (portrait) {
+      const f = K.topFracLo + (K.topFracHi - K.topFracLo) * Math.min(1, Math.max(0, (H - 8) / 4.5));
+      pitch = Math.atan(top / a) - Math.atan((f - 0.5) * 2 * tanV);
+    } else pitch = Math.atan(Y / D) - Math.atan((K.plateFrac - 0.5) * 2 * tanV);
+    const px = this.x, ex = this.camFollow * px + this.camSide;
+    const R = D + K.lookAhead;
+    const aim = portrait ? K.aimPortrait : K.aimLandscape;
+    outPos.set(ex, Y, z + D);
+    outLook.set(ex + (aim * (px - ex) * R) / D, Y - R * Math.tan(pitch), z - K.lookAhead);
+  }
+
+  /** TALL lateral offset progress (0 below sideFrom, 1 at sideFrom + sideSpan) for drawn height H. */
+  private tallSideK(H: number): number {
+    const K = FEEL.tall.cam;
+    return smoothstep((H - K.sideFrom) / K.sideSpan);
+  }
+
+  /** TALL scale shot (after the bun lands on a big tower): the whole drawn tower next to the worker, low and wide. */
+  private scaleShot(bunH: number, tanV: number, tanH: number, portrait: boolean, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const C = FEEL.finish.cam, TF = FEEL.tall.finish;
+    const P = portrait ? C.portrait : C.landscape;
+    const o = this.finale.origin, A = this.finishZone.anchors, b = this.stack.base;
+    const pts = this.framePts;
+    const top = b.y + PLATE_TOP + this.stack.drawnHeight + bunH + 0.3;
+    pts[0].set(b.x - 1.2, b.y, b.z); pts[1].set(b.x - 1.2, top, b.z); pts[2].set(b.x + 1.2, b.y, b.z); pts[3].set(b.x + 1.2, top, b.z);
+    pts[4].set(o.x + A.worker.x, o.y, o.z + A.worker.z); pts[5].set(o.x + A.worker.x, o.y + C.headY, o.z + A.worker.z);
+    this.tmpV6.copy(b);
+    this.fitFrame(6, P.yaw, TF.scalePitch, tanH * TF.scaleFillW, tanV * TF.scaleFillH, 0.5, this.tmpV6, P.nearDistance, 0, outPos, outLook);
   }
 
   /** Pickup shot: 3/4 from the staff side, fitted (by FOV) to the burger on the counter and the served customers. */
@@ -1685,16 +1793,26 @@ export class Game {
     for (let i = 0; i < front; i++) { const q = A.queue[i]; add(q.x, 0, q.z); add(q.x, C.headY, q.z); }
     const push = smoothstep((t - C.pushFrom) / C.pushTime);
     const yaw = P.yaw + C.drift * t;
-    const pitch = THREE.MathUtils.degToRad(P.pitch);
+    // the serve push-in widens the fill instead of moving the camera, so every framed point stays in view
+    const grow = 1 + C.push * push;
+    // never closer than `nearDistance` to the handoff plate (the nearest framed thing)
+    this.tmpV6.set(o.x + h.x, o.y + h.y, o.z + h.z);
+    this.fitFrame(n, yaw, P.pitch, tanH * Math.min(0.98, P.fillW * grow), tanV * Math.min(0.98, P.fillH * grow), P.lowBias, this.tmpV6, P.nearDistance, P.lookLift, outPos, outLook);
+  }
+
+  /**
+   * Exact frustum fit for a fixed orientation (yaw, pitch in degrees) over framePts[0..n): kx / ky = tan of the
+   * allowed half extents. In the (r, u, f) basis a point p is inside when |p.r - c.r| <= kx (p.f - c.f) and
+   * |p.u - c.u| <= ky (p.f - c.f). The tightest camera per axis pair solves c.r - kx c.f = max(p.r - kx p.f) and
+   * -c.r - kx c.f = max(-p.r - kx p.f); the farther of the two depths wins. Never closer than `nearDist` to `near`.
+   */
+  private fitFrame(n: number, yaw: number, pitchDeg: number, kx: number, ky: number, lowBias: number, near: THREE.Vector3, nearDist: number, lookLift: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const C = FEEL.finish.cam;
+    const pts = this.framePts;
+    const pitch = THREE.MathUtils.degToRad(pitchDeg);
     const f = this.camF.set(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)); // forward
     const r = this.camR.set(Math.cos(yaw), 0, -Math.sin(yaw)); // right
     const u = this.tmpV5.crossVectors(r, f); // up
-    // Exact frustum fit for a fixed orientation: in the (r, u, f) basis a point p is inside when
-    // |p.r - c.r| <= kx (p.f - c.f) and |p.u - c.u| <= ky (p.f - c.f). The tightest camera per axis pair solves
-    // c.r - kx c.f = max(p.r - kx p.f) and -c.r - kx c.f = max(-p.r - kx p.f); the farther of the two depths wins.
-    // the serve push-in widens the fill instead of moving the camera, so every framed point stays in view
-    const grow = 1 + C.push * push;
-    const kx = tanH * Math.min(0.98, P.fillW * grow), ky = tanV * Math.min(0.98, P.fillH * grow);
     let ax = -Infinity, bx = -Infinity, ay = -Infinity, by = -Infinity, fMean = 0;
     for (let i = 0; i < n; i++) {
       const px = pts[i].dot(r), py = pts[i].dot(u), pz = pts[i].dot(f);
@@ -1703,15 +1821,13 @@ export class Game {
       fMean += pz / n;
     }
     const czx = -(ax + bx) / (2 * kx), czy = -(ay + by) / (2 * ky);
-    // never closer than `nearDistance` to the handoff plate (the nearest framed thing)
-    this.tmpV6.set(o.x + h.x, o.y + h.y, o.z + h.z);
-    const cz = Math.min(czx, czy, fMean - C.minDistance, this.tmpV6.dot(f) - P.nearDistance);
+    const cz = Math.min(czx, czy, fMean - C.minDistance, near.dot(f) - nearDist);
     // vertical slack (a width-limited fit) goes above the content (`lowBias` 0.5 = centred, 1 = content at the frame bottom)
     const lo = ay + ky * cz, hi = -by - ky * cz;
-    const cx = (ax - bx) / 2, cy = lo + (hi - lo) * P.lowBias;
+    const cx = (ax - bx) / 2, cy = lo + (hi - lo) * lowBias;
     outPos.set(0, 0, 0).addScaledVector(r, cx).addScaledVector(u, cy).addScaledVector(f, cz);
     outLook.copy(outPos).addScaledVector(f, fMean - cz);
-    outLook.y += P.lookLift;
+    outLook.y += lookLift;
   }
   private framePts = Array.from({ length: 24 }, () => new THREE.Vector3());
   private tmpV5 = new THREE.Vector3();
@@ -1721,6 +1837,11 @@ export class Game {
 
   private snapCamera(): void {
     this.zoomH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
+    if (TALL) {
+      const k = this.tallSideK(this.zoomH), K = FEEL.tall.cam;
+      this.camSide = K.side * k;
+      this.camFollow = K.followLo + (K.followHi - K.followLo) * k;
+    }
     this.camTargets(this.camPos, this.camLook);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
@@ -1729,7 +1850,14 @@ export class Game {
   private updateCamera(dt: number): void {
     const C = BALANCE.camera;
     const targetH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
-    this.zoomH += (targetH - this.zoomH) * (1 - Math.exp(-C.zoomSmoothing * dt));
+    // TALL: a falling tall tower (knife 13 -> 3 u) lowers the camera more slowly than it rises (no whip)
+    const zr = TALL && targetH < this.zoomH && this.zoomH > FEEL.tall.cam.from ? FEEL.tall.cam.zoomFall : C.zoomSmoothing;
+    this.zoomH += (targetH - this.zoomH) * (1 - Math.exp(-zr * dt));
+    if (TALL) {
+      const K = FEEL.tall.cam, k = this.tallSideK(this.zoomH), ks = 1 - Math.exp(-K.sideRate * dt);
+      this.camSide += (K.side * k - this.camSide) * ks;
+      this.camFollow += (K.followLo + (K.followHi - K.followLo) * k - this.camFollow) * ks;
+    }
     this.camTargets(tmpV, tmpV2);
     const finishing = this.state === 'finishing' || this.state === 'results';
     const k = 1 - Math.exp(-(finishing ? 3 : C.followSmoothing) * dt);
@@ -1762,7 +1890,8 @@ export class Game {
     tmpV3.set(this.camLook.x + this.kickX * 0.5, this.camLook.y + this.kickY * 0.5, this.camLook.z);
     this.camera.lookAt(tmpV3);
     // shadow frustum follows the burger and grows with the drawn tower
-    const H = this.stack.visualHeight;
+    // TALL: sized as at the classic plateau (texel density at the plate = classic); the tall tower still fits
+    const H = TALL ? Math.min(this.stack.visualHeight, FEEL.tall.shadowMaxH) : this.stack.visualHeight;
     const ext = 10 + H * 0.6;
     const sc = this.sun.shadow.camera;
     if (Math.abs(sc.right - ext) > 0.5) {
@@ -1912,8 +2041,11 @@ export class Game {
     const level = this.levelIndex;
     const cases: Array<Record<string, unknown>> = [];
     // passive income would also move the balance during the check: paused for its duration
-    const passiveUpdate = this.passive.update;
+    // (results call flush() and a tab hide calls onHide(): both credit real-time accrual, $1 now and then)
+    const passiveUpdate = this.passive.update, passiveFlush = this.passive.flush, passiveHide = this.passive.onHide;
     this.passive.update = () => undefined;
+    this.passive.flush = () => 0;
+    this.passive.onHide = () => undefined;
     const run = (name: string, act: (t: number) => void) => {
       this.debugFinish(layers);
       const m0 = this.save.data.money, r0 = this.save.data.stats.runs;
@@ -1938,6 +2070,8 @@ export class Game {
       run('hide+skip', (t) => { if (Math.abs(t - 2.0) < 0.009) { this.onVisibility(true); this.skipFinish(); this.onVisibility(false); } });
     } finally {
       this.passive.update = passiveUpdate;
+      this.passive.flush = passiveFlush;
+      this.passive.onHide = passiveHide;
       this.save.data = JSON.parse(snap) as typeof this.save.data;
       this.save.write();
       this.loadLevel(level);

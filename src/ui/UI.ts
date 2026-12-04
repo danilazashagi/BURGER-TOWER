@@ -145,6 +145,10 @@ export class UI {
   private hint: HTMLElement;
   private hintText: HTMLElement;
   private floats: HTMLElement[] = [];
+  /** TALL mode finish readout ("137 LAYERS!"), counted up in updateFloats. */
+  private readout: HTMLElement | null = null;
+  private readoutNum: HTMLElement | null = null;
+  private readoutState = { n: 0, t: -1, time: 0.8 };
   private floatIdx = 0;
   private floatState: Array<{ x: number; y: number; t: number; life: number; vy: number; active: boolean }> = [];
   private overlay: HTMLElement | null = null;
@@ -496,6 +500,40 @@ export class UI {
     this.hint.classList.toggle('hidden', !show);
   }
 
+  // ------------------------------------------------------------ finish readout (TALL mode only)
+  /** Big size readout at the finish: tier word, "N LAYERS!" (counts up over `time` s), "k× TALLER THAN THE CHEF". */
+  showReadout(layers: number, taller: number, tier: string, time: number): void {
+    if (!this.readout) {
+      this.readout = el('div', 'readout', '<div class="ro-tier"></div><div class="ro-num num"></div><div class="ro-sub"></div>');
+      this.readoutNum = this.readout.querySelector('.ro-num');
+      this.root.append(this.readout);
+    }
+    const r = this.readout;
+    (r.querySelector('.ro-tier') as HTMLElement).textContent = tier;
+    const sub = r.querySelector('.ro-sub') as HTMLElement;
+    sub.textContent = taller >= 2 ? `${taller}\u00d7 TALLER THAN THE CHEF` : '';
+    sub.style.display = taller >= 2 ? '' : 'none';
+    this.readoutState.n = layers; this.readoutState.t = 0; this.readoutState.time = Math.max(0.05, time);
+    this.readoutNum!.textContent = '0 LAYERS!';
+    r.classList.remove('show');
+    void r.offsetWidth; // restart the pop animation
+    r.classList.add('show');
+  }
+  hideReadout(): void {
+    this.readoutState.t = -1;
+    this.readout?.classList.remove('show');
+  }
+  private updateReadout(dt: number): void {
+    const s = this.readoutState;
+    if (s.t < 0 || !this.readoutNum) return;
+    const prev = s.t;
+    s.t += dt;
+    if (prev >= s.time) return;
+    const k = Math.min(1, s.t / s.time);
+    const e = 1 - (1 - k) * (1 - k) * (1 - k);
+    this.readoutNum.textContent = `${Math.round(s.n * e)} LAYERS!`;
+  }
+
   // ------------------------------------------------------------ floating texts
   float(x: number, y: number, text: string, color = '#fff', size = 20, life = 0.8): void {
     const i = this.floatIdx;
@@ -509,6 +547,7 @@ export class UI {
   }
   updateFloats(dt: number): void {
     this.updateMoney(dt);
+    this.updateReadout(dt);
     for (let i = 0; i < this.floats.length; i++) {
       const s = this.floatState[i];
       if (!s.active) continue;
@@ -597,6 +636,9 @@ export class UI {
     onRestart: () => void;
     /** Live while dragging (commit=false); commit=true when a change is final and should be saved. */
     onVolume: (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean) => void;
+    /** Experimental tall tower mode (switching saves and reloads the page). */
+    tall?: boolean;
+    onTall?: (on: boolean) => void;
   }): void {
     this.closeOverlay();
     this.onSfx?.('open');
@@ -609,11 +651,26 @@ export class UI {
     restart.onclick = (e) => { e.stopPropagation(); this.closeOverlay(); opts.onRestart(); };
     const vols = el('div', 'vol-list');
     vols.append(this.volumeRow('sfx', 'Sound', opts.sfx, opts.onVolume), this.volumeRow('music', 'Music', opts.music, opts.onVolume));
-    body.append(resume, vols, restart);
+    body.append(resume, vols);
+    if (opts.onTall) body.append(this.tallRow(!!opts.tall, opts.onTall));
+    body.append(restart);
     o.append(p);
     o.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.root.append(o);
     this.overlay = o;
+  }
+
+  /** "Tall tower (experimental)" on/off row: switching saves the choice and reloads the page. */
+  private tallRow(on: boolean, onTall: (on: boolean) => void): HTMLElement {
+    const row = el('div', 'vol-row tall-row');
+    const btn = el('button', `ibtn ibtn-green vol-mute${on ? '' : ' off'}`, G.up);
+    btn.setAttribute('aria-label', 'Tall tower on/off');
+    const label = el('span', 'vol-name', 'Tall tower <small>(experimental)</small>');
+    const state = el('span', 'vol-pct num', on ? 'ON' : 'OFF');
+    const hint = el('span', 'tall-hint', 'Reloads the game');
+    btn.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); onTall(!on); };
+    row.append(btn, label, state, hint);
+    return row;
   }
 
   /** Mute toggle + 0-100 % slider. */
@@ -1003,7 +1060,7 @@ export class UI {
   }
 
   /** Settings from the ready screen: sound/music (same controls as pause) + reset progress (with confirm). */
-  showSettings(opts: { sfx: VolumeSetting; music: VolumeSetting; onVolume: (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean) => void; onReset?: () => void }): void {
+  showSettings(opts: { sfx: VolumeSetting; music: VolumeSetting; onVolume: (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean) => void; onReset?: () => void; tall?: boolean; onTall?: (on: boolean) => void }): void {
     this.onSfx?.('open');
     this.queueModal(() => {
       const m = el('div', 'settings');
@@ -1015,7 +1072,9 @@ export class UI {
         vols.append(this.volumeRow('sfx', 'Sound', opts.sfx, opts.onVolume), this.volumeRow('music', 'Music', opts.music, opts.onVolume));
         const done = el('button', 'btn btn-wide primary', 'Done');
         done.onclick = (e) => { e.stopPropagation(); close(); };
-        body.append(vols, done);
+        body.append(vols);
+        if (opts.onTall) body.append(this.tallRow(!!opts.tall, opts.onTall));
+        body.append(done);
         if (opts.onReset) {
           const reset = el('button', 'link-btn', `${G.trash}<span>Reset progress</span>`);
           reset.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); confirm(); };

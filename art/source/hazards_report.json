@@ -57,10 +57,12 @@
    "hz_claw_carriage": 486,
    "hz_claw_fingers": 756,
    "hz_claw_head": 774,
+   "hz_claw_jib": 826,
    "hz_claw_rod": 36,
-   "hz_claw_top": 858
+   "hz_claw_top": 858,
+   "hz_mast_pole": 34
   },
-  "total": 3516
+  "total": 4376
  },
  "laser": {
   "parts": {
@@ -81,5 +83,5 @@
   },
   "total": 2344
  },
- "_glb_kb": 265.9
+ "_glb_kb": 276.0
 }

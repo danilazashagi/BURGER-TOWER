@@ -736,9 +736,110 @@ def divider_parts():
     return out
 
 
+# ====================================================================== open-top (TALL tower mode, experimental)
+# Nothing crosses the belt: every station is built from side units that stand OUTSIDE the belt edge
+# (|x| >= 3.9), beside the conveyor. Authored for side +1 (unit at +x, the belt toward -x); the runtime
+# mirrors for side -1. The side units stand on `open_pedestal` (the belt rail ends at |x| ~ 4.0 and the
+# counters start at 5.1, so the pedestal drops below the belt top and is bolted to the conveyor frame).
+from mathutils import Matrix  # noqa: E402
+
+
+def open_parts():
+    out = []
+    p = Part('open_pedestal')  # origin: unit centre on the belt-top plane
+    p.box(0, -1.9, 0, 0.9, 1.9, 0.9, '#2b2f37', bevel=0.05, cell='metal')
+    p.box(0, -0.34, 0, 0.94, 0.3, 0.94, WHITE, bevel=0.04, cell='stripe_hz', uv=box_uv('stripe_hz', 0.94, 0.3, 0.94))
+    p.box(-0.55, -0.62, 0, 0.22, 0.5, 0.7, '#3a404b', bevel=0.03, cell='metal')
+    for bz in (-0.22, 0.22):
+        bolt(p, -0.66, -0.4, bz, 0.04, '-x', STEEL)
+    p.box(0.0, -1.6, 0.455, 0.5, 0.9, 0.02, '#e9ecef', bevel=0.01, cell='plate', uv=box_uv('plate', 0.5, 0.9, 0.02))
+    out.append((p, {}, (0.4, 0.7)))
+    p = Part('open_beacon')  # glow dome (glow tint = station light), origin at its base
+    p.cyl(0, 0, 0, 0.17, 0.06, '#2b2f37', seg=10, cell='metal', ao=False)
+    p.lathe([(0.13, 0.06), (0.13, 0.16), (0.09, 0.26), (0, 0.29)], 0, 0, 0, WHITE, seg=10, mat=1, cell='glow_w', ao=False)
+    out.append((p, {}, None))
+    # side burner cabinet (grills): stainless, ref depth 4.0 (sliced along z), top grate at 0.96 over the belt,
+    # 1.9 below it; heat window on the inner face (-x); flames on the grate are placed by code
+    D = 4.0
+    p = Part('open_burner')
+    p.box(0, -1.9, 0, 0.9, 2.82, D, '#c9d3de', bevel=0.08, seg=2, cell='brushed', uv=box_uv('brushed', 0.9, 2.82, D))
+    p.box(0, 0.84, 0, 0.96, 0.08, D + 0.06, '#8d96a2', bevel=0.03, cell='metal')
+    p.box(0, 0.92, 0, 0.7, 0.05, D - 0.3, '#1c1e22', cell='metal', ao=False)
+    for xx in (-0.2, 0.0, 0.2):
+        p.box(xx, 0.96, 0, 0.06, 0.06, D - 0.4, '#3a3d43', cell='metal', ao=False)
+    p.box(-0.455, 0.12, 0, 0.03, 0.56, D - 0.5, '#24272d', bevel=0.01, cell='metal', ao=False)
+    p.box(0.455, -0.4, 0, 0.02, 0.6, D - 0.9, '#cfd8e0', cell='louvre', ao=False, uv=box_uv('louvre', 0.02, 0.6, D - 0.9))
+    p.box(0, -1.6, D / 2 + 0.005, 0.6, 1.1, 0.02, '#e9ecef', bevel=0.01, cell='plate', uv=box_uv('plate', 0.6, 1.1, 0.02))
+    out.append((p, {'sz': [D / 2, 0.45]}, (0.4, 0.75)))
+    p = Part('open_burner_band')  # tint: station accent band
+    p.box(0, 0.5, 0, 0.93, 0.18, D + 0.03, WHITE, bevel=0.03, cell='gloss')
+    out.append((p, {'sz': [D / 2, 0.45]}, None))
+    p = Part('open_burner_glow')  # glow tint: heat window on the inner face
+    p.box(-0.475, 0.18, 0, 0.02, 0.44, D - 0.7, WHITE, mat=1, cell='glow_w', ao=False)
+    out.append((p, {'sz': [D / 2, 0.45]}, None))
+    # side heater panel (toaster): chrome tower 2.5 high with red bands; coils (toaster_coil) placed by code on
+    # the inner face (-x); ref depth 4.0 (sliced along z)
+    p = Part('open_heater')
+    p.box(0, -1.9, 0, 0.7, 4.4, D, '#dfe5ec', bevel=0.16, seg=2, cell='enamel')
+    p.box(0, 1.9, 0, 0.74, 0.22, D + 0.04, '#e21e3c', bevel=0.06, cell='gloss')
+    p.box(0, -0.25, 0, 0.74, 0.14, D + 0.04, '#e21e3c', bevel=0.05, cell='gloss')
+    p.box(-0.355, 0.05, 0, 0.03, 1.7, D - 0.6, '#17181c', bevel=0.02, cell='rubber', ao=False)
+    p.box(0, 2.5, 0, 0.5, 0.06, D - 0.5, '#c8d0d8', bevel=0.02, cell='chrome', ao=False)
+    p.cyl(0.36, 1.2, D / 2 - 0.5, 0.15, 0.08, '#24262b', seg=12, cell='gloss', R=rot(roll=-90))
+    out.append((p, {'sz': [D / 2, 0.5]}, (0.4, 0.8)))
+    # round disc housing (slicer): drum facing +z, green ring; slicer_port + slicer_disc sit on its front (z 0.26)
+    p = Part('open_disc_head')
+    bar(p, 'z', 0, 0, -0.05, 0.72, 0.62, '#f4f7fa', seg=20, cell='enamel')
+    bar(p, 'z', 0, 0, -0.05, 0.75, 0.16, '#22a447', seg=20, cell='gloss')
+    p.box(0.45, -0.2, -0.05, 0.6, 0.4, 0.5, '#f4f7fa', bevel=0.1, cell='enamel')
+    out.append((p, {}, None))
+    # melter heat-lamp head on a telescopic side post (origin = pole top): yoke + a yellow hood tilted 35 deg
+    # toward the belt (-x), two glowing lamps in its mouth, cheese drips on the inner lip
+    p = Part('open_lamp_head')
+    p.box(0, -0.05, 0, 0.36, 0.42, 0.42, '#2b2f37', bevel=0.06, cell='metal')
+    bar(p, 'z', 0, 0.42, 0, 0.1, 0.62, CHROME, seg=10)
+    p.xf = Matrix.Translation((-0.42, 0.42, 0)) @ rot(roll=-35).to_4x4()
+    p.box(0, -0.1, 0, 1.1, 0.42, 1.3, '#ffc21f', bevel=0.1, seg=2, cell='gloss')
+    p.box(0, 0.2, 0.655, 0.9, 0.06, 0.03, CHROME, bevel=0.015, cell='chrome', ao=False)
+    p.box(0, 0.33, 0, 0.7, 0.03, 0.9, '#e0a412', cell='louvre', ao=False, uv=box_uv('louvre', 0.7, 0.03, 0.9))
+    for zz in (-0.3, 0.3):
+        p.lathe([(0.24, -0.12), (0.3, 0.0), (0, 0.0)], 0, -0.1, zz, '#3a3f48', seg=10, cell='metal', ao=False)
+        p.lathe([(0, -0.14), (0.2, -0.12), (0.23, -0.1)], 0, -0.1, zz, '#ff9a3a', seg=10, mat=1, cell='glow_w', ao=False)
+    for zz, k in ((-0.45, 1.0), (-0.1, 1.35), (0.3, 1.1)):
+        p.lathe([(0.0, 0.0), (0.06, -0.02), (0.05, -0.16 * k), (0.06, -0.24 * k), (0, -0.32 * k)], -0.5, -0.06, zz,
+                '#ffcf33', seg=7, cell='gloss', ao=False)
+    p.xf = None
+    out.append((p, {}, None))
+    # finish pylon head (no crossbar): yellow collar, checker block with marquee bulbs, flag (origin = pillar top)
+    p = Part('open_fin_head')
+    p.cyl(0, -0.2, 0, 0.5, 0.22, '#ffcc1a', seg=16, cell='gloss')
+    hw, hh, hd = 1.15, 2.3, 0.9
+    p.box(0, 0.02, 0, hw, hh, hd, WHITE, bevel=0.12, seg=2, cell='checker', uv=box_uv('checker', hw, hh, hd, ku=0.5, kv=1.0))
+    p.box(0, hh + 0.02, 0, hw + 0.14, 0.16, hd + 0.14, '#e5322b', bevel=0.05, cell='gloss')
+    p.box(0, -0.02, 0, hw + 0.14, 0.12, hd + 0.14, '#e5322b', bevel=0.04, cell='gloss')
+    for s_ in (-1, 1):
+        y = 0.25
+        while y < hh - 0.1:
+            socket_bulb(p, s_ * (hw / 2 + 0.01), y, hd / 2 - 0.12, 'x' if s_ > 0 else '-x', '#fff4c8', r=0.06)
+            y += 0.34
+    bar(p, 'y', 0, hh + 0.9, 0, 0.05, 1.5, CHROME, seg=8)
+    p.sphere(0, hh + 1.7, 0, 0.09, '#ffcc1a', seg=10, rings=6, cell='gloss')
+    V = []
+    n = 6
+    for i in range(n + 1):
+        t = i / n
+        xx = 0.06 + t * 1.05
+        zz = math.sin(t * 3.0) * 0.12
+        V += [(xx, hh + 1.62 - t * 0.12, zz), (xx, hh + 1.02 + t * 0.12, zz)]
+    F = [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(n)]
+    p.add(V, F, '#22c55e', cell='satin', ao=False)
+    p.add([(vx, vy, vz - 0.004) for vx, vy, vz in V], [tuple(reversed(f)) for f in F], '#22c55e', cell='satin', ao=False)
+    out.append((p, {}, None))
+    return out
+
 def all_parts():
     out = []
     for fn in (arch_parts, small_parts, grill_parts, melter_parts, ketchup_parts, dispenser_parts, dgrill_parts,
-               toaster_parts, slicer_parts, bbq_parts, printer_parts, gate_parts, finish_parts, divider_parts):
+               toaster_parts, slicer_parts, bbq_parts, printer_parts, gate_parts, finish_parts, divider_parts, open_parts):
         out += fn()
     return out

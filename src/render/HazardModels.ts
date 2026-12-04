@@ -9,6 +9,7 @@ import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { T } from './kit';
 import type { PropHandles } from './Props';
+import { TALL } from '../config/towerMode';
 
 export interface HzGeo { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null }
 interface Part extends HzGeo { /** Rest transform relative to the parent node (spatula parts: the pivot). */ rest: THREE.Matrix4 }
@@ -216,6 +217,27 @@ export const HZ = {
   clawCarriage: () => geo('clawCarriage', (a) => { a.add('hz_claw_carriage'); }),
   clawHead: () => geo('clawHead', (a) => { a.add('hz_claw_head'); }),
   clawFingers: () => geo('clawFingers', (a) => { a.add('hz_claw_fingers'); }),
+  /** TALL: one-sided jib on the +x post (open far end), lifts like clawTop. */
+  clawJib: () => geo('clawJib', (a) => { a.add('hz_claw_jib'); }),
+  /** TALL: press frame + telescopic extension pole below its column (one geometry: same draw calls as classic). */
+  pressFrameTall: (w: number, side: number) => geo(`pressT|${w}|${side}`, (a) => {
+    const cx = side * (w / 2 + 0.85);
+    a.add('hz_press_frame', TM(cx, 0, 0, side < 0)).add('hz_press_lbl', T(cx, 7.13, 0.632));
+    a.add('hz_mast_pole', T(cx, -12, 0, 0, 0, 0, 1.6, 12.4, 1.6));
+  }),
+  /** TALL: spatula post + extension pole below it (one geometry). */
+  spatulaPostTall: () => geo('hzSpatPostT', (a) => { a.add('hz_spatula').add('hz_mast_pole', T(0, -14, -0.55, 0, 0, 0, 1.5, 14.2, 1.5)); }),
+  /** TALL: both hands masts (unit height, x = ±4.6 for the given sides), scaled together by World. */
+  handsMasts: (sides: number[]) => geo(`hzHandsMast|${sides.join(',')}`, (a) => { for (const s of sides) a.add('hz_mast_pole', T(s * 4.6, 0, 0, 0, 0, 0, 1.4, 1, 1.4)); }),
+  /** TALL: laser posts + emitters with the sign mast on the OUTER post (outer = sign of the hazard's world x). */
+  laserTall: (w: number, h: number, outer: number) => geo(`laserT|${w}|${h}|${outer}`, (a) => {
+    const half = w / 2 + 0.25;
+    for (const s of [-1, 1]) {
+      a.add('hz_laser_base', TM(s * half, 0, 0, s < 0)).add('hz_laser_column', T(s * half, 0.22, 0, 0, 0, 0, 1, h - 0.5, 1));
+      a.add('hz_laser_head', TM(s * half, h, 0, s < 0)).add('hz_laser_lbl', T(s * (half + 0.04), h - 0.135, 0.317));
+    }
+    a.add('hz_laser_mast', TM(outer * half, h, 0, outer < 0)).add('hz_board', T(outer * half, h + LASER_SIGN_DY, 0, 0, 0, 0, 2.1, 2.1, 1));
+  }),
 
   // ---- laser: two posts (built for +x, lens toward the belt), emitters at h, sign mast + board over +x
   laser: (w: number, h: number) => geo(`laser|${w}|${h}`, (a) => {
@@ -254,6 +276,12 @@ export function hzClawGantry(out: PropHandles, g: THREE.Group, H: number): THREE
   const lift = new THREE.Group();
   g.add(lift);
   out.lift = lift; out.posts = []; out.baseH = H; out.liftNow = 0;
+  if (TALL && HZ.clawJib()) {
+    // one-sided jib; baseH = H - 1.2 puts the rail at drawn top + 2.5 with World's lift rule (top + 1.3 - baseH)
+    out.baseH = H - 1.2;
+    hzAdd(lift, HZ.clawJib());
+    return lift;
+  }
   hzAdd(lift, HZ.clawTop());
   return lift;
 }

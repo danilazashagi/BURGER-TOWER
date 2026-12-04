@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import type { LevelDef } from '../config/levels';
 import type { GateEffect, StationType } from '../config/segments';
 import { BALANCE, KITCHEN_HAZARDS as KH } from '../config/balance';
+import { FEEL } from '../config/feel';
+import { TALL } from '../config/towerMode';
 import { variantFor, type CookState, type Kind } from '../config/ingredients';
 import type { IngredientRenderer } from '../render/IngredientRenderer';
 import { col, type Particles } from '../render/Particles';
@@ -54,6 +56,7 @@ const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
 const tmpP = new THREE.Vector3();
 const tmpS = new THREE.Vector3(1, 1, 1);
+const tmpW = new THREE.Vector3();
 const SPOIL_COLOR = new THREE.Color(1, 1, 1);
 const GATE_FLASH = 0.32;
 const C_EMBER = col('#ff9a2a');
@@ -75,6 +78,54 @@ const C_DUST = col('#efe6da');
 const SP_UP = 1.78;      // raised: up and slightly back (away from the belt)
 const SP_WIND = 2.12;    // telegraph wind-up: lifted further back
 const SP_BOUNCE = 0.26;  // impact rebound amplitude
+/** World y of a handle part (nozzle, chimney, rail carriage...), relative to the prop group's base. */
+function partY(o: THREE.Object3D, groupY = 0): number {
+  o.updateWorldMatrix(true, false);
+  return tmpW.setFromMatrixPosition(o.matrixWorld).y - groupY;
+}
+
+/** TALL mode: a checkered finish tape across the belt that tears when the burger reaches it (visual only). */
+class FinishTape {
+  readonly group = new THREE.Group();
+  private halves: THREE.Mesh[] = [];
+  private t = -1;
+  private ang = 0;
+  private angV = 0;
+  constructor() {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 16;
+    const g = c.getContext('2d')!;
+    for (let i = 0; i < 32; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#1d1d22' : '#ffffff'; g.fillRect(i * 8, j * 8, 8, 8); }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide });
+    const half = 4.05; // pillar to the centre line
+    for (const s of [-1, 1]) {
+      // hinged at the pillar (outer end), the free end at the centre
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(half, 0.24).translate(-s * half / 2, 0, 0), mat);
+      m.position.set(s * half, FEEL.tall.tapeY, 0);
+      this.halves.push(m);
+      this.group.add(m);
+    }
+  }
+  reset(): void { this.t = -1; this.ang = 0; this.angV = 0; this.pose(0); }
+  get torn(): boolean { return this.t >= 0; }
+  tear(): void { if (this.t < 0) { this.t = 0; this.angV = 7; } }
+  private pose(flutter: number): void {
+    this.halves[0].rotation.set(flutter, 0, -this.ang);
+    this.halves[1].rotation.set(-flutter, 0, this.ang);
+  }
+  update(dt: number): void {
+    if (this.t < 0) { this.pose(0); return; }
+    this.t += dt;
+    // the two halves swing down from the pillars and settle hanging (one soft overshoot)
+    this.angV += ((1.45 - this.ang) * 40 - this.angV * 5) * dt;
+    this.ang += this.angV * dt;
+    this.pose(Math.sin(this.t * 17) * 0.4 * Math.exp(-this.t * 2.5));
+    this.group.visible = this.t < 3;
+  }
+}
 
 export class World {
   readonly group = new THREE.Group();
@@ -93,6 +144,8 @@ export class World {
   private flashBad = new THREE.MeshBasicMaterial({ color: '#ff5a4a', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
 
   private kprops: PropsKitchen;
+  /** TALL mode only: the tearing finish tape (null in classic). */
+  private tape: FinishTape | null = TALL ? new FinishTape() : null;
 
   constructor(private scene: THREE.Scene, private props: Props, private particles: Particles, mats: Materials) {
     scene.add(this.group);
@@ -235,6 +288,12 @@ export class World {
     this.finish = this.props.finishArch();
     this.finish.group.position.set(0, 0, -length);
     this.group.add(this.finish.group);
+    if (this.tape) {
+      this.tape.reset();
+      this.tape.group.visible = true;
+      this.tape.group.position.set(0, 0, -length);
+      this.group.add(this.tape.group);
+    }
     this.lift = 0;
     this.finishClear = 0;
     this.level = lvl;
@@ -372,8 +431,10 @@ export class World {
       h.hitTimer = Math.max(0, h.hitTimer - dt);
       if (h.type === 'knife' && h.props.rotor) h.props.rotor.rotation.y += dt * 9;
       if (h.type === 'press' && h.props.ram) {
-        const y = this.pressHeight(h);
+        let y = this.pressHeight(h);
+        if (TALL) y = this.tallPressY(h, y, stackTop, playerD, playerX);
         h.props.ram.position.y = y + 0.5;
+        if (TALL && h.props.lift) liftOf(h.props, h.d + 0.6); // telescopic column (open-top model), if it has one
       }
       if (h.type === 'hotplate' && Math.random() < dt * 16) {
         const x = h.x + (Math.random() - 0.5) * h.w;
@@ -393,6 +454,29 @@ export class World {
       }
     }
     for (const dv of this.level.dividers) vis(dv.d, dv.len, dv.props.group);
+    if (this.tape) {
+      if (!this.tape.torn && playerD >= this.level.length - 1.0) {
+        this.tape.tear();
+        this.particles.confettiBurst(playerX, FEEL.tall.tapeY, -this.level.length + 0.6, 30, 5);
+        this.onTape?.();
+      }
+      this.tape.update(dt);
+    }
+  }
+
+  /** The finish tape tore (Game: a little sound). */
+  onTape: (() => void) | null = null;
+
+  /**
+   * TALL: visual press ram height. The ram's travel spans from the belt to above the drawn top (the gameplay ram
+   * stays `pressHeight`), and while the burger is under the head it never goes below the drawn top: it rests just
+   * above it and slams onto it.
+   */
+  private tallPressY(h: Hazard, y: number, stackTop: number, playerD: number, playerX: number): number {
+    const top = Math.max(4.5, this.lift + 0.4);
+    const v = 0.5 + ((y - 0.5) / 4.0) * (top - 0.5);
+    const under = Math.abs(playerD - h.d) < 1.2 && Math.abs(playerX - h.x) < h.w / 2 + BALANCE.player.hitRadius * 0.5;
+    return under ? Math.max(v, stackTop + 0.12) : v;
   }
 
   // ------------------------------------------------------------ v0.2 prop animation
@@ -409,7 +493,8 @@ export class World {
         if (P.hopper) { const q = a > 0 ? Math.sin(a * 30) * 0.06 * a : 0; P.hopper.scale.set(1 + q, 1 - q, 1 + q); }
         break;
       case 'recipeDispenser':
-        if (P.scan) P.scan.position.y = 0.3 + (Math.sin(t * 2.6) * 0.5 + 0.5) * 3.2;
+        // TALL: the print head rides its side rail up to the drawn top (shows the height)
+        if (P.scan) P.scan.position.y = 0.3 + (Math.sin(t * 2.6) * 0.5 + 0.5) * (TALL ? Math.max(3.2, this.lift - 0.3) : 3.2);
         if (k.fx.panel) k.fx.panel.opacity = 0.12 + Math.sin(t * 5) * 0.04 + a * 0.4;
         if (dist < 40 && Math.random() < dt * 6) pr.glow.emitRaw(s.x + (Math.random() - 0.5) * s.w, 0.2, -(s.d + s.len / 2), 0, 1.6, 0, 0.05, C_CYAN, 0.8, 0, 0.5);
         break;
@@ -421,7 +506,8 @@ export class World {
         break;
       case 'bbq':
         if (P.chimney && dist < 45 && Math.random() < dt * 7) {
-          const y = (s.props.lift?.position.y ?? 0) + 5.7;
+          // TALL: smoke from the chimney handle itself (open-top models move it), classic: the arch header
+          const y = TALL ? partY(P.chimney, s.props.group.position.y) : (s.props.lift?.position.y ?? 0) + 5.7;
           pr.smoke.emitRaw(s.x - 0.8 + (Math.random() - 0.5) * 0.2, y, -(s.d + s.len / 2), 0.3, 1.2, 0, 0.3, C_BBQ_SMOKE, 1.6, -0.2, 1, 2.2, 1);
         }
         break;
@@ -443,6 +529,12 @@ export class World {
         // contact (visual): while the burger is under the arm, the arm never passes through the drawn tower;
         // after a hit (hitTimer) it rests on the new top: the clear impact frame
         const R = BALANCE.player.hitRadius;
+        // TALL: the hinge rides a telescopic post (drawn top - 1.6), so the slam lands on a tall tower's top
+        const hingeY = TALL ? Math.max(SP.hingeY, this.lift - 1.6) : SP.hingeY;
+        if (TALL) {
+          P.pivot.position.y = hingeY;
+          if (P.postLift) P.postLift.position.y = hingeY - SP.hingeY;
+        }
         const u = SP.hingeX - h.side * playerX; // burger centre, measured from the hinge toward the belt
         const armLen = k.armLength ?? SP.hingeX + SP.tipPastCentre;
         let contact = 0;
@@ -450,13 +542,13 @@ export class World {
           const uc = Math.max(0.45, u - R * 0.7);
           // lowest arm edge above the hinge axis: the blade's bottom edge (just above the belt) or the handle
           const below = uc > armLen - (k.bladeLength ?? 1.7) ? SP.hingeY - 0.08 : 0.15;
-          contact = Math.atan2(stackTop + 0.04 - (SP.hingeY - below), uc);
+          contact = Math.atan2(stackTop + 0.04 - (hingeY - below), uc);
           if (h.hitTimer > 0) ang = contact;
           else ang = Math.max(ang, contact);
         }
         // impact on the empty belt: dust puff + event (Game plays the thud / small kick when it is close)
         const prev = this.cycleTime(h, t - dt);
-        if (prev < SP.slam && ct >= SP.slam && contact < 0.08 && playerD > h.d - 90 && playerD < h.d + 4) {
+        if (prev < SP.slam && ct >= SP.slam && contact < 0.08 && hingeY < SP.hingeY + 0.5 && playerD > h.d - 90 && playerD < h.d + 4) {
           const s = -h.side;
           for (let i = 0; i < 10; i++) {
             const x = h.x + s * (SP.hingeX - 0.4 - Math.random() * (armLen - 0.6));
@@ -477,7 +569,7 @@ export class World {
         let reach = 0, wig = 0;
         if (st === 2) reach = Math.min(1, ct / 0.12) * Math.min(1, (h.on - ct) / 0.15 + 0.2);
         else if (st === 1) { reach = 0.15; wig = Math.sin(t * 40) * 0.25; }
-        const y = Math.max(1.0, Math.min(7, stackTop - 0.2));
+        const y = TALL ? Math.max(1.0, Math.min(14, stackTop - 0.3)) : Math.max(1.0, Math.min(7, stackTop - 0.2));
         for (const s of [-1, 1]) {
           const arm = P[`arm${s}`];
           if (!arm) continue;
@@ -499,9 +591,11 @@ export class World {
         const fl = 0.85 + Math.sin(t * 37) * 0.1 + Math.sin(t * 23) * 0.06;
         if (k.fx.pilot) k.fx.pilot.opacity = st === 1 ? 0.5 + (Math.sin(t * 45) * 0.5 + 0.5) * 0.5 : 0.55;
         P.pilots.scale.y = st === 1 ? 1.4 + Math.sin(t * 50) * 0.3 : 1;
-        const on = st === 2 ? Math.min(1, ct / 0.08) * Math.min(1, (h.on - ct) / 0.12 + 0.15) : 0;
+        const on = st === 2 ? Math.min(1, ct / (TALL ? 0.15 : 0.08)) * Math.min(1, (h.on - ct) / 0.12 + 0.15) : 0;
         P.flames.visible = on > 0.01;
-        P.flames.scale.set(1, Math.max(0.01, on * 3.6 * fl), 1);
+        // TALL: the flame column reaches the drawn top + 0.6 (cap 14) while active
+        const fh = TALL ? Math.max(3.6, Math.min(14, this.lift + 0.6)) : 3.6;
+        P.flames.scale.set(1, Math.max(0.01, on * fh * fl), 1);
         if (on > 0.5 && playerD > h.d - 45 && playerD < h.d + 10 && Math.random() < dt * 30) {
           const x = h.x + (Math.random() - 0.5) * h.w * 0.8;
           const z = -(h.d + Math.random() * h.len);
@@ -512,7 +606,8 @@ export class World {
       case 'claw': {
         const xo = this.clawX(h) - h.x;
         P.carriage.position.x = xo;
-        const railY = 6.15 + lift;
+        // TALL: the rail / jib height comes from the carriage handle (open-top models may place it anywhere)
+        const railY = TALL ? partY(P.carriage, h.props.group.position.y) + 0.05 : 6.15 + lift;
         const headY = Math.max(1.5, Math.min(railY - 1.0, stackTop + 0.9));
         P.head.position.set(xo, headY, 0);
         P.rod.scale.y = Math.max(0.1, railY - headY);

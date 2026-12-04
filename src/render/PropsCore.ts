@@ -13,6 +13,7 @@ import type { PropHandles } from './Props';
 import { SIGN_FONT, addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
 import { glbDivider, glbFinishArch, glbGate, glbStation } from './StationModels';
 import { HZ, hzAdd } from './HazardModels';
+import { TALL } from '../config/towerMode';
 
 const PI = Math.PI;
 const IRON = '#2a2d33', STEEL = '#c9d3de', CHROME = '#eef2f6';
@@ -150,8 +151,25 @@ export class PropsCore {
   }
 
   // ---------------------------------------------------------------- gates
+  private tallFields: THREE.MeshBasicMaterial[] = [];
+  /** TALL mode: open-top force field (3.5 u) that fades out upward, so its top never reads as an edge on the tower. */
+  private tallField(good: boolean): THREE.MeshBasicMaterial {
+    if (!this.tallFields.length) {
+      const tex = rtex(64, 256, (ctx) => {
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+        g.addColorStop(0.8, 'rgba(255,255,255,0.9)'); g.addColorStop(1, 'rgba(255,255,255,0.75)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 256);
+        for (let y = 40; y < 256; y += 18) { ctx.fillStyle = `rgba(255,255,255,${(0.6 * y) / 256})`; ctx.fillRect(0, y, 64, 3); }
+      });
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      for (const c of ['#36e05a', '#ff3b30']) this.tallFields.push(new THREE.MeshBasicMaterial({ color: c, map: tex, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide }));
+    }
+    return this.tallFields[good ? 0 : 1];
+  }
+
   gate(info: { good: boolean; label: string; icon: string }, w: number): PropHandles {
-    const glb = glbGate(info, w, info.good ? this.gateGood : this.gateBad); // stations.glb
+    const glb = glbGate(info, w, TALL ? this.tallField(info.good) : info.good ? this.gateGood : this.gateBad); // stations.glb
     if (glb) return glb;
     const g = new THREE.Group();
     const out: PropHandles = { group: g };
@@ -275,7 +293,13 @@ export class PropsCore {
       k.dome(0.3, -w / 2, H + 1.0, 0, { c: '#ff2a12', glow: true }, 1.1, 12);
       k.dome(0.3, w / 2, H + 1.0, 0, { c: '#ff2a12', glow: true }, 1.1, 12);
     });
-    if (!(side && hzAdd(g, HZ.pressFrame(w, side)))) addKit(g, this.mats, frame()); // hazards.glb
+    // TALL (experimental): the frame rides `lift` (telescopic column: an extension pole slides out below it) so
+    // the ram can rest above a tall drawn tower; the TALL programmer sets lift.position.y (no World liftOf for presses)
+    const tallLift = TALL && side && HZ.pressFrameTall(w, side) ? new THREE.Group() : null;
+    if (tallLift) {
+      g.add(tallLift);
+      hzAdd(tallLift, HZ.pressFrameTall(w, side));
+    } else if (!(side && hzAdd(g, HZ.pressFrame(w, side)))) addKit(g, this.mats, frame()); // hazards.glb
     const ram = new THREE.Group();
     const ramGeo = () => kitGeo(`pressRam|${w}`, (k) => {
       k.rbox(w, 1.0, 1.7, 0.14, 0, -0.5, 0, { c: (_x, _y, _z, _nx, _ny, nz) => (nz > 0.7 ? '#ffcc1a' : '#9aa6b4'), ...F.steel, ao: 0.25 }, 0, 0, 0, 2);
@@ -287,7 +311,7 @@ export class PropsCore {
     });
     if (!(side && hzAdd(ram, HZ.pressRam(w, side)))) addKit(ram, this.mats, ramGeo());
     g.add(ram); // the ram casts the real sun shadow onto the belt (no painted floor zone)
-    return { group: g, ram };
+    return tallLift ? { group: g, ram, lift: tallLift, posts: [], baseH: 5.4, liftNow: 0 } : { group: g, ram };
   }
 
   spoiledMarker(): PropHandles {

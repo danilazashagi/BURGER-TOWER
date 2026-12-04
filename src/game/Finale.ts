@@ -20,6 +20,8 @@ interface Cust {
   path: THREE.Vector3[]; pn: number; pi: number; delay: number;
   faceY: number; served: boolean; paid: boolean; share: number; portion: number; leaveT: number;
   step: THREE.Vector3;
+  /** TALL admire beat: head bone (looks up at the tower), its animated pose before the tilt, cheer timing. */
+  head: THREE.Object3D | null; headQ: THREE.Quaternion; tilted: boolean; cheerAt: number; cheerEnd: number;
 }
 interface Portion { st: Pt; t: number; cust: number; from: THREE.Vector3; pos: THREE.Vector3; spin: number; tray: THREE.Vector3 }
 interface Coin { life: number; pos: THREE.Vector3; vel: THREE.Vector3; rot: number; spin: number }
@@ -36,6 +38,8 @@ const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
 const tmpS = new THREE.Vector3();
+const tmpQ2 = new THREE.Quaternion();
+const tmpAx = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 const smooth = (k: number) => { const u = Math.min(1, Math.max(0, k)); return u * u * (3 - 2 * u); };
 const easeOutBack = (k: number) => { const c = 1.9; const u = Math.min(1, k) - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
@@ -65,6 +69,11 @@ export class Finale {
   private paidCount = 0;
   private workerMode = '';
   private lastLaunchT = -1;
+  /** TALL admire beat (see admire()): size factor, current head tilt, worker step-back (current / target). */
+  private admireZ = 0;
+  private lookAmt = 0;
+  private workerOff = 0;
+  private workerOffTarget = 0;
   /** Seconds since the last portion left the burger (the empty plate then pops away), or -1. */
   get plateOut(): number { return this.serving && this.launched >= this.n && this.lastLaunchT >= 0 ? this.t - this.lastLaunchT : -1; }
   /** Customers served this finish (0 before begin()). */
@@ -81,12 +90,14 @@ export class Finale {
   reset(): void {
     const A = this.zone.anchors;
     this.t = 0; this.n = 0; this.serving = false; this.launched = 0; this.lastCoinT = -1; this.paidCount = 0;
+    this.admireZ = 0; this.lookAmt = 0; this.workerOff = 0; this.workerOffTarget = 0;
     this.zone.group.position.copy(this.origin);
     this.cust.length = 0;
     this.zone.customers.forEach((a, i) => {
       const c: Cust = {
         a, slot: i, st: St.Off, t: 0, path: Array.from({ length: MAX_CUSTOMERS + 3 }, () => new THREE.Vector3()), pn: 0, pi: 0, delay: 0,
         faceY: A.queueRotY[i] ?? 0, served: false, paid: false, share: 0, portion: -1, leaveT: 0, step: new THREE.Vector3(),
+        head: a.root.getObjectByName('head') ?? null, headQ: new THREE.Quaternion(), tilted: false, cheerAt: -1, cheerEnd: -1,
       };
       this.cust.push(c);
       a.root.visible = false;
@@ -160,10 +171,22 @@ export class Finale {
     }
   }
 
+  /**
+   * TALL mode, big tower (z > 0): right after the bun lands the waiting queue looks up at the tower and cheers, and
+   * the worker steps back from the belt end (scale reference for the camera). Visual only; undone by the serve.
+   */
+  admire(z: number): void {
+    const TF = FEEL.tall.finish;
+    this.admireZ = z;
+    this.workerOffTarget = TF.workerStep * z;
+    for (const c of this.cust) if (c.st === St.Wait) c.cheerAt = this.t + 0.05 + c.slot * 0.07;
+  }
+
   /** The burger stands on the handoff: split it into n portions (display entries from the top down). */
   startServe(): void {
     if (this.serving) return;
     this.serving = true;
+    this.workerOffTarget = 0;
     this.serveT = this.t;
     const D = this.stack.disp.length;
     const n = Math.min(this.n, D);
@@ -285,6 +308,8 @@ export class Finale {
           break;
         case St.Wait:
           this.turn(c, A.queueRotY[c.slot], dt);
+          if (c.cheerAt >= 0 && this.t >= c.cheerAt) { c.cheerAt = -1; c.a.play('cheer', true, 0.12); c.cheerEnd = this.t + (c.a.duration('cheer') || 1); }
+          if (c.cheerEnd >= 0 && this.t >= c.cheerEnd) { c.cheerEnd = -1; if (c.a.curName === 'cheer') c.a.play('idle', false, 0.25); }
           break;
         case St.Step: {
           const k = smooth(c.t / STEP_TIME);
@@ -315,7 +340,23 @@ export class Finale {
           break;
         default: break;
       }
+      if (c.tilted) { c.head!.quaternion.copy(c.headQ); c.tilted = false; }
       c.a.mixer.update(dt);
+      if (this.lookAmt > 1e-3 && c.head && (c.st === St.Wait || c.st === St.Step)) this.lookUp(c);
+    }
+    // TALL admire: the queue's look up eases in after the landing and back down once portions fly
+    if (this.admireZ > 0 || this.lookAmt > 0) {
+      const target = this.admireZ > 0 && (!this.serving || this.t - this.serveT < 0.4) ? FEEL.tall.finish.lookUp * this.admireZ : 0;
+      this.lookAmt += (target - this.lookAmt) * (1 - Math.exp(-6 * dt));
+      if (this.lookAmt < 1e-3 && target === 0) this.lookAmt = 0;
+    }
+    if (w && (this.workerOff !== 0 || this.workerOffTarget !== 0)) {
+      this.workerOff += (this.workerOffTarget - this.workerOff) * (1 - Math.exp(-8 * dt));
+      if (Math.abs(this.workerOff) < 1e-3 && this.workerOffTarget === 0) this.workerOff = 0;
+      // away from the belt end (the hand-off), in the floor plane
+      tmpV.copy(A.worker).sub(A.handoff); tmpV.y = 0;
+      if (tmpV.lengthSq() > 1e-6) tmpV.normalize();
+      w.root.position.copy(A.worker).addScaledVector(tmpV, this.workerOff);
     }
     if (w) w.mixer.update(dt);
     this.zone.group.updateMatrixWorld(true);
@@ -362,6 +403,17 @@ export class Finale {
       k.rot += k.spin * dt;
     }
     this.syncInstances();
+  }
+
+  /** Tilts a customer's head bone up by lookAmt about the figure's own right axis (after the mixer pose). */
+  private lookUp(c: Cust): void {
+    const h = c.head!;
+    c.headQ.copy(h.quaternion);
+    const ry = c.a.root.rotation.y;
+    tmpAx.set(Math.cos(ry), 0, -Math.sin(ry));
+    if (h.parent) { h.parent.getWorldQuaternion(tmpQ2); tmpAx.applyQuaternion(tmpQ2.invert()); }
+    h.quaternion.premultiply(tmpQ2.setFromAxisAngle(tmpAx.normalize(), -this.lookAmt));
+    c.tilted = true;
   }
 
   /** Portion rest point at a customer's hand (local space). */

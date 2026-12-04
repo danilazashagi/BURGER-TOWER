@@ -635,3 +635,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
   .panel, .ribbon { animation-duration: 0.01s !important; }
   .toast { animation: toastOut 0.3s ease-in 2.1s forwards; }
 }
+
+/* ---- experimental tall tower mode: settings toggle + finish size readout */
+.tall-row .vol-name small { font-size: 11px; font-weight: 800; color: var(--ink-2, #8a7a6a); }
+.tall-hint { grid-column: 2 / span 2; text-align: left; font-size: 12px; font-weight: 800; color: #9a8a7a; }
+.readout { position: absolute; left: 50%; top: calc(var(--top, 0px) + 9%); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; opacity: 0; text-align: center; white-space: nowrap; color: #fff; text-shadow: var(--text-ol); }
+.readout.show { animation: roPop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both; }
+.readout .ro-tier { font-size: clamp(22px, 5vmin, 40px); font-weight: 1000; color: var(--gold-1); letter-spacing: 0.02em; }
+.readout .ro-num { font-size: clamp(40px, 10vmin, 84px); font-weight: 1000; line-height: 1; }
+.readout .ro-sub { margin-top: 4px; font-size: clamp(14px, 3.4vmin, 24px); font-weight: 1000; padding: 4px 12px; border-radius: var(--r-pill); background: rgba(45, 22, 8, 0.35); }
+@keyframes roPop { 0% { opacity: 0; transform: translateX(-50%) scale(0.4); } 100% { opacity: 1; transform: translateX(-50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .readout.show { animation: none; opacity: 1; } }

@@ -13,6 +13,8 @@ import type { StationType } from '../config/segments';
 import { T } from './kit';
 import type { PropHandles } from './Props';
 import { shade, signMesh, signTex } from './propKit';
+import { TALL } from '../config/towerMode';
+import { openFinishArch, openGate, openStation } from './StationsOpen';
 
 const PI = Math.PI;
 /** Telescopic pole length below the header (same as propKit). */
@@ -151,14 +153,14 @@ export class Asm {
   }
 }
 
-const cache = new Map<string, { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null }>();
-function geo(key: string, fn: (a: Asm) => void): { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null } {
+export const cache = new Map<string, { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null }>();
+export function geo(key: string, fn: (a: Asm) => void): { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null } {
   let g = cache.get(key);
   if (!g) { const a = new Asm(); fn(a); g = a.build(); cache.set(key, g); }
   return g;
 }
 /** Adds the lit (+ glow) meshes of an assembled group to a parent. */
-function addGeo(parent: THREE.Object3D, g: { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null }, shadow = true): void {
+export function addGeo(parent: THREE.Object3D, g: { lit: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null }, shadow = true): void {
   if (g.lit) { const m = new THREE.Mesh(g.lit, litMat!); m.castShadow = shadow; m.receiveShadow = true; parent.add(m); }
   if (g.glow) parent.add(new THREE.Mesh(g.glow, glowMat!));
 }
@@ -218,7 +220,7 @@ function hood(a: Asm, w: number, h: number, z: number, dark: string): void {
   a.add('vent', T(0, h + 0.15, z + 0.445, 0, 0, 0, w - 0.5, 0.95, 1), { tint: dark });
 }
 
-function grillBed(a: Asm, w: number, len: number, accent: string, flames: number, hot: boolean): void {
+export function grillBed(a: Asm, w: number, len: number, accent: string, flames: number, hot: boolean): void {
   const z = -len / 2;
   a.add('grill_bed', T(0, 0, z), { sx: (w + 0.2) / 2, sz: (len + 0.3) / 2 });
   a.add('grill_accent', T(0, 0, z), { sx: (w + 0.2) / 2, sz: (len + 0.3) / 2, tint: accent });
@@ -237,12 +239,12 @@ function grillBed(a: Asm, w: number, len: number, accent: string, flames: number
 export interface StationMats { coal?: THREE.Material; coalHot?: THREE.Material; sauce?: THREE.Material }
 export interface GlbKitchenHandles extends PropHandles { parts: Record<string, THREE.Object3D>; fx: Record<string, THREE.MeshBasicMaterial> }
 
-const KIND_EMOJI: Record<string, string> = {
+export const KIND_EMOJI: Record<string, string> = {
   patty: '🥩', cheese: '🧀', lettuce: '🥬', tomato: '🍅', pickle: '🥒', bacon: '🥓', onion: '🧅', chicken: '🍗',
   egg: '🍳', swiss: '🧀', jalapeno: '🌶️', wagyu: '🥩', mushroom: '🍄', clubBun: '🍞', plant: '🌱',
 };
 
-function fxMat(color: string, opacity = 1, additive = false): THREE.MeshBasicMaterial {
+export function fxMat(color: string, opacity = 1, additive = false): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color, transparent: true, opacity, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
     blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -252,6 +254,7 @@ function fxMat(color: string, opacity = 1, additive = false): THREE.MeshBasicMat
 /** GLB station (all 11 types) or null when the GLB is not loaded. Same handles as PropsCore / PropsKitchen. */
 export function glbStation(type: StationType, w: number, len: number, opt: { kind?: string; n?: number }, mats: StationMats): GlbKitchenHandles | null {
   if (!StationModels.ready) return null;
+  if (TALL) return openStation(type, w, len, opt, mats); // open-top side units (experimental tall tower mode)
   const g = new THREE.Group();
   const out: GlbKitchenHandles = { group: g, parts: {}, fx: {} };
   const z = -len / 2;
@@ -442,6 +445,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
 /** GLB gate frame (good: green enamel posts; bad: red/black striped posts) or null. Panel + sign as before. */
 export function glbGate(info: { good: boolean; label: string; icon: string }, w: number, panelMat: THREE.Material): PropHandles | null {
   if (!StationModels.ready) return null;
+  if (TALL) return openGate(info, w, panelMat);
   const g = new THREE.Group();
   const out: PropHandles = { group: g };
   const h = 3.3;
@@ -493,6 +497,7 @@ export function glbDivider(len: number): PropHandles | null {
 
 export function glbFinishArch(checker: THREE.Material, banner: THREE.Material): PropHandles | null {
   if (!StationModels.ready) return null;
+  if (TALL) return openFinishArch(checker);
   const g = new THREE.Group();
   const out: PropHandles = { group: g };
   const W = BALANCE.track.width;

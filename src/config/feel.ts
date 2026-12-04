@@ -2,6 +2,7 @@
 // Nothing here changes gameplay outcomes; gameplay numbers live in balance.ts.
 
 import type { Kind } from './ingredients';
+import { TALL } from './towerMode';
 
 /** Particle colors per ingredient (crumbs, sparkles, splats). */
 export const KIND_FX_COLOR: Record<Kind, string> = {
@@ -26,19 +27,19 @@ export const FEEL = {
     squashDecay: 11,
     squashFreq: 34,
     rippleAmp: 0.09,       // compression wave traveling down the tower
-    rippleDelayPerUnit: 0.045, // seconds per unit of depth from the top
-    rippleFalloff: 0.22,   // amplitude falloff per unit of depth
+    rippleDelayPerUnit: TALL ? 0.035 : 0.045, // seconds per unit of depth from the top (tall: reaches the plate of 12.5 u in 0.44 s)
+    rippleFalloff: TALL ? 0.12 : 0.22, // amplitude falloff per unit of depth (tall: the wave travels ~8 u deep)
     rippleDecay: 9,
     rippleFreq: 28,
-    finishAmp: 0.22,       // ripple when the top bun lands at the finish
+    finishAmp: TALL ? 0.3 : 0.22, // ripple when the top bun lands at the finish
   },
   sway: {
-    lagStiffness: 0.55,    // upper-tower spring stiffness relative to BALANCE.stack.swayStiffness
-    lagDamping: 3.2,       // underdamped -> slight overshoot on direction changes
-    lagRefHeight: 5,       // towers taller than this get a softer (heavier) upper section
-    lagMinSoft: 0.35,
+    lagStiffness: TALL ? 0.45 : 0.55, // upper-tower spring stiffness relative to BALANCE.stack.swayStiffness
+    lagDamping: TALL ? 3.6 : 3.2, // underdamped -> slight overshoot on direction changes
+    lagRefHeight: TALL ? 7 : 5, // towers taller than this get a softer (heavier) upper section
+    lagMinSoft: TALL ? 0.3 : 0.35,
     lagWeight: 0.9,        // how much the upper section whips relative to the base lean
-    lagFullHeight: 9,      // height at which the whip reaches full weight
+    lagFullHeight: TALL ? 12 : 9, // height at which the whip reaches full weight
     idleAmp: 0.0065,
   },
   fx: {
@@ -76,9 +77,9 @@ export const FEEL = {
    */
   tower: {
     knee: 15,              // the first 15 layers above the bun are always all shown (v0.1 look unchanged)
-    plateauExtra: 27,      // D: shown count cap knee + D = 42 (only very thin layers reach it; the ceiling binds first,
+    plateauExtra: TALL ? 95 : 27, // D (tall: cap 110 shown): shown count cap knee + D = 42 (only very thin layers reach it; the ceiling binds first,
                            // at ~33-36 shown for an average mix: 37 -> ~34, -10%)
-    easePower: 2,          // ease-out power of the curve after the knee
+    easePower: TALL ? 1.5 : 2, // ease-out power of the curve after the knee (tall: flatter end, growth visible to the end)
     reachAt: 0.86,         // a good run reaches ~max height after this share of its layer growth
     reachShare: 0.95,      // ...meaning the ceiling is at this share of maxVisualHeight
     minSpan: 10,           // kReach >= knee + this (short runs)
@@ -89,7 +90,7 @@ export const FEEL = {
     bottomZoneY: 3.0,      // every layer whose bottom is below this (stack space) is shown at its real y (knife 2.6, laser 2.0)
     topZone: 6,            // the top 6 layers are always shown (press removes 5)
     ceilingKnee: 3.6,      // the height ceiling at the knee; it eases to maxVisualHeight along the count curve
-    maxVisualHeight: 5.58, // ceiling of the shown stack while running (+ the top bun at the finish, ~6.2); 2026-12-04: 6.2 -> 5.58 (-10%)
+    maxVisualHeight: TALL ? 12.5 : 5.58, // (tall mode: 12.5, 2.24x) ceiling of the shown stack while running (+ the top bun at the finish, ~6.2); 2026-12-04: 6.2 -> 5.58 (-10%)
     hysteresis: 1,         // trim/fill only when the shown count is off target by more than this
     protectAge: 0.2,       // never hide a layer younger than this (or one that is flashing / revealing); its landing squash is ~90% done
     recentKeep: 0,         // the layers just under the top zone stay shown too (a layer leaving the top zone lingers)
@@ -101,8 +102,8 @@ export const FEEL = {
     overSlack: 0.35,
     settleSlack: 0.25,     // u over the ceiling a settle step tolerates (< 1 thick layer a thin landing could not pay back)
     settleUnder: 0.12,     // u a settle trim may leave the drawn tower under the ceiling (it never trims the count)       // u over the ceiling at which the convergence step also runs during continuous landings
-    debrisMaxPerHit: 16,   // debris pieces per loss (evenly picked from the shown removed layers)
-    camMaxHeight: 6.12,    // the run camera follows the visual pending height up to this (6.8 -> 6.12 with the ceiling)
+    debrisMaxPerHit: TALL ? 24 : 16, // debris pieces per loss (evenly picked from the shown removed layers)
+    camMaxHeight: TALL ? 13.1 : 6.12, // (tall: 12.5 + the top bun) the run camera follows the visual pending height up to this (6.8 -> 6.12 with the ceiling)
     // Run camera above camRiseFrom (blended in over camBlendLayers layers past the knee, so k <= 15 is untouched):
     // extra eye height and look-ahead per unit, so the tower top stays in the lower half of the screen and the
     // sightline over it meets the belt < 10 u ahead.
@@ -168,7 +169,7 @@ export const FEEL = {
     coinAt: 0.12,
     coinsPerCustomer: 4,   // HUD coins per paying customer (3D coins: 2)
     resultsDelay: 0.35,    // s after the last coin leaves a hand before the results open
-    maxTime: 6.5,          // safety: results open by then whatever happens
+    maxTime: TALL ? 7.0 : 6.5, // safety: results open by then whatever happens
     skipGuard: 0.3,        // s after the line before a tap / Space / Enter skips to the results
     walkSpeed: 1.8,        // u/s customers walk (join the queue, leave); people.glb walk clip = 0.79 u/s → timeScale ≈ 2.3
     walkClipSpeed: 2.0,    // u/s the placeholder walk clip covers at timeScale 1 (GLB: scene.userData.walkSpeed × figure scale)
@@ -194,6 +195,65 @@ export const FEEL = {
       landscape: { yaw: -0.12, pitch: 24, fillW: 0.9, fillH: 0.84, frontSlots: 5, worker: false, lookLift: 0, lowBias: 0.6, nearDistance: 7 },
       portrait: { yaw: -0.5, pitch: 26, fillW: 0.92, fillH: 0.8, frontSlots: 6, worker: false, lookLift: 0, lowBias: 0.95, nearDistance: 6.5 },
     },
+  },
+  /**
+   * TALL tower mode only (src/config/towerMode.ts, experimental, not approved): run camera rule B above the classic
+   * plateau, sway lean limit, chunk debris, finish spectacle. Never read in classic mode.
+   */
+  tall: {
+    /** Run camera above the classic plateau (H = drawn pending height). Rule A (classic formula) up to camFrom,
+     *  smoothstep blend into rule B over camFrom..camFrom + camBlend. h = H - camFrom. */
+    cam: {
+      from: 6.12,
+      blend: 1.38,
+      dist: 11.68, distPerUnit: 0.05,        // horizontal distance behind the plate (portrait x 1.12)
+      // shadow length a(H): how far ahead of the plate the sightline over the top meets the belt
+      shadowL: 5.7, shadowLPerUnit: 1.3, shadowLMax: 12.3, // (spec 14.0; 12.3 keeps the measured any-lane occlusion <= 14 u)
+      shadowP: 6.39, shadowPPerUnit: 1.03, shadowPMax: 13.0,
+      plateFrac: 0.86,                       // desktop: plate centre on screen (fraction from the top)
+      topFracLo: 0.56, topFracHi: 0.5,       // portrait: tower top on screen at H 8 -> 12.5
+      side: 3.2, sideFrom: 7, sideSpan: 3,   // lateral 3/4 offset s = side * smoothstep((H - sideFrom) / sideSpan), to +x
+      followLo: 0.55, followHi: 0.85,        // lateralFollow with the same smoothstep
+      sideRate: 0.8,                         // exponential smoothing of s and lateral follow (1/s)
+      aimLandscape: 0.4,                     // desktop: look x = eye x + aim * (tower x - eye x) * R / D (0 = straight ahead)
+      aimPortrait: 1.0,                      // portrait: full yaw onto the tower (narrow horizontal FOV)
+      lookAhead: 8,                          // look point this far ahead of the plate (sets only the yaw lever)
+      zoomFall: 1.4,                         // zoom smoothing while the drawn tower falls (rising keeps BALANCE 2.2)
+    },
+    /** Sway lean limit: top displacement <= 0.075 min(H, ref) + leanAbove (H - ref) at full sway. */
+    leanRef: 6.12,
+    leanAbove: 0.035,
+    /** Knife / press on a tall tower: besides debrisMaxPerHit single pieces, up to chunkMax rigid chunks of
+     *  chunkLayers consecutive drawn layers topple outward (only when chunkFrom+ shown layers are removed). */
+    chunkMax: 3,
+    chunkLayers: 9,
+    chunkFrom: 30,
+    chunkLife: 1.7,
+    /** Finish spectacle, size factor z = smoothstep((Hd - zFrom) / (zTo - zFrom)), Hd = drawn height at the line. */
+    finish: {
+      zFrom: 7, zTo: 12.5,
+      extra: 0.42,          // s added after the bun (bun drop, hop, serve) at z = 1
+      bunHigher: 1.5,      // u higher bun drop at z = 1
+      craneFrom: 0.2, craneTo: 1.0, // s: crane tilt-up (eye + look rise from the plate to the drawn top)
+      craneEyeY: 1.2,      // u above the plate at the start
+      craneDist: 6.5, craneDistPortrait: 6.0,
+      craneYaw: 0.44,      // rad, 3/4 angle
+      craneDrift: 0.05,
+      confetti: 40,        // confetti at the top when the bun lands (x (1 + z))
+      scaleTime: 0.5,      // s: pull-back to the scale shot after the landing
+      scalePitch: 6,       // deg
+      scaleFillH: 0.8,
+      scaleFillW: 0.86,
+      workerStep: 0.5,     // u the worker steps back (away from the tower) during the scale shot
+      lookUp: 0.35,        // rad head tilt of the queue (looking up at the tower)
+      readoutTime: 0.8,    // s count-up of "N LAYERS!"
+      chefHeight: 2.4,
+    },
+    /** Finish tape (visual): checkered tape across the belt at this height that tears on contact. */
+    tapeY: 1.4,
+    /** Shadow frustum: sized as at the classic plateau whatever the drawn height (texel density at the plate =
+     *  classic; the tall tower still fits: it projects only ~4 u across the light at the 22-28 u sun). */
+    shadowMaxH: 5.58,
   },
   tutorialHintTime: 1.6,   // seconds of run time before the first-level hint hides
   inputGuardMs: 350,       // after results close, pointer input can't start the run for this long (double clicks)

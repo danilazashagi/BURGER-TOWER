@@ -635,6 +635,35 @@ def claw(root):
         p.box(-POST_X + 0.6 + k * 0.6, H + 0.32, -0.18, 0.5, 0.12, 0.22, BLK, cell='rubber', ao=False)
     node(p, root, floor=False)
 
+    # TALL tower mode (experimental): one-sided jib on the +x post, open far end (end stop at x -3.3, past the
+    # carriage sweep -2.4); lifts with the overhead like hz_claw_top (built at the same H)
+    p = Part('hz_claw_jib')
+    p.cyl(POST_X, H - 70, 0, 0.2, 70, '#3a404b', seg=12, cell='steel', caps=False)
+    x0, x1 = -3.3, POST_X + 0.45
+    L, cx = x1 - x0, (x0 + x1) / 2
+    p.box(cx, H - 0.3, 0, L, 0.62, 0.8, '#30353d', bevel=0.08, cell='satin')
+    for s in (-1, 1):
+        stripe_panel(p, x0 + 0.1, x1 - 0.1, H - 0.22, H + 0.24, s * 0.405, face=s, w=0.3)
+        p.cyl(0, 0, 0, 0.06, L - 0.6, CHROME, seg=8, cell='chrome', R=AX['x'], pos=(x0 + 0.3, H - 0.36, s * 0.42), ao=False)
+    p.box(POST_X, H - 0.45, 0, 0.56, 0.95, 0.96, ORANGE, bevel=0.1, cell='gloss')
+    p.box(POST_X + 0.3, H - 0.25, 0, 0.12, 0.5, 0.6, IRON, bevel=0.03, seg=1, cell='satin')
+    # diagonal brace under the jib root + red end stop with a beacon at the open end
+    rod(p, (POST_X - 0.1, H - 2.2, 0), (POST_X - 2.2, H - 0.32, 0), 0.09, '#3a404b', seg=8, cell='steel')
+    p.box(x0 + 0.12, H - 0.55, 0, 0.3, 1.1, 0.96, '#e5322b', bevel=0.08, cell='gloss')
+    # lit red dome (no glow primitive: the jib stays one draw call like hz_claw_top)
+    r = 0.14
+    p.cyl(x0 + 0.12, H + 0.55, 0, r * 1.15, 0.1, BLK, seg=12, cell='rubber')
+    p.lathe([(r, 0), (r * 0.98, r * 0.5), (r * 0.8, r * 1.05), (r * 0.45, r * 1.35), (0, r * 1.45)], x0 + 0.12, H + 0.65, 0,
+            '#ff3b30', seg=12, cell='gloss', ao=False)
+    for k in range(10):
+        p.box(x0 + 0.9 + k * 0.6, H + 0.32, -0.18, 0.5, 0.12, 0.22, BLK, cell='rubber', ao=False)
+    node(p, root, floor=False)
+    # TALL: telescopic extension pole (unit height 0..1, scaled by code) for masts that ride up (press, spatula, hands)
+    p = Part('hz_mast_pole')
+    p.cyl(0, 0, 0, 0.16, 1.0, '#3a404b', seg=12, cell='steel', caps=False)
+    p.box(0, 0, 0.15, 0.06, 1.0, 0.04, YEL, cell='satin', ao=False)
+    node(p, root, floor=False)
+
     p = Part('hz_claw_carriage')  # origin at the carriage (H - 0.5), moves along x
     p.box(0, -0.42, 0, 1.3, 0.7, 1.16, ORANGE, bevel=0.16, cell='gloss')
     stripe_panel(p, -0.5, 0.5, -0.32, -0.12, 0.585, face=1, w=0.16)

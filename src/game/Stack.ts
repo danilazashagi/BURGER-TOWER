@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { BALANCE, KITCHEN_STATIONS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR } from '../config/feel';
+import { TALL } from '../config/towerMode';
 import {
   BBQ_HEIGHT, BBQ_VALUE, INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, isEndBun, isTopBun, variantFor,
   type AnyVariant, type CookState, type Kind,
@@ -96,9 +97,18 @@ interface Debris {
   life: number; tint: THREE.Color; bounces: number; crumb: string;
 }
 
+/** TALL mode: a rigid block of consecutive drawn layers knocked off a tall tower that topples outward (visual only). */
+interface Chunk {
+  n: number;
+  variant: AnyVariant[]; ly: Float32Array; ry: Float32Array; tint: THREE.Color[];
+  pos: THREE.Vector3; vel: THREE.Vector3; rot: THREE.Euler; rotVel: THREE.Vector3; life: number; crumb: string; landed: boolean;
+}
+const CHUNK_ENTRIES = 24;
+
 export interface RecipeResult { counts: Record<string, number>; bonus: number }
 
 const tmpM = new THREE.Matrix4();
+const tmpM2 = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
 const tmpP = new THREE.Vector3();
@@ -129,6 +139,9 @@ export class Stack {
   private flyerPool: Flyer[] = [];
   private debris: Debris[] = [];
   private debrisPool: Debris[] = [];
+  /** TALL mode: toppling chunks (pooled). */
+  private chunks: Chunk[] = [];
+  private chunkPool: Chunk[] = [];
   private pool: Layer[] = [];
   /** Base position of the plate (world). */
   readonly base = new THREE.Vector3();
@@ -212,6 +225,8 @@ export class Stack {
     this.overflowValue = 0;
     for (const d of this.debris) this.debrisPool.push(d);
     this.debris.length = 0;
+    for (const c of this.chunks) this.chunkPool.push(c);
+    this.chunks.length = 0;
     this.sway = this.swayVel = this.squash = this.squashVel = 0;
     this.sway2 = this.sway2Vel = 0;
     this.landT = 10; this.landAmp = 0;
@@ -536,16 +551,48 @@ export class Stack {
     const count = Math.max(0, Math.min(n, L.length - 1));
     let ns = 0;
     for (let i = L.length - count; i < L.length; i++) if (L[i].shown) ns++;
+    // TALL: a big loss on a tall drawn tower also knocks off a few rigid chunks of consecutive drawn layers (j counts
+    // the removed drawn layers from the top; chunk c covers [chunkLo + c * chunkStep, + chunkLayers))
+    const TL = FEEL.tall;
+    let nCh = 0, chunkStep = 0, chunkLo = 0;
+    if (TALL && ns >= TL.chunkFrom) {
+      nCh = Math.min(TL.chunkMax, Math.floor(ns / (TL.chunkLayers * 3)) + 1);
+      chunkStep = Math.floor(ns / nCh);
+      chunkLo = Math.max(0, Math.floor((chunkStep - TL.chunkLayers) / 2));
+    }
+    const inChunk = (j: number) => {
+      if (nCh === 0) return -1;
+      const c = Math.floor((j - chunkLo) / chunkStep);
+      return c >= 0 && c < nCh && j - chunkLo - c * chunkStep < TL.chunkLayers ? c : -1;
+    };
+    const nsPieces = ns - nCh * Math.min(TL.chunkLayers, chunkStep);
     const cap = FEEL.tower.debrisMaxPerHit;
-    const picks = Math.min(ns, cap);
-    let removed = 0, j = 0, picked = 0, pieces = 0;
+    const picks = Math.min(nsPieces, cap);
+    let removed = 0, j = 0, jp = 0, picked = 0, pieces = 0;
+    let ch: Chunk | null = null, chIdx = -1, chTop = 0;
     while (removed < count) {
       const l = L[L.length - 1];
       if (l.shown) {
-        // evenly spaced picks over the shown removed layers (all of them when there are <= cap)
-        if (Math.floor(((j + 1) * picks) / ns) > Math.floor((j * picks) / ns)) {
-          pieces += this.spawnDebris(l, L.length - 1, burst, style, side, picked, cap - pieces - (picks - picked - 1));
-          picked++;
+        const c = inChunk(j);
+        if (c >= 0) {
+          if (c !== chIdx) { ch = this.startChunk(); chIdx = c; chTop = l.vy; }
+          if (ch && ch.n < CHUNK_ENTRIES) {
+            // entries are stored top-down with their drawn y; finishChunk() re-bases them on the lowest one
+            ch.variant[ch.n] = variantFor(l.kind, l.shownCook); ch.ly[ch.n] = l.vy; ch.ry[ch.n] = l.rotY;
+            ch.tint[ch.n].copy(l.shownSpoiled ? SPOILED_TINT : l.shownCharred ? CHAR_TINT : WHITE); ch.n++;
+            if (l.melt && ch.n < CHUNK_ENTRIES) {
+              ch.variant[ch.n] = 'melt'; ch.ly[ch.n] = l.vy + INGREDIENTS[l.kind].height; ch.ry[ch.n] = l.rotY;
+              ch.tint[ch.n].copy(WHITE); ch.n++;
+            }
+          }
+          if (ch && (inChunk(j + 1) !== c || j + 1 >= ns)) { this.finishChunk(ch, L.length - 1, chTop, style, side, c); ch = null; }
+        } else {
+          // evenly spaced picks over the shown removed layers (all of them when there are <= cap)
+          if (Math.floor(((jp + 1) * picks) / nsPieces) > Math.floor((jp * picks) / nsPieces)) {
+            pieces += this.spawnDebris(l, L.length - 1, burst, style, side, picked, cap - pieces - (picks - picked - 1));
+            picked++;
+          }
+          jp++;
         }
         j++;
       }
@@ -555,6 +602,41 @@ export class Stack {
     }
     if (removed) this.relayout(Sel.Loss);
     return removed;
+  }
+
+  private startChunk(): Chunk | null {
+    if (this.chunks.length >= FEEL.tall.chunkMax * 2) return null;
+    let c = this.chunkPool.pop();
+    if (!c) {
+      c = {
+        n: 0, variant: new Array<AnyVariant>(CHUNK_ENTRIES).fill('pattyRaw'), ly: new Float32Array(CHUNK_ENTRIES), ry: new Float32Array(CHUNK_ENTRIES),
+        tint: Array.from({ length: CHUNK_ENTRIES }, () => new THREE.Color()), pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+        rot: new THREE.Euler(), rotVel: new THREE.Vector3(), life: 0, crumb: '#fff', landed: false,
+      };
+    }
+    c.n = 0;
+    return c;
+  }
+
+  /** The chunk's lowest layer (`index`, still in the stack) is its pivot; it topples outward, away from `sideIn`. */
+  private finishChunk(c: Chunk, index: number, top: number, style: DebrisStyle, sideIn: number, order: number): void {
+    const l = this.layers[index];
+    const base = l.vy;
+    for (let i = 0; i < c.n; i++) c.ly[i] -= base;
+    this.layerWorldPos(index, c.pos);
+    const r = Math.random;
+    // alternate sides for a centred loss; a knife / spatula pushes every chunk the same way
+    const side = sideIn !== 0 ? Math.sign(sideIn) : order % 2 === 0 ? (r() < 0.5 ? -1 : 1) : -Math.sign(c.pos.x - this.base.x || 1);
+    const k = 1 + order * 0.25 + Math.min(1, (top - base) / 2) * 0.1;
+    const push = style === 'pull' ? 1.6 : style === 'crush' ? 1.2 : 1;
+    c.vel.set(side * (1.6 + r() * 1.4) * k * push, 0.8 + r() * 1.4 + (style === 'pull' ? 2.5 : 0), (r() - 0.3) * 1.6);
+    c.rot.set(0, 0, 0);
+    c.rotVel.set((r() - 0.5) * 1.6, (r() - 0.5) * 1.2, -side * (1.8 + r() * 1.4));
+    c.life = FEEL.tall.chunkLife;
+    c.crumb = KIND_FX_COLOR[l.kind];
+    c.landed = false;
+    this.chunks.push(c);
+    this.fx?.crumbs(c.pos.x, c.pos.y, c.pos.z, c.crumb, 6, 2.4, 0.05);
   }
 
   /** Number of layers cutAbove(y, minCut) would remove (0 if nothing reaches y). */
@@ -1033,6 +1115,26 @@ export class Stack {
       }
       d.rot.x += d.rotVel.x * dt; d.rot.y += d.rotVel.y * dt; d.rot.z += d.rotVel.z * dt;
     }
+    for (let i = this.chunks.length - 1; i >= 0; i--) {
+      const c = this.chunks[i];
+      c.life -= dt;
+      if (c.life <= 0) {
+        this.chunkPool.push(c);
+        this.chunks[i] = this.chunks[this.chunks.length - 1];
+        this.chunks.pop();
+        continue;
+      }
+      c.vel.y -= 22 * dt;
+      c.pos.addScaledVector(c.vel, dt);
+      if (c.pos.y < 0.1 && c.vel.y < 0) {
+        c.pos.y = 0.1;
+        if (!c.landed) { c.landed = true; this.fx?.crumbs(c.pos.x, 0.12, c.pos.z, c.crumb, 6, 2.2, 0.05); }
+        c.vel.y = c.vel.y < -1.5 ? c.vel.y * -0.25 : 0;
+        c.vel.x *= 0.6; c.vel.z *= 0.6;
+        c.rotVel.multiplyScalar(0.7);
+      }
+      c.rot.x += c.rotVel.x * dt; c.rot.y += c.rotVel.y * dt; c.rot.z += c.rotVel.z * dt;
+    }
     let pend = this.visualHeight;
     for (const f of this.flyers) if (!f.absorb) pend += INGREDIENTS[f.kind].height;
     this.pendingHeight = pend;
@@ -1095,7 +1197,13 @@ export class Stack {
     const idle = (Math.sin(this.time * 2.1) + Math.sin(this.time * 1.27 + 1.3) * 0.6) * W.idleAmp * hk;
     const s = this.sway + idle;
     const lag = (this.sway2 - this.sway) * W.lagWeight * clamp01((H - 2) / (W.lagFullHeight - 2));
-    const k = Math.min(1.6, H / 5);
+    let k = Math.min(1.6, H / 5);
+    // TALL: the lean limit grows slower above leanRef (no rubbery 12 u tower): top displacement at full sway
+    // = swayMaxPerUnit * min(H, ref) + leanAbove * (H - ref), the classic amplitude A(ref) scaled by that ratio
+    if (TALL && H > FEEL.tall.leanRef) {
+      const ref = FEEL.tall.leanRef, m = BALANCE.stack.swayMaxPerUnit;
+      k = (Math.min(1.6, ref / 5) * ref * (m * ref + FEEL.tall.leanAbove * (H - ref))) / (m * ref * H);
+    }
     const n = y / H;
     out.x = H * k * (s * n * n + lag * n * n * n);
     out.tilt = -Math.atan(k * (2 * s * n + 3 * lag * n * n));
@@ -1243,6 +1351,16 @@ export class Stack {
       tmpS.set(s, s, s);
       tmpM.compose(d.pos, tmpQ, tmpS);
       drawVariant(r, d.variant, tmpM, d.tint);
+    }
+    for (const c of this.chunks) {
+      const s = Math.min(1, c.life * 2.5);
+      tmpQ.setFromEuler(c.rot);
+      tmpS.set(s, s, s);
+      tmpM.compose(c.pos, tmpQ, tmpS);
+      for (let i = 0; i < c.n; i++) {
+        tmpM2.makeRotationY(c.ry[i]).setPosition(0, c.ly[i], 0).premultiply(tmpM);
+        drawVariant(r, c.variant[i], tmpM2, c.tint[i]);
+      }
     }
   }
 

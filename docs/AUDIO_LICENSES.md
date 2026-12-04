@@ -1,6 +1,6 @@
 # Audio Licenses
 
-All audio in `public/audio/` is real recorded/produced audio from free libraries. **Every file is CC0** (verified on each item's own page / pack license file on 2026-12-03). No synthesized audio, no CC-BY, no Mixkit. Raw downloads are kept outside the repo.
+All audio in `public/audio/` is real recorded/produced audio from free libraries. **Every file is CC0** (verified on each item's own page / pack license file on 2026-12-03; finish-sequence set `finish_bun`, `serve`, `cheer`, `pay`, `coin_burst`, `serve_done` on 2026-12-04). No synthesized audio, no CC-BY, no Mixkit. Raw downloads are kept outside the repo.
 
 License terms:
 - **CC0 1.0** (https://creativecommons.org/publicdomain/zero/1.0/): public domain dedication; commercial use, modification and redistribution allowed; attribution not required (credited here anyway).
@@ -15,6 +15,10 @@ Common processing (all SFX): decoded, mixed to mono, cut/layered as listed, sile
 | sfx/box_2.mp3 | closing cardboard box.wav | Alejo902 | https://freesound.org/people/Alejo902/sounds/559301/ | CC0 | cut 1.00-1.64 s; gain +2.6 dB |
 | sfx/build_1.mp3 | hammering 2.wav + Music Jingles: `jingles_STEEL10.ogg` | cognito perceptu + Kenney | https://freesound.org/people/cognito%20perceptu/sounds/17012/ https://kenney.nl/assets/music-jingles | CC0 | L1 cut 0.00-1.16 s, -2 dB; L2 at +1.12 s; gain -3.9 dB |
 | sfx/cash_1.mp3 | Cash Register Purchase | Zott820 | https://freesound.org/people/Zott820/sounds/209578/ | CC0 | cut 0.00-1.70 s; gain -3.8 dB |
+| sfx/cheer_1.mp3 | yay.mp3 | zut50 | https://freesound.org/people/zut50/sounds/162395/ | CC0 | cut 0.05-0.95 s; gain -8.6 dB |
+| sfx/cheer_2.mp3 | yummy.mp3 | dorr1 | https://freesound.org/people/dorr1/sounds/338959/ | CC0 | cut 0.03-0.65 s; gain +9.2 dB |
+| sfx/cheer_3.mp3 | MaleVoiceWoohoo.wav | melisandepope | https://freesound.org/people/melisandepope/sounds/557125/ | CC0 | cut 0.05-0.65 s; compressed (6:1 at -26 dB); gain +16.7 dB |
+| sfx/cheer_4.mp3 | Mmm girl 3.wav | esperar | https://freesound.org/people/esperar/sounds/170790/ | CC0 | cut 0.08-0.98 s; gain +2.2 dB |
 | sfx/cheese_1.mp3 | squishy oobleck goo | AlaskaRobotics | https://freesound.org/people/AlaskaRobotics/sounds/221089/ | CC0 | cut 0.25-1.45 s; compressed (6:1 at -26 dB); gain +14.4 dB |
 | sfx/cheese_2.mp3 | Slime attack or movement | wubitog | https://freesound.org/people/wubitog/sounds/188384/ | CC0 | compressed (6:1 at -26 dB); gain +19.5 dB |
 | sfx/click_1.mp3 | UI Audio: `click1.ogg` | Kenney | https://kenney.nl/assets/ui-audio | CC0 | gain -1.7 dB |
@@ -24,6 +28,8 @@ Common processing (all SFX): decoded, mixed to mono, cut/layered as listed, sile
 | sfx/coin_2.mp3 | Retro, Coin 02.wav | LilMati | https://freesound.org/people/LilMati/sounds/402288/ | CC0 | gain -4.8 dB |
 | sfx/coin_3.mp3 | Retro, Coin 03.wav | LilMati | https://freesound.org/people/LilMati/sounds/402767/ | CC0 | gain -1.6 dB |
 | sfx/coin_4.mp3 | Coin GET! | plasterbrain | https://freesound.org/people/plasterbrain/sounds/242857/ | CC0 | gain -10.0 dB |
+| sfx/coin_burst_1.mp3 | slot machine payout.wav | jack126guy | https://freesound.org/people/jack126guy/sounds/361346/ | CC0 | cut 1.00-2.30 s; gain +5.7 dB |
+| sfx/coin_burst_2.mp3 | SimonLeNestour_2012_01.wav | iut_Paris8 | https://freesound.org/people/iut_Paris8/sounds/130105/ | CC0 | compressed (6:1 at -26 dB); gain +14.5 dB |
 | sfx/collect_1.mp3 | Plop! | Breviceps | https://freesound.org/people/Breviceps/sounds/447910/ | CC0 | gain -2.5 dB |
 | sfx/collect_2.mp3 | Plop Effect | marokki | https://freesound.org/people/marokki/sounds/569679/ | CC0 | gain +5.2 dB |
 | sfx/collect_3.mp3 | cartoon pop or drip | AlaskaRobotics | https://freesound.org/people/AlaskaRobotics/sounds/221091/ | CC0 | gain +3.7 dB |
@@ -49,6 +55,8 @@ Common processing (all SFX): decoded, mixed to mono, cut/layered as listed, sile
 | sfx/error_1.mp3 | Interface Sounds: `error_008.ogg` | Kenney | https://kenney.nl/assets/interface-sounds | CC0 | gain -0.6 dB |
 | sfx/error_2.mp3 | Interface Sounds: `question_004.ogg` | Kenney | https://kenney.nl/assets/interface-sounds | CC0 | gain -2.5 dB |
 | sfx/fan_1.mp3 | fan_3.wav | DeVern | https://freesound.org/people/DeVern/sounds/352805/ | CC0 | cut 0.40-1.90 s; gain -1.6 dB |
+| sfx/finish_bun_1.mp3 | Gooey Squish + plop.wav + cartoon_wink_magic_sparkle.wav | editor_adp + edschaefer + MLaudio | https://freesound.org/people/editor_adp/sounds/269482/ https://freesound.org/people/edschaefer/sounds/341868/ https://freesound.org/people/MLaudio/sounds/511485/ | CC0 | L1 cut 0.03-0.33 s; L2 from 0.12 s, +5 dB; L3 -13 dB, at +0.07 s; compressed (6:1 at -26 dB); gain +16.8 dB |
+| sfx/finish_bun_2.mp3 | Soft Impact - Pillow Hit + Cartoon - Smoochy Squeak + Plop + sqeeeek_bell_ting1.wav + sqeeeek_bell_ting2.wav | KoimeMatsuchiya + Breviceps + sqeeeek | https://freesound.org/people/KoimeMatsuchiya/sounds/872227/ https://freesound.org/people/Breviceps/sounds/444494/ https://freesound.org/people/sqeeeek/sounds/237106/ https://freesound.org/people/sqeeeek/sounds/237105/ | CC0 | L1; L2 cut 0.47-0.67 s (plop only), -21 dB; L3 -23 dB, at +0.06 s; L4 -18 dB, at +0.13 s; compressed (6:1 at -26 dB); gain +21.6 dB |
 | sfx/gate_bad_1.mp3 | Boink_v3.wav | simon.rue | https://freesound.org/people/simon.rue/sounds/61847/ | CC0 | gain -2.0 dB |
 | sfx/gate_bad_2.mp3 | Interface Sounds: `error_006.ogg` | Kenney | https://kenney.nl/assets/interface-sounds | CC0 | gain -0.7 dB |
 | sfx/gate_good_1.mp3 | swosh-08.flac - "stick cutting air" + Interface Sounds: `confirmation_004.ogg` | qubodup + Kenney | https://freesound.org/people/qubodup/sounds/59995/ https://kenney.nl/assets/interface-sounds | CC0 | L1 -6 dB; L2 at +0.04 s; gain -3.8 dB |
@@ -66,12 +74,18 @@ Common processing (all SFX): decoded, mixed to mono, cut/layered as listed, sile
 | sfx/mechanism_3.mp3 | roller conveyor 2 at the USS North Carolina | ChrisReierson | https://freesound.org/people/ChrisReierson/sounds/433743/ | CC0 | gain -3.4 dB |
 | sfx/offline_claim_1.mp3 | Many Coins Dumped on a Wooden Surface.mp3 | dominictreis | https://freesound.org/people/dominictreis/sounds/334969/ | CC0 | cut 0.55-3.15 s; gain +1.4 dB |
 | sfx/open_1.mp3 | Interface Sounds: `maximize_001.ogg` | Kenney | https://kenney.nl/assets/interface-sounds | CC0 | gain -1.8 dB |
+| sfx/pay_1.mp3 | Cash Register Fake.wav | CapsLok | https://freesound.org/people/CapsLok/sounds/184438/ | CC0 | cut 0.05-1.35 s; gain -0.1 dB |
+| sfx/pay_2.mp3 | coins 05.wav | Anthousai | https://freesound.org/people/Anthousai/sounds/336571/ | CC0 | compressed (6:1 at -26 dB); gain +14.3 dB |
 | sfx/press_1.mp3 | Impact Sounds: `impactMetal_heavy_001.ogg` + Impact Sounds: `impactPunch_heavy_000.ogg` | Kenney | https://kenney.nl/assets/impact-sounds | CC0 | L1; L2 -3 dB; gain -1.5 dB |
 | sfx/press_2.mp3 | Impact Sounds: `impactMetal_heavy_003.ogg` + Impact Sounds: `impactPunch_heavy_002.ogg` | Kenney | https://kenney.nl/assets/impact-sounds | CC0 | L1; L2 -3 dB; gain -1.5 dB |
 | sfx/recipe_1.mp3 | Music Jingles: `jingles_PIZZI10.ogg` | Kenney | https://kenney.nl/assets/music-jingles | CC0 | gain -3.3 dB |
 | sfx/recipe_2.mp3 | Music Jingles: `jingles_STEEL10.ogg` | Kenney | https://kenney.nl/assets/music-jingles | CC0 | gain -4.0 dB |
 | sfx/sauce_1.mp3 | blood squirt gob splash sponge.flac | kyles | https://freesound.org/people/kyles/sounds/453769/ | CC0 | cut 0.05-0.67 s; compressed (6:1 at -26 dB); gain +13.8 dB |
 | sfx/sauce_2.mp3 | squirting bottle.wav | cognito perceptu | https://freesound.org/people/cognito%20perceptu/sounds/103354/ | CC0 | cut 1.82-2.30 s; gain +1.2 dB |
+| sfx/serve_1.mp3 | Crinkle; Paper.wav | Crovic | https://freesound.org/people/Crovic/sounds/661722/ | CC0 | cut 0.20-0.65 s; compressed (6:1 at -26 dB); gain +17.4 dB |
+| sfx/serve_2.mp3 | Casino Audio: `card-slide-7.ogg` + Placing tray on the table | Kenney + MilanKovanda | https://kenney.nl/assets/casino-audio https://freesound.org/people/MilanKovanda/sounds/377051/ | CC0 | L1; L2 cut 0.93-1.48 s, -5 dB, at +0.28 s; compressed (6:1 at -26 dB); gain +14.5 dB |
+| sfx/serve_3.mp3 | Whoosh #1 + RPG Audio: `cloth2.ogg` | Kinoton + Kenney | https://freesound.org/people/Kinoton/sounds/427823/ https://kenney.nl/assets/rpg-audio | CC0 | L1 cut 0.10-0.48 s; L2 -6 dB, at +0.12 s; compressed (6:1 at -26 dB); gain +18.4 dB |
+| sfx/serve_done_1.mp3 | Music Jingles: `jingles_STEEL06.ogg` | Kenney | https://kenney.nl/assets/music-jingles | CC0 | gain -4.1 dB |
 | sfx/sizzle_1.mp3 | Meat Slap & Sizzle.wav | zar.265 | https://freesound.org/people/zar.265/sounds/581640/ | CC0 | cut 0.05-1.80 s; gain -1.9 dB |
 | sfx/sizzle_2.mp3 | meat on the grill.wav | ToniTobe | https://freesound.org/people/ToniTobe/sounds/233294/ | CC0 | cut 0.10-1.90 s; gain -1.7 dB |
 | sfx/sizzle_3.mp3 | Frying meat | giddster | https://freesound.org/people/giddster/sounds/387968/ | CC0 | cut 0.75-2.30 s; compressed (6:1 at -26 dB); gain +20.0 dB |

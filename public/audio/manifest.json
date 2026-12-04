@@ -259,6 +259,57 @@
       "cooldownMs": 1000,
       "maxVoices": 1,
       "duckMusic": true
+    },
+    "finish_bun": {
+      "files": ["sfx/finish_bun_1.mp3", "sfx/finish_bun_2.mp3"],
+      "gainsDb": [5.0, -1.0],
+      "volume": 0.65,
+      "cooldownMs": 300,
+      "pitchJitter": 0.03,
+      "maxVoices": 1
+    },
+    "serve": {
+      "files": ["sfx/serve_1.mp3", "sfx/serve_2.mp3", "sfx/serve_3.mp3"],
+      "gainsDb": [2.5, 1.0, -3.5],
+      "volume": 0.45,
+      "cooldownMs": 120,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
+    },
+    "cheer": {
+      "files": ["sfx/cheer_1.mp3", "sfx/cheer_2.mp3", "sfx/cheer_3.mp3", "sfx/cheer_4.mp3"],
+      "gainsDb": [0.0, -1.5, -2.0, 0.0],
+      "volume": 0.45,
+      "cooldownMs": 180,
+      "pitchJitter": 0.05,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
+    },
+    "pay": {
+      "files": ["sfx/pay_1.mp3", "sfx/pay_2.mp3"],
+      "gainsDb": [0.0, 0.0],
+      "volume": 0.5,
+      "cooldownMs": 150,
+      "pitchJitter": 0.03,
+      "gainJitterDb": 1.0,
+      "maxVoices": 2
+    },
+    "coin_burst": {
+      "files": ["sfx/coin_burst_1.mp3", "sfx/coin_burst_2.mp3"],
+      "gainsDb": [-1.0, 0.0],
+      "volume": 0.55,
+      "cooldownMs": 400,
+      "pitchJitter": 0.03,
+      "maxVoices": 1
+    },
+    "serve_done": {
+      "files": ["sfx/serve_done_1.mp3"],
+      "gainsDb": [-0.5],
+      "volume": 0.75,
+      "cooldownMs": 1000,
+      "maxVoices": 1,
+      "duckMusic": true
     }
   },
   "music": [

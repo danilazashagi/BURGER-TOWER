@@ -174,6 +174,24 @@ Visual only: the payout is computed exactly as before (once, when the top bun la
 - **h̄ is an estimate:** measure height per layer with `debugInfo()` on L20/L60/L100, then retune D or the ceiling.
 - **Test matrix:** k = 10/30/50/100/500/1000 at 1280×720 and 375×812. Cover running framing, a knife cut, the press and the hero shot.
 
+## Tall tower experiment [P] (user request 2026-12-04; experimental, not approved)
+- **Status:** experimental. It is gated by `TOWER_MODE` (`src/config/towerMode.ts`, `?tower=tall|classic`), and `classic` = the spec above. The user decides after a playtest. Full numbers are in the lead's tall-mode spec; nothing here is applied unless `TALL`.
+- **Scope:** visual only. The real stack, the 220 cap, hazard rules, flight times, payout, customers served and sims are identical in both modes.
+- **Visual height:**
+  - Max visual height 5.58 → 12.5 u (2.24×). The shown-count cap is 110 (plateauExtra 95); the knee (15), the ceiling knee (3.6), the zones and reachAt stay.
+  - easePower 2 → 1.5, so the tower keeps visibly growing late.
+  - The tower is drawn = real until the real height passes ≈ 12.5 u (≈ 89 average layers) (estimate).
+- **Sway:** the top displacement is capped at 0.075·min(H, 6.12) + 0.035·(H − 6.12), and the upper section is heavier and more damped, so the tower is not rubbery.
+- **Run camera:**
+  - Identical to classic up to a drawn height of 6.12 u.
+  - Above it, the eye rises so the shadow over the top stays ≤ 14 u ahead.
+  - A fixed 3.2 u side offset (3/4 view) keeps the player's own lane clear from ≤ 10 u ahead.
+  - The distance barely grows (11.7 → 12.0 u desktop).
+  - Estimated on-screen tower size: about 2× the classic plateau.
+- **Structures:** open-top only. Stations and gates use side pylons and side applicators; the finish arch becomes pillars with a tape; claw, press, spatula, hands and flambé act at the drawn top from one side; nothing crosses a free lane.
+- **Finish:** for tall towers, a crane tilt-up and a higher bun drop, then a wide shot with the chef for scale and a "N LAYERS!" readout (+0.5 s at most, total ≤ 5.3 s, skippable). Small burgers keep the classic finish plus the readout.
+- **Perf target:** run tris ≤ 0.65M, draw calls ≤ classic + 5. Shadow frustum growth needs a decision (it would reduce shadow texel density).
+
 ## Kitchens [A][I]
 Implemented: pools, featured recipes, bun skin, menu multiplier and a palette swap (floor, walls, belt body, trims, counters, sky). Themed props are art follow-up.
 | # | Kitchen | Levels | Palette / props (art hints) | Unlocks | Menu × |

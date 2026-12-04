@@ -91,6 +91,80 @@ Every hazard keeps red/striped danger cues in every kitchen. Every hazard is pro
 | Robot Claw [I] | L63 | rail claw sweeps ±2.4 at 3 u/s; removes the top 4 | avoid the red target ring | orange arm on a yellow/black rail, ring always projected |
 | Laser Gate [I] | L83 | beam at 2.0 over one lane (w 4.4), on 0.8 s of every 2.0 s (clamped so the safe window stays ≥ 1.2 s); cuts above it (at least 2) | take the free lane, or cross while it is off (a dotted beam warns first). Never full-width: speed is fixed, so a full-width timed beam can't be dodged | chrome posts, magenta beam (never red or green) |
 
+## Visual stack & camera [A] (2026-12-04 user request)
+Not implemented yet. The rules are [A]. The numbers are starting values estimated from config and the current camera formula; final values are tuned in the browser. All knobs are visual-only and belong in `feel.ts` (proposed group `FEEL.tower`). No economy, recipe or rule changes.
+
+**Rules [A]**
+- **Real stack = gameplay truth:** the layer list, real height, value, recipes, payout, the 220-layer cap and every hazard rule: knife cut at 2.6, laser height test, top removal, hot plate from the bottom, Protection.
+- **Visual stack = a display list of real layers.** Each shown layer is drawn at full thickness in its real state (cook, melt, sauce, spoil, char). Hidden layers are skipped. Nothing is squashed or rescaled.
+- **Always shown:**
+  - **Bottom zone:** the bottom bun plus every layer whose bottom is below **3.0 u**. That is the knife at 2.6 plus 0.4, because the thickest coated layer is about 0.36. Here visual y = real y, so knife and laser cuts (2.0–2.6) happen exactly at the blade or beam. The zone is defined by height, not by a count: 2.66 u holds about 11 patties, about 19 average layers or about 44 cheese slices.
+  - **Top zone:** the top **6** layers. The press removes 5, the most of any top hazard; the claw and bad gate remove 4, the rest 3. Fresh pickups and top-layer losses always match what is seen.
+  - **Middle:** a stable, roughly even sample of the rest.
+- **What reads visual height:** camera, overhead prop lifts, the finish box, arch and hero shot, floating texts, the shadow frustum, sway/bend/ripple, station streams and the flyer landing target. Debris and FX from a hidden layer spawn at the nearest shown layer.
+- **What never reads visual height:** gameplay checks (cut counts, laser hit test).
+- **Cap:** the 220-layer cap stays. 500/1000-layer tests use a dev-only hook that bypasses it and never ships.
+
+**Shown count.** k = real layers above the bottom bun. m(k) = k for k ≤ 15, then 15 + D·(1 − e^(−(k−15)/τ)). The number shown is min(k, max(m, bottom zone + top zone)). If the shown stack still exceeds the height ceiling, middle samples are dropped.
+
+| Knob | Start value | Why |
+|---|---|---|
+| knee | 15 | user: the first 15 add full height |
+| D | 22 | plateau = 37 shown layers |
+| τ | 22 | τ must be ≥ D, or m(k) > k right after the knee. τ = D gives slope 1 there, so there is no kink. At k = 50, 80% of D is used and each new layer adds about 0.03 u |
+| bottomZoneY | 3.0 u | knife 2.6 + the thickest layer |
+| topZone | 6 layers | press 5 + 1 |
+| maxVisualHeight | 6.2 u (6.8 with the top bun = 4 Ø) | ceiling for patty-heavy stacks |
+| hysteresis | 1 layer | see Stability |
+| debrisMaxPerHit | 16 | readable cuts on huge towers |
+
+- **Bun diameter:** radius 0.817 (bottom) and 0.853 (top) in `art/source/food_report.json`, so Ø ≈ 1.7 u. 3–4 Ø = 5.1–6.8 u. The target plateau is 5.5 u while running (3.2 Ø) and 6.1 u with the top bun at the finish (3.6 Ø).
+- **Average layer thickness (estimate):** kitchen pools weighted by the chunk slot mix in `progression.ts` (about 30% patty, 27% cheese with half of it melted, 25% veg, 18% extra) give 0.13–0.15 u in every kitchen, so h̄ = 0.14. Patty-heavy stacks reach about 0.18; that is the "220 ≈ 40 u" figure in `balance.ts`.
+
+| k | Shown | Real height (u) | Visual height (u) |
+|---|---|---|---|
+| 10 | 10 | 1.7 | 1.7 |
+| 30 | 26 | 4.5 | 4.0 |
+| 50 | 33 | 7.3 | 4.9 |
+| 100 | 37 | 14.3 | 5.4 |
+| 219 (cap) | 37 | 31 (≤ 40) | 5.5 (≤ 6.2) |
+| 500 / 1000 (dev) | 37 | 70 / 140 | 5.5 |
+
+Up to about k = 15 (2.4 u) nothing changes, so the v0.1 framing and the feel of L1–5 stay. Stack instances drop from up to 220 (plus overlays) to about 40, roughly 50k instead of about 0.26M tris at the cap (estimate). Draw calls barely change, because there is already one InstancedMesh per variant.
+
+**Stability (no popping) [A]**
+- Selection is sticky per layer. A layer that leaves the top zone stays shown. The middle is trimmed only when it is over budget by more than 1 and filled only when it is short by more than 1.
+- To trim, hide the shown middle layer with the smallest gap to its shown neighbours. Ties go first to a layer whose kind matches a neighbour (so variety stays visible), then to the lower layer. To fill, reveal the centre of the largest hidden run.
+- At most one hide or reveal per landing, and only on events (landing, loss, transformation). Never on a timer or camera move. Never hide a layer that is flashing, revealing or younger than 0.45 s.
+- Layers above a change slide to their new y over about 0.12 s. Sampling never moves the bottom zone.
+- After a big loss (knife, press) the selection may be rebuilt at once; the hit-stop and debris mask it.
+- Transformation sweeps run over the shown layers only, so sweepMax stays 0.55 s.
+
+**Camera framing [A]** (goals; the numbers are estimates from the current formula fed with visual height)
+- The camera reads visual pending height (shown + in flight), capped at 6.8 u. It then stops at ≤ 12.2 u back and ≤ 16 u high (portrait ≤ 13.6 back). Today at the cap it is 26 / 29 u back.
+- **Occlusion:** the sightline over the tower top meets the belt **≤ 10 u** ahead of the plate (estimates: 7.0 landscape / 7.8 portrait at 5.5 u; 8.9 / 10.0 at 6.8 u). Today the cap hides the centre lane for about 40 u (3 s). Every hazard is therefore clearly visible from about 85 u down to 10 u, which is ≥ 5 s even at 13.5 u/s. Side lanes are never covered.
+- **Screen space:** the tower top stays at ≤ 50% of the viewport height (estimate: 48% landscape, 50% portrait). The upper half always shows the road ahead.
+- **Desktop vs portrait:** desktop keeps FOV 52°. Portrait keeps FOV 66° and ×1.12 distance; the full 7.2 u belt must stay in view at the plate.
+- The tall-tower keys (`tallSightAhead`, `tallMaxDistance`, `heroFit*`, `maxZoomHeight` 44) go dormant; they stay as a safety net.
+
+**Finish hero shot [A]**
+- It reads visual height and keeps today's timing: a 1.2 s orbit ease, then the box at about 1.7 s. No added time.
+- Camera: a low 3/4 angle. Eye at about 0.55·Hv + 2.4, look-at at about 0.45·Hv + 0.5, swing ≤ 31° so layer edges, melts and drips read. Radius about 1.1·Hv + 5, which is ≤ 12.5 u landscape and ≤ 15.6 u portrait.
+- Framing: the whole tower from plate to top bun is in frame with ≥ 10% headroom and fills 55–70% of the viewport height. No HUD element sits over the top bun.
+- The box is sized to the visual tower (≤ about 7.6 u), not the real height. The top-bun drop, finish ripple and confetti stay.
+
+**Readability [A]**
+- The recipe chips, value pill and results rows use the real stack and are unchanged. Results already list the real count ("Layers N"), and loss texts show the real number (e.g. "−200").
+- [P] An informational "N layers" counter in the value pill once k > 15. It has no gameplay effect.
+
+**Risks**
+- **Knife on a plateau tower:** every shown layer above 3.0 (about 18) flies off, capped at 16 debris pieces plus crumbs. The tower visibly drops from 5.5 to about 2.7 u while the text shows the real loss. QA must check a cut at 220 and at a dev 1000 for hitches.
+- **×2 patties or a Mega Dispenser at the plateau:** many landings in a row each hide one layer, which can shimmer. Fallback: batch the hides at the end of the burst.
+- **Felt growth:** past k ≈ 50 the burger hardly grows. Squash, ripple, combo pops and the value pill must carry the feeling of growth; the playtest decides. The "Tower height" payout row is count-based, so it is unaffected.
+- **Dev 500/1000 stacks:** value and RecipeSolver still run over every real layer, so check the frame time. Shipping builds stay at 220.
+- **h̄ is an estimate:** measure height per layer with `debugInfo()` on L20/L60/L100, then retune D or the ceiling.
+- **Test matrix:** k = 10/30/50/100/500/1000 at 1280×720 and 375×812. Cover running framing, a knife cut, the press and the hero shot.
+
 ## Kitchens [A][I]
 Implemented: pools, featured recipes, bun skin, menu multiplier and a palette swap (floor, walls, belt body, trims, counters, sky). Themed props are art follow-up.
 | # | Kitchen | Levels | Palette / props (art hints) | Unlocks | Menu × |

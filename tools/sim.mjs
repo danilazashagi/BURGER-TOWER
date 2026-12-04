@@ -2,7 +2,7 @@
 // Usage: node tools/sim.mjs [--from N] [--to N] [--modes bot,idle] [--json out.json] [--url URL]
 //   1. __game.debugLevelLengths(): lengths + validator warnings for levels 1..110 (100 + 10 endless).
 //   2. __game.debugSim(i, mode) for every level in [from, to] (default 1..110) and mode, 0 upgrades.
-//   3. Prints the v0.1 reference check (L1-5 bot payouts) and a per-kitchen table.
+//   3. Prints the L1-5 bot payout reference check and a per-kitchen table.
 // Deterministic: the sim runs at a fixed dt with seeded levels; rendering is not involved.
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -20,7 +20,8 @@ const from = Number(opt('--from', '1'));
 const to = Number(opt('--to', '110'));
 const modes = opt('--modes', 'bot,idle').split(',');
 const url = opt('--url', 'http://localhost:5173/');
-const REF = [475, 716, 676, 441, 1129];
+// L1-5 bot reference payouts (2026-12-04: pickup density 0.7 + payout compensation; v0.1 was 475/716/676/441/1129)
+const REF = [451, 698, 588, 526, 1115];
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await (await browser.newContext({ viewport: { width: 640, height: 360 } })).newPage();
@@ -51,7 +52,7 @@ const bot = (lv) => sims.find((s) => s.level === lv && s.mode === 'bot');
 if (from <= 1 && to >= 5 && modes.includes('bot')) {
   const got = REF.map((_, i) => bot(i + 1)?.payout);
   const ok = got.every((p, i) => p === REF[i]);
-  console.log(`v0.1 reference L1-5 bot: ${got.join('/')} (expected ${REF.join('/')}) ${ok ? 'OK' : 'MISMATCH'}`);
+  console.log(`reference L1-5 bot: ${got.join('/')} (expected ${REF.join('/')}) ${ok ? 'OK' : 'MISMATCH'}`);
 }
 
 const kitchens = [...new Set(lengths.slice(from - 1, to).map((l) => (l.level > 100 ? 'endless' : l.kitchen)))];

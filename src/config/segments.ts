@@ -3,7 +3,7 @@
 
 import type { CookState, Kind } from './ingredients';
 import type { StationId } from './content';
-import { KITCHEN_HAZARDS as KH } from './balance';
+import { BALANCE, KITCHEN_HAZARDS as KH } from './balance';
 
 export type GateEffect =
   | 'add5' | 'x2patty' | 'x2cheese' | 'quality' | 'valueUp'
@@ -78,8 +78,25 @@ const PAD = 5; // breathing room after each segment
 const LANE = 1.9; // x of left/right lanes
 const FULL = 7.2;
 
+/** Pickups kept of a line of n (BALANCE.track.pickupDensity, at least 1). */
+function keepCount(n: number): number {
+  return n <= 1 ? n : Math.max(1, Math.round(n * BALANCE.track.pickupDensity));
+}
+
+/**
+ * One line of pickups. Density thinning (deterministic): `keepCount(n)` kinds are picked evenly from the
+ * authored list and respaced evenly over the same span (same start, end and path), so a thinned line has no
+ * holes and the segment keeps its length. `x(i)` may get a fractional index (zigzag curves stay smooth).
+ */
 function pickups(kinds: Kind[], x: number | ((i: number) => number), d0: number, gap: number, cook?: CookState): EntitySpec[] {
-  return kinds.map((kind, i) => ({ t: 'pickup', kind, x: typeof x === 'number' ? x : x(i), d: d0 + i * gap, cook }));
+  const n = kinds.length, m = keepCount(n);
+  const out: EntitySpec[] = [];
+  for (let j = 0; j < m; j++) {
+    const kind = kinds[Math.floor(((j + 0.5) * n) / m)];
+    const fi = m > 1 ? (j * (n - 1)) / (m - 1) : (n - 1) / 2;
+    out.push({ t: 'pickup', kind, x: typeof x === 'number' ? x : x(fi), d: d0 + fi * gap, cook });
+  }
+  return out;
 }
 
 function repeat(k: Kind, n: number): Kind[] {
@@ -133,11 +150,20 @@ export const SEGMENTS: Record<string, (p: SegParams) => Segment> = {
     const items: EntitySpec[] = [];
     const cx = p.x ?? 0;
     const spread = 0.95;
+    // density thinning: keep the cells with the lowest diagonal-lattice key (an even scatter, no empty row or
+    // column); kinds keep their authored cell order
+    const n = rows * cols, m = keepCount(n);
+    const key = (c: number, r: number) => ((r * 0.33 + c * 0.7 + 0.5) % 1) + (c * rows + r) * 1e-6;
+    const keys: number[] = [];
+    for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) keys.push(key(c, r));
+    const cut = [...keys].sort((a, b) => a - b)[m - 1];
     let k = 0;
     for (let c = 0; c < cols; c++) {
       for (let r = 0; r < rows; r++) {
+        const kind = kinds[k++ % kinds.length];
+        if (key(c, r) > cut) continue;
         const x = cx + (r - (rows - 1) / 2) * spread;
-        items.push({ t: 'pickup', kind: kinds[k++ % kinds.length], x, d: 2 + c * 1.5, cook: p.cook });
+        items.push({ t: 'pickup', kind, x, d: 2 + c * 1.5, cook: p.cook });
       }
     }
     return { len: cols * 1.5 + PAD, items };

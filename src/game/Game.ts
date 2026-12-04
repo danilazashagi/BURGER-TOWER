@@ -35,6 +35,7 @@ import { EmpireScene } from './EmpireScene';
 import { Stack, type Layer } from './Stack';
 import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, type Pickup, type Station } from './World';
 import { kitchenOfLevel } from './LevelComposer';
+import { expectedRunLayers, growthFeatures, type GrowthFeatures } from './LevelCheck';
 
 type State = 'ready' | 'running' | 'finishing' | 'results' | 'paused' | 'empire';
 
@@ -73,8 +74,15 @@ export type SimMode = 'bot' | 'idle' | 'reckless';
 
 export interface SimResult {
   level: number; mode: SimMode; kitchen: KitchenId; archetype: string; payout: number; v01Payout: number;
-  layers: number; maxLayers: number; capHit: boolean; capLost: number; seconds: number; runSeconds: number;
+  layers: number; maxLayers: number; capHit: boolean; seconds: number; runSeconds: number;
   recipes: Record<string, number>; hazardHits: number; savedLayers: number; warnings: string[];
+  /** Items absorbed at the layer cap (value credited, no layer). */
+  overflow: number;
+  /** Visual growth: expected good-run count used for the curve; track progress (0..1) at which the drawn tower first
+   *  reached >= 95% of FEEL.tower.maxVisualHeight (reachMax = reachHeight) or >= 95% of the shown-count cap
+   *  (reachCount); -1 = never. `kAt` / `vAt` = real layers above the bun / visual height at every 5% of the track. */
+  expected: number; reachMax: number; reachCount: number; reachHeight: number; finalVisual: number; kAt: number[];
+  vAt: number[]; maxVisualRun: number; visualAtFinish: number;
 }
 
 /** Ingredient-specific pickup sound layered under the generic collect "plop". */
@@ -177,9 +185,8 @@ export class Game {
   private lastV01Payout = 0;
   private runTime = 0;
   private maxLayers = 0;
-  private capLost = 0;
-  /** Run time of the last "MAX!" text (pickups at the layer cap are lost; the text is throttled). */
-  private capFloatAt = -Infinity;
+  /** Expected real layers of a good run on this level (visual growth curve, set at load). */
+  private expectedLayers = 0;
   /** Pointer input can't start a run before this time (performance.now ms): a double click on NEXT. */
   private pointerGuardUntil = 0;
   /** platform.gameplayStart() was sent without its gameplayStop() yet. */
@@ -248,6 +255,7 @@ export class Game {
     // no browser context menu over the game (canvas + DOM overlay)
     (canvas.parentElement ?? canvas).addEventListener('contextmenu', (e) => e.preventDefault());
     this.stack.onLand = (l, i) => this.onLand(l, i);
+    this.stack.onAbsorb = (k) => this.onAbsorb(k);
     this.stack.fx = this.particles;
 
     window.addEventListener('resize', () => this.resize());
@@ -486,8 +494,7 @@ export class Game {
     this.recipeList = activeRecipes(kitchen.id, index + 1);
     this.stack.recipeList = this.recipeList;
     this.stack.reset(skin.bottom);
-    this.runTime = 0; this.maxLayers = 0; this.capLost = 0; this.hazardHits = 0; this.savedLayers = 0;
-    this.capFloatAt = -Infinity;
+    this.runTime = 0; this.maxLayers = 0; this.hazardHits = 0; this.savedLayers = 0;
     this.stackHidden = false;
     this.d = 0; this.x = 0; this.targetX = 0; this.vx = 0;
     this.combo = 0; this.comboTimer = 0;
@@ -505,6 +512,9 @@ export class Game {
     const cyc: Array<[Kind, CookState]> = [['cheese', 0], ['patty', 1], ['lettuce', 0], ['tomato', 0]];
     for (let i = 0; i < this.economy.startIngredients(); i++) starts.push(cyc[i % cyc.length]);
     starts.forEach(([k, c], i) => this.stack.fly(k, c, tmpV.set((Math.random() - 0.5) * 2, 5 + Math.random(), -1), 0.25 + i * 0.1));
+    // visual growth curve: the drawn tower tops out near the end of a good run on this level with these upgrades
+    this.expectedLayers = expectedRunLayers(growthFeatures(expandLevel(lvl.def).specs), starts.length, this.economy.doubleChance());
+    this.stack.setGrowthTarget(this.expectedLayers, starts.length);
     this.state = 'ready';
     this.ui.closeOverlay();
     this.ui.setRecipes(this.recipeList);
@@ -913,15 +923,8 @@ export class Game {
   private collect(p: Pickup): void {
     p.taken = true;
     const from = tmpV2.set(p.x, 0.35, -p.d);
-    if (!this.stack.fly(p.kind, p.cook, from)) {
-      // the tower is at the layer cap: the pickup is lost (unchanged), but say so
-      this.capLost++;
-      if (this.runTime - this.capFloatAt >= FEEL.capFloatInterval) {
-        this.capFloatAt = this.runTime;
-        this.stackFloat('MAX!', '#ffe066', 30);
-      }
-      return;
-    }
+    // at the layer cap the item still flies in and is absorbed by the tower (its value counts, no layer)
+    this.stack.fly(p.kind, p.cook, from);
     const chance = this.economy.doubleChance();
     let bonus = false;
     if (Math.random() < chance && this.stack.fly(p.kind, p.cook, from, 0.07)) bonus = true;
@@ -938,6 +941,16 @@ export class Game {
       const t = this.toScreen(this.x, this.stack.visualHeight + 1.5, -this.d);
       this.ui.float(t.x, t.y - 30, `COMBO x${this.combo}!`, '#ffd23f', 26 + Math.min(14, this.combo), 1.0);
     }
+  }
+
+  /** An item reached the tower at the layer cap: no layer, but its value counts; a soft pop on the drawn top. */
+  private onAbsorb(kind: Kind): void {
+    this.valueDirty = true;
+    if (this.simulating) return;
+    this.audio.play('land');
+    const t = this.stack.topWorld(tmpV);
+    this.particles.crumbs(t.x, t.y + 0.05, t.z, KIND_COLOR[kind], 4, 1.8, 0.045);
+    this.particles.sparkle(t.x, t.y + 0.15, t.z, '#fff3c4', 3, 1.6);
   }
 
   private onLand(l: Layer, index: number): void {
@@ -1416,13 +1429,16 @@ export class Game {
   private computeResult(): void {
     const s = this.stack;
     const E = BALANCE.economy;
-    const ingredients = s.baseValue();
+    // the four value rows carry the density compensation (fewer track pickups, same money per run)
+    const comp = PAYOUT.densityPayoutComp;
+    const ingredients = Math.round(s.baseValue() * comp);
     const rec = s.recipes();
+    const recipes = Math.round(rec.bonus * comp);
     const cooked = s.count((l) => INGREDIENTS[l.kind].cookable && l.cook === 1 && !l.spoiled);
-    const quality = cooked * E.qualityBonusPerCooked;
-    const height = Math.round(s.layers.length * E.heightBonusPerLayer);
+    const quality = Math.round(cooked * E.qualityBonusPerCooked * comp);
+    const height = Math.round(s.layers.length * E.heightBonusPerLayer * comp);
     const mult = s.multiplier() * this.upgradeMult();
-    const v01 = Math.max(1, Math.round((ingredients + rec.bonus + quality + height) * mult));
+    const v01 = Math.max(1, Math.round((ingredients + recipes + quality + height) * mult));
     // v0.2: kitchen menu x milestone (x endless) multiplier; exactly 1 for levels 1-5
     const total = applyPayoutMultiplier(v01, this.levelIndex);
     const level = this.levelIndex + 1;
@@ -1430,7 +1446,7 @@ export class Game {
     const recNames = this.recipeList.filter((r) => rec.counts[r.id]).map((r) => `${r.name.replace(' Burger', '').replace('Cheeseburger', 'Cheese')} x${rec.counts[r.id]}`).join(', ');
     const rows: ResultRow[] = [
       { label: 'Layers', icon: 'burger', count: s.layers.length, value: `$${fmt(ingredients)}` },
-      { label: 'Recipes', icon: 'recipe', count: rec.bonus > 0 ? Object.values(rec.counts).reduce((a, b) => a + b, 0) : undefined, detail: recNames || undefined, value: `+$${fmt(rec.bonus)}` },
+      { label: 'Recipes', icon: 'recipe', count: rec.bonus > 0 ? Object.values(rec.counts).reduce((a, b) => a + b, 0) : undefined, detail: recNames || undefined, value: `+$${fmt(recipes)}` },
       { label: 'Cooked', icon: 'cooked', count: cooked, value: `+$${fmt(quality)}` },
       { label: 'Tower height', icon: 'tower', value: `+$${fmt(height)}` },
       { label: 'Multiplier', icon: 'mult', value: `x${mult.toFixed(2)}`, neg: mult < 1 },
@@ -1711,6 +1727,17 @@ export class Game {
     }
     this.draw();
   }
+  /** Dev: growth-estimate features per level (calibration of FEEL.tower.growth against debugSim). */
+  debugGrowthFeatures(count = 110): Array<GrowthFeatures & { level: number; start: number; pickups: number }> {
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const def = levelDef(i);
+      const specs = expandLevel(def).specs;
+      out.push({ level: i + 1, start: def.start?.length ?? 0, pickups: specs.filter((s) => s.t === 'pickup').length, ...growthFeatures(specs) });
+    }
+    return out;
+  }
+
   /** Lengths + validator warnings for levels 1..count (default 100 + 10 endless). */
   debugLevelLengths(count = 110): Array<{ level: number; kitchen: string; archetype: string; length: number; seconds: number; speed: number; warnings: string[] }> {
     const out = [];
@@ -1742,14 +1769,31 @@ export class Game {
       this.onPlayerInput();
       const dt = 1 / 60;
       let t = 0;
-      while (this.state !== 'results' && t < 300) { this.update(dt); t += dt; }
+      const T = FEEL.tower;
+      const kAt: number[] = [];
+      let reachCount = -1, reachHeight = -1, maxVisualRun = 0, visualAtFinish = -1;
+      const vAt: number[] = [];
+      while (this.state !== 'results' && t < 300) {
+        this.update(dt); t += dt;
+        if (visualAtFinish < 0 && this.state === 'finishing') visualAtFinish = +this.stack.visualHeight.toFixed(2);
+        if (this.state !== 'running') continue;
+        maxVisualRun = Math.max(maxVisualRun, this.stack.visualHeight);
+        while (vAt.length <= Math.floor(Math.min(1, this.d / this.world.finishD) * 20 + 1e-9)) vAt.push(+this.stack.visualHeight.toFixed(2));
+        const p = Math.min(1, this.d / this.world.finishD);
+        const k = this.stack.layers.length - 1;
+        while (kAt.length <= Math.floor(p * 20 + 1e-9)) kAt.push(k);
+        if (reachCount < 0 && this.stack.disp.length - 1 >= 0.95 * (T.knee + T.plateauExtra)) reachCount = +p.toFixed(3);
+        if (reachHeight < 0 && this.stack.visualHeight >= 0.95 * T.maxVisualHeight) reachHeight = +p.toFixed(3);
+      }
+      while (kAt.length < 21) kAt.push(this.stack.layers.length - 2);
       const def = this.world.level.def;
       const { specs, length } = expandLevel(levelDef(levelIndex));
       const rec = this.stack.recipes();
       return {
         level: levelIndex + 1, mode, kitchen: this.kitchen, archetype: def.archetype ?? '', payout: this.result?.total ?? 0,
         v01Payout: this.lastV01Payout, layers: this.stack.layers.length, maxLayers: this.maxLayers,
-        capHit: this.maxLayers >= BALANCE.stack.maxLayers || this.capLost > 0, capLost: this.capLost,
+        capHit: this.maxLayers >= BALANCE.stack.maxLayers || this.stack.overflow > 0, overflow: this.stack.overflow,
+        expected: +this.expectedLayers.toFixed(1), reachMax: reachHeight, reachCount, reachHeight, finalVisual: +this.stack.visualHeight.toFixed(2), kAt, vAt, maxVisualRun: +maxVisualRun.toFixed(2), visualAtFinish,
         seconds: +(length / def.speed).toFixed(1), runSeconds: +this.runTime.toFixed(1), recipes: rec.counts,
         hazardHits: this.hazardHits, savedLayers: this.savedLayers, warnings: validateLevel(def, specs, length),
       };

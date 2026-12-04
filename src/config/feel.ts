@@ -69,24 +69,38 @@ export const FEEL = {
   /**
    * Visual stack (display list): only a sample of the real layers is drawn, each at full thickness.
    * Gameplay (count, height, cuts, value, recipes) always uses the real stack; these knobs are visual only.
-   * Shown layers above the bun: m(k) = k for k <= knee, then knee + plateauExtra * (1 - e^(-(k - knee) / tau)).
+   * Adaptive growth curve (per level, visual only): f(k) = 0 up to the knee, then 1 - (1 - x)^p with
+   * x = (k - knee) / (kFull - knee). The height ceiling rises with f from ceilingKnee to maxVisualHeight and the shown
+   * count target is min(k, knee + D f). kFull comes from the level's expected good-run count (estimated at level start
+   * from the spec + upgrades, `growth`): the ceiling passes reachShare of the max at reachAt of the run's growth.
    */
   tower: {
     knee: 15,              // the first 15 layers above the bun are always all shown (v0.1 look unchanged)
-    plateauExtra: 22,      // D: the shown count approaches knee + D = 37
-    tau: 22,               // must be >= D (slope 1 at the knee, never more shown than real)
+    plateauExtra: 27,      // D: shown count cap knee + D = 42 (only very thin layers reach it; the ceiling binds first,
+                           // at ~33-36 shown for an average mix: 37 -> ~34, -10%)
+    easePower: 2,          // ease-out power of the curve after the knee
+    reachAt: 0.82,         // a good run reaches ~max height after this share of its layer growth
+    reachShare: 0.95,      // ...meaning the ceiling is at this share of maxVisualHeight
+    minSpan: 10,           // kReach >= knee + this (short runs)
+    defaultExpected: 60,   // expected count when no level set one (dev stacks)
+    // expected good-run count (LevelCheck.expectedRunLayers), calibrated against debugSim bot runs:
+    // start + reach * r * (1 + doubleChance * dbl) + drops * d + add5 * a + x2cheese * c, then * (1 + x2patty * p)
+    growth: { reach: 0.82, double: 1.0, drops: 1.1, add5: 2.6, x2cheese: 1.35, x2patty: 0.05 },
     bottomZoneY: 3.0,      // every layer whose bottom is below this (stack space) is shown at its real y (knife 2.6, laser 2.0)
     topZone: 6,            // the top 6 layers are always shown (press removes 5)
-    maxVisualHeight: 6.2,  // ceiling of the shown stack while running (+ the top bun at the finish, ~6.8)
+    ceilingKnee: 3.6,      // the height ceiling at the knee; it eases to maxVisualHeight along the count curve
+    maxVisualHeight: 5.58, // ceiling of the shown stack while running (+ the top bun at the finish, ~6.2); 2026-12-04: 6.2 -> 5.58 (-10%)
     hysteresis: 1,         // trim/fill only when the shown count is off target by more than this
-    protectAge: 0.45,      // never hide a layer younger than this (or one that is flashing / revealing)
-    recentKeep: 6,         // the layers just under the top zone stay shown too (a layer leaving the top zone lingers)
+    protectAge: 0.2,       // never hide a layer younger than this (or one that is flashing / revealing); its landing squash is ~90% done
+    recentKeep: 0,         // the layers just under the top zone stay shown too (a layer leaving the top zone lingers)
     slideTime: 0.08,       // critically damped close of the space a hidden layer leaves (≈ 95% after 0.38 s)
-    landHidesMax: 2,       // hides per landing; their total height never exceeds the landed layer (Hv never drops)
+    landHidesMax: 2,       // hides per landing; their total height never exceeds the hide credit
+    hideCreditMax: 0.4,    // credit = height landed since the tower went over budget (> the thickest layer, so any layer can go)
     settleDelay: 0.6,      // s after the last landing (and no items in flight) before the display converges
     settleInterval: 0.25,  // s between convergence steps (1 hide or reveal, +1 per 8 layers of excess)
+    overSlack: 0.35,       // u over the ceiling at which the convergence step also runs during continuous landings
     debrisMaxPerHit: 16,   // debris pieces per loss (evenly picked from the shown removed layers)
-    camMaxHeight: 6.8,     // the run camera follows the visual pending height up to this
+    camMaxHeight: 6.12,    // the run camera follows the visual pending height up to this (6.8 -> 6.12 with the ceiling)
     // Run camera above camRiseFrom (blended in over camBlendLayers layers past the knee, so k <= 15 is untouched):
     // extra eye height and look-ahead per unit, so the tower top stays in the lower half of the screen and the
     // sightline over it meets the belt < 10 u ahead.
@@ -111,8 +125,8 @@ export const FEEL = {
     towerWidth: 2.3,       // framed width of the tower (plate Ø ≈ 2.46, bun Ø ≈ 1.7, melted cheese)
     minDistance: 4.2,      // closest eye distance (small burgers on desktop)
     pitchLow: 17,          // deg looking down at a short burger (shows the bun dome)
-    pitchTall: 9,          // deg at the 6.8 u plateau: the eye sits below the top bun, a heroic look up the tower
-    pitchRefHeight: 6.8,
+    pitchTall: 9,          // deg at the 6.12 u plateau: the eye sits below the top bun, a heroic look up the tower
+    pitchRefHeight: 6.12,
     lookFrac: 0.52,        // look-at height as a fraction of the subject height (the pitch shifts the frame; ≈ centred)
     boxFill: 0.54,         // subject height / frame height while the open box is framed (box + lid room)
     boxBlendTime: 0.35,    // s after the box appears to blend the framing from the tower to the open box
@@ -127,7 +141,6 @@ export const FEEL = {
     boxHeadroom: 0.5,
   },
   tutorialHintTime: 1.6,   // seconds of run time before the first-level hint hides
-  capFloatInterval: 1.5,   // run seconds between "MAX!" texts when pickups arrive at the layer cap
   boxFlyMaxHeight: 4,      // the boxed burger flying to the kiosk shrinks to at most this height (tall towers)
   inputGuardMs: 350,       // after results close, pointer input can't start the run for this long (double clicks)
 } as const;

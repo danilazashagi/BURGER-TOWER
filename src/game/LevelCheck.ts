@@ -1,8 +1,9 @@
 // Pure level helpers shared by World (runtime) and LevelComposer (generation):
 // segment expansion into absolute entity specs and the fairness validator.
 
-import { BALANCE, KITCHEN_HAZARDS } from '../config/balance';
+import { BALANCE, KITCHEN_HAZARDS, KITCHEN_STATIONS } from '../config/balance';
 import type { LevelDef } from '../config/levels';
+import { FEEL } from '../config/feel';
 import { GENERATOR, DIFFICULTY } from '../config/progression';
 import { SEGMENTS, mirrorSpec, type EntitySpec } from '../config/segments';
 
@@ -90,7 +91,7 @@ export function validateLevel(def: LevelDef, specs: EntitySpec[], levelLength?: 
   const sec = len / def.speed;
   if (sec < RUN_SEC[0] || sec > RUN_SEC[1]) warn.push(`${def.name}: run length ${sec.toFixed(1)}s outside ${RUN_SEC[0]}-${RUN_SEC[1]}s`);
   const per100 = (pickups / len) * 100;
-  if (per100 < DIFFICULTY.pickupsPer100Min) warn.push(`${def.name}: only ${per100.toFixed(1)} pickups per 100u`);
+  if (per100 < DIFFICULTY.pickupsPer100Min * BALANCE.track.pickupDensity) warn.push(`${def.name}: only ${per100.toFixed(1)} pickups per 100u`);
   if (gates > GENERATOR.maxGateSegments) warn.push(`${def.name}: ${gates} gate segments (max ${GENERATOR.maxGateSegments})`);
   if ((gates * 9) / len > GENERATOR.maxGateShareOfLength) warn.push(`${def.name}: gates take more than ${GENERATOR.maxGateShareOfLength * 100}% of the length`);
   return warn;
@@ -101,4 +102,76 @@ export function hazardDensity(specs: EntitySpec[], length: number): number {
   let n = 0;
   for (const s of specs) if (HAZARD_TYPES.has(s.t)) n++;
   return (n / Math.max(1, length)) * 100;
+}
+
+/** Features of a level that predict how tall a good run gets (visual growth curve; see expectedRunLayers). */
+export interface GrowthFeatures {
+  /** Track pickups one lane-sized band can reach (best band per 3 u window; forks/lanes count once). */
+  reach: number;
+  /** Items dropped by stations on the best side (dispensers, printer, Double Grill bonus, slicer). */
+  drops: number;
+  /** Good gate groups taken: +5, x2 patties, x2 cheese. */
+  add5: number;
+  x2patty: number;
+  x2cheese: number;
+}
+
+export function growthFeatures(specs: EntitySpec[]): GrowthFeatures {
+  const KS = KITCHEN_STATIONS;
+  const band = 2 * (BALANCE.player.hitRadius + 0.35); // World.pickupsAt reach on both sides
+  const ps = specs.filter((s): s is Extract<EntitySpec, { t: 'pickup' }> => s.t === 'pickup').sort((a, b) => a.d - b.d);
+  let reach = 0;
+  for (let i = 0; i < ps.length;) {
+    let j = i;
+    while (j < ps.length && ps[j].d < ps[i].d + 3) j++;
+    let best = 0;
+    for (let a = i; a < j; a++) {
+      let c = 0;
+      for (let b = i; b < j; b++) if (ps[b].x >= ps[a].x - 1e-6 && ps[b].x < ps[a].x + band) c++;
+      if (c > best) best = c;
+    }
+    reach += best;
+    i = j;
+  }
+  // stations and gates side by side (same d) are alternatives: count the best one of each group
+  const f: GrowthFeatures = { reach, drops: 0, add5: 0, x2patty: 0, x2cheese: 0 };
+  const drop = (s: Extract<EntitySpec, { t: 'station' }>): number => {
+    switch (s.s) {
+      case 'dispenser': return s.n ?? KITCHEN_HAZARDS.dispenserCount;
+      case 'megaDispenser': return s.n ?? KITCHEN_HAZARDS.megaDispenserCount;
+      case 'recipeDispenser': return KS.recipeKitMaxItems;
+      case 'doubleGrill': return KS.doubleGrillMaxBonus;
+      case 'slicer': return KS.slicerMaxExtra;
+      default: return 0;
+    }
+  };
+  const gateRank = (e: string) => (e === 'x2patty' ? 3 : e === 'add5' ? 2 : e === 'x2cheese' ? 1 : 0);
+  const sts = specs.filter((s): s is Extract<EntitySpec, { t: 'station' }> => s.t === 'station').sort((a, b) => a.d - b.d);
+  for (let i = 0; i < sts.length;) {
+    let j = i, best = 0;
+    for (; j < sts.length && sts[j].d < sts[i].d + 1.5; j++) best = Math.max(best, drop(sts[j]));
+    f.drops += best;
+    i = j;
+  }
+  const gs = specs.filter((s): s is Extract<EntitySpec, { t: 'gate' }> => s.t === 'gate').sort((a, b) => a.d - b.d);
+  for (let i = 0; i < gs.length;) {
+    let j = i, best = 0;
+    for (; j < gs.length && gs[j].d < gs[i].d + 1.5; j++) best = Math.max(best, gateRank(gs[j].effect));
+    if (best === 3) f.x2patty++;
+    else if (best === 2) f.add5++;
+    else if (best === 1) f.x2cheese++;
+    i = j;
+  }
+  return f;
+}
+
+/**
+ * Expected real layers above the bun at the finish of a good run (the bot is the proxy), from the level spec and
+ * the run's start items and Ingredient Multiplier chance. Visual only: it shapes the growth curve (Stack).
+ */
+export function expectedRunLayers(f: GrowthFeatures, start: number, doubleChance: number): number {
+  const G = FEEL.tower.growth;
+  const picks = f.reach * G.reach * (1 + doubleChance * G.double);
+  const e = start + picks + f.drops * G.drops + f.add5 * G.add5 + f.x2cheese * G.x2cheese;
+  return Math.min(BALANCE.stack.maxLayers - 1, e * (1 + f.x2patty * G.x2patty));
 }

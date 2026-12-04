@@ -63,6 +63,12 @@ export const PAYOUT = {
   milestoneMultFromLevel: 1e9,
   /** Endless: payout uses the Future multiplier regardless of the visual kitchen, growing slowly. */
   endless: { baseMenuMult: 10, growthPer10Levels: 0.05, maxExtraMult: 2 },
+  /**
+   * Compensation for the -30% track pickup density (2026-12-04, BALANCE.track.pickupDensity): scales the run's
+   * value sum (layers, recipes, cooked, height rows) before the multipliers, so money per run and campaign pacing
+   * stay where they were. Calibrated with the 110-level bot sim and debugCampaign(110).
+   */
+  densityPayoutComp: 1.29,
 } as const;
 
 // ---------------------------------------------------------------- restaurant empire

@@ -85,6 +85,8 @@ interface Flyer {
   t: number; dur: number; delay: number;
   rotY: number; spin: number;
   drop: boolean;
+  /** Launched while the tower was at the layer cap: it lands on the drawn top and is absorbed (value only, no layer). */
+  absorb: boolean;
 }
 
 interface Debris {
@@ -116,11 +118,6 @@ const isToastable = (k: Kind) => isEndBun(k) || k === 'clubBun';
 const isCookable = (k: Kind) => INGREDIENTS[k].cookable;
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
-/** Shown layers above the bottom bun for k real ones (FEEL.tower: knee, then an exponential plateau). */
-const shownTarget = (k: number): number => {
-  const T = FEEL.tower;
-  return k <= T.knee ? k : T.knee + T.plateauExtra * (1 - Math.exp(-(k - T.knee) / T.tau));
-};
 /** Dev fill pattern: ~30% patty, ~27% cheese, ~25% veg, ~18% extra (the chunk slot mix). */
 const FILL_MIX: Kind[] = ['patty', 'cheese', 'lettuce', 'patty', 'bacon', 'cheese', 'tomato', 'patty', 'cheese', 'pickle', 'onion', 'patty', 'cheese', 'lettuce', 'bacon', 'patty', 'cheese', 'tomato', 'patty', 'egg'];
 const easeOutBack = (k: number) => { const c = 1.9; const u = k - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
@@ -156,6 +153,8 @@ export class Stack {
   /** Zone bounds from the last selection: [zLo, zHi) is the sampled middle (bottom zone below, top zone above). */
   private zLo = 1;
   private zHi = 1;
+  /** Height landed while over budget and not yet paid back by hides (Land events; see select). */
+  private hideCredit = 0;
   /** Seconds since the last landing, and until the next convergence step of the display list. */
   private sinceLand = 0;
   private settleT = 0;
@@ -163,6 +162,18 @@ export class Stack {
   private fxDensity = 1;
   /** Real height (stack space): gameplay truth. */
   height = 0;
+  /** Items that arrived while the tower was at the layer cap (absorbed: no layer) and their summed base value,
+   *  which counts in baseValue() like a layer's (run multipliers apply; recipes, height and cooked bonus don't). */
+  overflow = 0;
+  overflowValue = 0;
+  /** Flyers that will become layers (absorbing flyers excluded): the cap check counts these. */
+  private realFlyers = 0;
+  /** Visual growth curve (FEEL.tower): the shown count reaches the plateau at kFull real layers, ease-out power p. */
+  private kFull = 0;
+
+  constructor() {
+    this.setGrowthTarget(FEEL.tower.defaultExpected);
+  }
   /** Visual height plus items in flight (camera framing). */
   pendingHeight = 0;
   valueMultiplier = 0; // from gates (additive %)
@@ -178,6 +189,8 @@ export class Stack {
   recipeList: RecipeDef[] = RECIPES.slice(0, 3);
   private supply = new Int32Array(SUPPLY_CLASSES);
   onLand: ((layer: Layer, index: number) => void) | null = null;
+  /** An item arrived at the capped tower and was absorbed (value credited, no layer). */
+  onAbsorb: ((kind: Kind) => void) | null = null;
   /** Optional particle sink for visual effects (set by Game). */
   fx: Particles | null = null;
   /** True while the finish sequence holds the stack still. */
@@ -189,6 +202,10 @@ export class Stack {
     this.layers.length = 0;
     for (const f of this.flyers) this.flyerPool.push(f);
     this.flyers.length = 0;
+    this.realFlyers = 0;
+    this.hideCredit = 0;
+    this.overflow = 0;
+    this.overflowValue = 0;
     for (const d of this.debris) this.debrisPool.push(d);
     this.debris.length = 0;
     this.sway = this.swayVel = this.squash = this.squashVel = 0;
@@ -225,15 +242,21 @@ export class Stack {
   }
 
   get canAdd(): boolean {
-    return this.layers.length + this.flyers.length < BALANCE.stack.maxLayers;
+    return this.layers.length + this.realFlyers < BALANCE.stack.maxLayers;
   }
 
-  /** Launches an ingredient from a world position toward the top of the stack. `drop` = straight fall (finish bun). */
+  /**
+   * Launches an ingredient from a world position toward the top of the stack. `drop` = straight fall (finish bun).
+   * At the layer cap the item still flies (same arc, sounds and FX at the caller) but is absorbed into the drawn
+   * top on arrival: no layer, its value goes to `overflowValue`. Returns false only for a finish drop that can't go.
+   */
   fly(kind: Kind, cook: CookState, from: THREE.Vector3, delay = 0, drop = false): boolean {
-    if (!this.canAdd && !(drop && this.flyers.length === 0)) return false;
+    const absorb = !drop && !this.canAdd;
+    if (drop && !this.canAdd && this.flyers.length > 0) return false;
     const f = this.flyerPool.pop() ?? ({ from: new THREE.Vector3(), pos: new THREE.Vector3() } as Flyer);
     f.kind = kind; f.cook = cook; f.from.copy(from); f.pos.copy(from);
-    f.t = 0; f.dur = BALANCE.stack.flyDuration; f.delay = delay; f.drop = drop;
+    f.t = 0; f.dur = BALANCE.stack.flyDuration; f.delay = delay; f.drop = drop; f.absorb = absorb;
+    if (!absorb) this.realFlyers++;
     f.rotY = drop ? 0 : Math.random() * Math.PI * 2;
     f.spin = drop ? 0 : (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 4);
     this.flyers.push(f);
@@ -256,11 +279,43 @@ export class Stack {
   rebuildDisplay(): void { this.relayout(Sel.Rebuild); }
 
   // ------------------------------------------------------------ display list (visual only)
-  /** Height ceiling of the shown stack: running ceiling, plus the top bun once it sits on top. */
+  /**
+   * Sets the visual growth curve for this run from the expected real layer count of a good run (bot proxy,
+   * estimated at level start) and the start items. The curve progress f(k) eases out from 0 at the knee to 1 at
+   * kFull; kFull is placed so the height ceiling passes reachShare of maxVisualHeight once the good run has made
+   * reachAt of its growth (start + reachAt * (expected - start)): the drawn tower tops out near the end of the track.
+   */
+  setGrowthTarget(expected: number, start = 0): void {
+    const T = FEEL.tower;
+    const kReach = Math.max(T.knee + T.minSpan, start + T.reachAt * (expected - start));
+    const fR = clamp01((T.reachShare * T.maxVisualHeight - T.ceilingKnee) / (T.maxVisualHeight - T.ceilingKnee));
+    const xR = 1 - Math.pow(1 - fR, 1 / T.easePower);
+    this.kFull = T.knee + (kReach - T.knee) / Math.max(0.05, xR);
+  }
+
+  /** Growth curve progress for k real layers: 0 up to the knee, then 1 - (1 - x)^p, x = (k - knee) / (kFull - knee). */
+  private growth(k: number): number {
+    const T = FEEL.tower;
+    if (k <= T.knee) return 0;
+    return 1 - Math.pow(1 - Math.min(1, (k - T.knee) / (this.kFull - T.knee)), T.easePower);
+  }
+
+  /** Shown layers above the bottom bun for k real ones: k up to the knee, then knee + D * f(k), never more than k. */
+  private shownTarget(k: number): number {
+    const T = FEEL.tower;
+    return k <= T.knee ? k : Math.min(k, T.knee + T.plateauExtra * this.growth(k));
+  }
+
+  /**
+   * Height ceiling of the shown stack (plus the top bun once it sits on top). It follows the curve, from
+   * ceilingKnee at the knee to maxVisualHeight at kFull, and is what normally stops the drawn tower (the count
+   * target only binds for very thin layers), so thick and thin towers top out at the same point of the run.
+   */
   private ceiling(): number {
-    const L = this.layers;
+    const L = this.layers, T = FEEL.tower;
     const top = L[L.length - 1];
-    return FEEL.tower.maxVisualHeight + (L.length > 1 && isTopBun(top.kind) ? top.h : 0);
+    const f = this.growth(L.length - 1);
+    return T.ceilingKnee + (T.maxVisualHeight - T.ceilingKnee) * f + (L.length > 1 && isTopBun(top.kind) ? top.h : 0);
   }
 
   /** Shows the bun, the bottom zone and the top zone; sets zLo/zHi (the sampled middle in between). */
@@ -288,7 +343,9 @@ export class Stack {
   /**
    * Updates which real layers are drawn. Sticky; changes only on events:
    * - Land: hides only while over target (count + hysteresis, or the height ceiling), at most landHidesMax, and
-   *   their total height never exceeds the landed layer, so a landing never lowers the visual height.
+   *   their total height never exceeds the hide credit: the height landed since the tower went over (capped at
+   *   hideCreditMax). The drawn tower never drops below where it was when it went over, and in continuous play
+   *   (no settle window) thin landings can still pay for hiding a thick layer, so it can't creep past the ceiling.
    * - Loss: converges at once (hit-stop and debris mask it).
    * - Change (melt, sauce, slicer): no hides; Settle trims later.
    * - Settle (from update: nothing in flight, no recent landing): gentle convergence back to the curve.
@@ -306,16 +363,19 @@ export class Stack {
     this.forceZones();
     let shown = 0, vh = 0;
     for (let i = 0; i < n; i++) if (L[i].shown) { if (i > 0) shown++; vh += L[i].h; }
-    const target = Math.min(k, Math.max(shownTarget(k), this.zLo - 1 + T.topZone));
+    const target = Math.min(k, Math.max(this.shownTarget(k), this.zLo - 1 + T.topZone));
     const ceil = this.ceiling();
     const over = () => shown > target + T.hysteresis || vh > ceil + 1e-6;
     let hides = 0;
     if (ev === Sel.Land) {
-      let budget = L[n - 1].h + 1e-6;
-      while (hides < T.landHidesMax && over()) {
-        const h = this.hideOne(budget, false);
-        if (h < 0) break;
-        budget -= h; shown--; vh -= h; hides++;
+      if (!over()) this.hideCredit = 0;
+      else {
+        this.hideCredit = Math.min(T.hideCreditMax, this.hideCredit + L[n - 1].h);
+        while (hides < T.landHidesMax && over()) {
+          const h = this.hideOne(this.hideCredit + 1e-6, false);
+          if (h < 0) break;
+          this.hideCredit -= h; shown--; vh -= h; hides++;
+        }
       }
     } else if (ev === Sel.Loss || ev === Sel.Settle) {
       const max = ev === Sel.Loss ? Infinity : 1 + Math.floor(Math.max(0, shown - target - T.hysteresis) / 8);
@@ -387,7 +447,7 @@ export class Stack {
     let forced = 0, fh = 0;
     for (let i = 0; i < n; i++) if (L[i].shown) { if (i > 0) forced++; fh += L[i].h; }
     const ceil = this.ceiling();
-    let m = Math.max(0, Math.min(len, Math.round(shownTarget(n - 1) - forced)));
+    let m = Math.max(0, Math.min(len, Math.round(this.shownTarget(n - 1) - forced)));
     for (let pass = 0; pass < 6 && m > 0; pass++) {
       let sh = 0;
       for (let j = 0; j < m; j++) sh += L[lo + Math.floor(((j + 0.5) * len) / m)].h;
@@ -427,6 +487,7 @@ export class Stack {
       this.layers.push(l);
     }
     if (total > 2) this.saucePasses = 1;
+    this.hideCredit = 0;
     this.relayout(Sel.Rebuild);
     this.visTop = this.visualHeight;
   }
@@ -740,8 +801,9 @@ export class Stack {
     return val;
   }
 
+  /** Layer values plus the value of items absorbed at the cap (overflowValue). */
   baseValue(): number {
-    let s = 0;
+    let s = this.overflowValue;
     for (const l of this.layers) s += this.layerValue(l);
     return s;
   }
@@ -805,18 +867,18 @@ export class Stack {
         this.flyers.shift();
         this.flyerPool.push(f);
         i--;
-        const l = this.addLayer(f.kind, f.cook, f.drop);
-        if (l) {
-          l.rotY = f.rotY + f.spin * f.dur;
-          this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.visualHeight / 8)) * 9;
-          const amp = f.drop ? FEEL.land.finishAmp : FEEL.land.rippleAmp * (0.6 + l.h * 2.5);
-          // a new landing restarts the ripple; keep the stronger of the two if one is still ringing
-          this.landAmp = this.landT < 0.15 ? Math.max(this.landAmp, amp) : amp;
-          this.landT = 0;
-          this.sinceLand = 0;
-          landed.push(l);
-          this.onLand?.(l, this.layers.length - 1);
-        }
+        if (!f.absorb) this.realFlyers--;
+        const l = f.absorb ? null : this.addLayer(f.kind, f.cook, f.drop);
+        if (!l) { this.absorbItem(f.kind, f.cook); continue; }
+        l.rotY = f.rotY + f.spin * f.dur;
+        this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.visualHeight / 8)) * 9;
+        const amp = f.drop ? FEEL.land.finishAmp : FEEL.land.rippleAmp * (0.6 + l.h * 2.5);
+        // a new landing restarts the ripple; keep the stronger of the two if one is still ringing
+        this.landAmp = this.landT < 0.15 ? Math.max(this.landAmp, amp) : amp;
+        this.landT = 0;
+        this.sinceLand = 0;
+        landed.push(l);
+        this.onLand?.(l, this.layers.length - 1);
       }
     }
     this.landT += dt;
@@ -896,7 +958,10 @@ export class Stack {
     this.settleT -= dt;
     if (this.settleT <= 0) {
       this.settleT = T.settleInterval;
-      if (!this.frozen && this.flyers.length === 0 && this.sinceLand >= T.settleDelay && this.layers.length - 1 > T.knee) this.select(Sel.Settle);
+      // quiet (no landing for settleDelay, nothing in flight), or far over the ceiling in continuous play (a burst
+      // of busy layers that landings alone can't pay back): one convergence step, deep (FIFO) hides only
+      if (!this.frozen && this.layers.length - 1 > T.knee
+        && ((this.flyers.length === 0 && this.sinceLand >= T.settleDelay) || this.visualHeight > this.ceiling() + T.overSlack)) this.select(Sel.Settle);
     }
     // debris
     const B = FEEL.debris.bounce;
@@ -922,9 +987,21 @@ export class Stack {
       d.rot.x += d.rotVel.x * dt; d.rot.y += d.rotVel.y * dt; d.rot.z += d.rotVel.z * dt;
     }
     let pend = this.visualHeight;
-    for (const f of this.flyers) pend += INGREDIENTS[f.kind].height;
+    for (const f of this.flyers) if (!f.absorb) pend += INGREDIENTS[f.kind].height;
     this.pendingHeight = pend;
     return landed;
+  }
+
+  /** An item reached a full tower: credit its value, a light squash + ripple on the drawn top, no new layer. */
+  private absorbItem(kind: Kind, cook: CookState): void {
+    const v = INGREDIENTS[kind].value;
+    this.overflow++;
+    this.overflowValue += Array.isArray(v) ? v[cook] : v;
+    this.squashVel -= BALANCE.stack.squashImpulse * 4.5;
+    const amp = FEEL.land.rippleAmp * 0.6;
+    this.landAmp = this.landT < 0.15 ? Math.max(this.landAmp, amp) : amp;
+    this.landT = 0;
+    this.onAbsorb?.(kind);
   }
 
   /** A layer's transformation becomes visible: switch look, flash, sizzle particles. */
@@ -1073,8 +1150,9 @@ export class Stack {
     let extra = 0;
     for (let i = 0; i < this.flyers.length; i++) {
       const f = this.flyers[i];
-      const ty = this.visTop + extra;
-      extra += INGREDIENTS[f.kind].height;
+      // absorbing flyers (tower at the cap) aim at the drawn top itself and take no room in the queue
+      const ty = this.visTop + (f.absorb ? 0 : extra);
+      if (!f.absorb) extra += INGREDIENTS[f.kind].height;
       if (f.delay > 0) continue;
       const t = Math.min(1, f.t / f.dur);
       this.bend(ty, this.bendOut);
@@ -1102,7 +1180,8 @@ export class Stack {
         tmpQ.setFromEuler(tmpE.set(a, yaw, a * 0.45 * Math.sin(t * 7 + f.rotY)));
         if (t < F.popTime) { const p = t / F.popTime; sy = 0.7 + 0.5 * p; sxz = 1.18 - 0.22 * p; }
         else { const p = (t - F.popTime) / (1 - F.popTime); const st = 0.2 * (1 - p) * (1 - p); sy = 1 + st; sxz = 1 - st * 0.4; }
-        const grow = 0.62 + 0.38 * easeOutBack(Math.min(1, t / 0.4));
+        let grow = 0.62 + 0.38 * easeOutBack(Math.min(1, t / 0.4));
+        if (f.absorb && t > 0.7) { const q = (t - 0.7) / 0.3; grow *= 1 - 0.7 * q * q; } // sinks into the top
         sy *= grow; sxz *= grow;
       }
       f.pos.copy(tmpP);

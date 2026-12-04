@@ -8,6 +8,9 @@ export const BALANCE = {
   track: {
     width: 7.2,            // conveyor belt width
     playerLimit: 2.85,     // max |x| of plate center
+    /** Share of authored track pickups kept (lines/clusters thinned evenly in segments.ts; stations, gates and
+     *  start ingredients are unchanged). 2026-12-04 user request: -30% on every level. */
+    pickupDensity: 0.7,
   },
   player: {
     baseSpeed: 9.2,        // units per second

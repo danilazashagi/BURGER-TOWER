@@ -4,12 +4,17 @@
 // Gameplay state (kind/cook/melt/sauce/spoiled/charred, y/h, height) changes instantly.
 // Everything under "visual" (shown* states, fx/spread timers, ripple, flyer paths, debris)
 // only drives rendering and particles and never feeds back into gameplay.
+//
+// Display list: tall towers draw only a stable sample of the real layers (FEEL.tower), each at full
+// thickness and in its real state. The bottom zone (real y < bottomZoneY) and the top zone are always
+// drawn, the bottom zone at its real y, so knife/laser cuts happen at the blade. `height` is the real
+// height (gameplay); `visualHeight` is the drawn height (camera, props, box, sway).
 
 import * as THREE from 'three';
 import { BALANCE, KITCHEN_STATIONS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR } from '../config/feel';
 import {
-  BBQ_HEIGHT, BBQ_VALUE, INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, isEndBun, variantFor,
+  BBQ_HEIGHT, BBQ_VALUE, INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, isEndBun, isTopBun, variantFor,
   type AnyVariant, type CookState, type Kind,
 } from '../config/ingredients';
 import { RECIPES, type RecipeDef } from '../config/recipes';
@@ -54,7 +59,22 @@ export interface Layer {
   meltT: number;
   sauceT: number;
   bbqT: number;
+  // ---- display list (visual only)
+  /** Drawn: part of the display list. */
+  shown: boolean;
+  /** Visual bottom y (stack space) in the display layout; a hidden layer gets the junction it sits in. */
+  vy: number;
+  /** Index in the display list (hidden layer: the shown layer below it). */
+  di: number;
+  /** Extra space under this shown layer after a layer below it was hidden; slides to 0. */
+  gap: number;
 }
+
+/** Display list update events: how much the selection may change at once. */
+const Sel = { Land: 0, Loss: 1, Change: 2, Rebuild: 3 } as const;
+type SelEvent = (typeof Sel)[keyof typeof Sel];
+/** Fills only happen while the shown stack stays this far under the height ceiling (no hide/reveal churn). */
+const FILL_MARGIN = 0.5;
 
 interface Flyer {
   kind: Kind; cook: CookState;
@@ -95,6 +115,13 @@ const isToastable = (k: Kind) => isEndBun(k) || k === 'clubBun';
 const isCookable = (k: Kind) => INGREDIENTS[k].cookable;
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+/** Shown layers above the bottom bun for k real ones (FEEL.tower: knee, then an exponential plateau). */
+const shownTarget = (k: number): number => {
+  const T = FEEL.tower;
+  return k <= T.knee ? k : T.knee + T.plateauExtra * (1 - Math.exp(-(k - T.knee) / T.tau));
+};
+/** Dev fill pattern: ~30% patty, ~27% cheese, ~25% veg, ~18% extra (the chunk slot mix). */
+const FILL_MIX: Kind[] = ['patty', 'cheese', 'lettuce', 'patty', 'bacon', 'cheese', 'tomato', 'patty', 'cheese', 'pickle', 'onion', 'patty', 'cheese', 'lettuce', 'bacon', 'patty', 'cheese', 'tomato', 'patty', 'egg'];
 const easeOutBack = (k: number) => { const c = 1.9; const u = k - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
 
 export class Stack {
@@ -120,11 +147,19 @@ export class Stack {
   private landT = 10;
   private landAmp = 0;
   /** Visual top of the tower (stack space, with squash/ripple), from the last render. */
-  private visTop = 0;
+  visTop = 0;
+  /** Display list: the real layers that are drawn, bottom to top (rebuilt on layer changes, never per frame). */
+  readonly disp: Layer[] = [];
+  /** Height of the display list (stack space, no squash/ripple): camera, props, box, sway and FX read this. */
+  visualHeight = 0;
+  /** Zone bounds from the last selection: [zLo, zHi) is the sampled middle (bottom zone below, top zone above). */
+  private zLo = 1;
+  private zHi = 1;
   /** Particle density for the current transformation sweep (fewer per layer on huge towers). */
   private fxDensity = 1;
+  /** Real height (stack space): gameplay truth. */
   height = 0;
-  /** Smoothed height used by camera (includes in-flight items). */
+  /** Visual height plus items in flight (camera framing). */
   pendingHeight = 0;
   valueMultiplier = 0; // from gates (additive %)
   /** Ketchup passes (v0.1 "sauce"); shares the max-passes cap with BBQ passes. */
@@ -171,6 +206,7 @@ export class Stack {
     l.age = 10; l.flash = 0; l.y = 0; l.h = INGREDIENTS[kind].height;
     l.shownCook = cook; l.shownSpoiled = false; l.shownCharred = false;
     l.fxT = 10; l.fxKind = Fx.None; l.meltT = 10; l.sauceT = 10; l.bbqT = 10;
+    l.shown = true; l.vy = 0; l.di = 0; l.gap = 0;
     return l;
   }
 
@@ -179,7 +215,7 @@ export class Stack {
     const l = this.makeLayer(kind, cook);
     l.age = 0;
     this.layers.push(l);
-    this.relayout();
+    this.relayout(Sel.Land);
     return l;
   }
 
@@ -199,7 +235,8 @@ export class Stack {
     return true;
   }
 
-  relayout(): void {
+  /** Real layout (heights, y, height), then the display list. `ev` = what changed (Rebuild = sample afresh). */
+  relayout(ev: SelEvent = Sel.Change): void {
     let y = 0;
     for (const l of this.layers) {
       l.h = INGREDIENTS[l.kind].height + (l.melt ? MELT_HEIGHT : 0) + (l.sauce ? SAUCE_HEIGHT : 0) + (l.bbq ? BBQ_HEIGHT : 0);
@@ -207,20 +244,204 @@ export class Stack {
       y += l.h;
     }
     this.height = y;
+    this.select(ev);
+  }
+
+  /** Re-samples the display list from scratch (even middle sample). */
+  rebuildDisplay(): void { this.relayout(Sel.Rebuild); }
+
+  // ------------------------------------------------------------ display list (visual only)
+  /** Height ceiling of the shown stack: running ceiling, plus the top bun once it sits on top. */
+  private ceiling(): number {
+    const L = this.layers;
+    const top = L[L.length - 1];
+    return FEEL.tower.maxVisualHeight + (L.length > 1 && isTopBun(top.kind) ? top.h : 0);
+  }
+
+  /** Shows the bun, the bottom zone and the top zone; sets zLo/zHi (the sampled middle in between). */
+  private forceZones(): void {
+    const L = this.layers, n = L.length, T = FEEL.tower;
+    let i = 1;
+    for (; i < n && L[i].y < T.bottomZoneY; i++) this.show(L[i]);
+    this.zLo = i;
+    this.zHi = Math.max(i, n - T.topZone);
+    for (let j = this.zHi; j < n; j++) this.show(L[j]);
+    this.show(L[0]);
+  }
+
+  private show(l: Layer): void {
+    if (!l.shown) { l.shown = true; l.gap = 0; }
+  }
+
+  /** Visual effects still playing on the layer: it must not disappear now. */
+  private busy(l: Layer): boolean {
+    const F = FEEL.fx;
+    return l.age < FEEL.tower.protectAge || l.flash > 0 || (l.fxKind !== Fx.None && l.fxT < F.revealTime)
+      || l.meltT < F.spreadTime || l.sauceT < F.spreadTime || l.bbqT < F.spreadTime;
+  }
+
+  /**
+   * Updates which real layers are drawn. Sticky: layers keep their state unless the shown count is off
+   * target by more than `hysteresis` (one hide or reveal per event; after a loss it converges at once),
+   * or the shown stack is over the height ceiling.
+   */
+  private select(ev: SelEvent): void {
+    const L = this.layers, n = L.length, T = FEEL.tower;
+    const k = n - 1;
+    if (k <= T.knee) {
+      for (const l of L) this.show(l);
+      this.zLo = this.zHi = n;
+      this.layoutVisual();
+      return;
+    }
+    if (ev === Sel.Rebuild) { this.sampleEven(); this.layoutVisual(); return; }
+    this.forceZones();
+    let shown = 0, vh = 0;
+    for (let i = 0; i < n; i++) if (L[i].shown) { if (i > 0) shown++; vh += L[i].h; }
+    const target = Math.min(k, Math.max(shownTarget(k), this.zLo - 1 + T.topZone));
+    const ceil = this.ceiling();
+    const many = ev === Sel.Loss;
+    let ops = 0;
+    while (shown > target + T.hysteresis && (many || ops < 1)) {
+      const h = this.hideOne();
+      if (h < 0) break;
+      shown--; vh -= h; ops++;
+    }
+    while (ops === 0 && shown < target - T.hysteresis) {
+      const h = this.revealOne(ceil - FILL_MARGIN - vh);
+      if (h < 0) break;
+      shown++; vh += h;
+      if (!many) break;
+    }
+    for (let c = 0; vh > ceil && (many || c < T.ceilingHidesPerEvent); c++) {
+      const h = this.hideOne();
+      if (h < 0) break;
+      vh -= h;
+    }
+    this.layoutVisual();
+  }
+
+  /**
+   * Hides the shown middle layer with the smallest span between its shown neighbours (ties: a layer whose
+   * kind matches a neighbour, then the lower one). The layers above slide down. Returns its height or -1.
+   */
+  private hideOne(): number {
+    const L = this.layers, lo = this.zLo, hi = this.zHi;
+    let best = -1, bestNext = -1, bestScore = Infinity;
+    let p2 = -1, p1 = lo - 1; // the last two shown indices (L[lo - 1] is the bun or in the bottom zone)
+    for (let i = lo; i <= hi && i < L.length; i++) {
+      if (!L[i].shown) continue;
+      if (p1 >= lo && p2 >= 0) {
+        const c = L[p1];
+        if (!this.busy(c)) {
+          const match = L[p2].kind === c.kind || L[i].kind === c.kind;
+          const score = (i - p2) * 2 + (match ? 0 : 1);
+          if (score < bestScore) { bestScore = score; best = p1; bestNext = i; }
+        }
+      }
+      p2 = p1; p1 = i;
+    }
+    if (best < 0) return -1;
+    const l = L[best];
+    l.shown = false;
+    L[bestNext].gap += l.h + l.gap;
+    l.gap = 0;
+    return l.h;
+  }
+
+  /** Reveals the centre of the largest hidden middle run if it fits in `room`. Returns its height or -1. */
+  private revealOne(room: number): number {
+    const L = this.layers;
+    let bestLen = 0, bestMid = -1, run = 0;
+    for (let i = this.zLo; i <= this.zHi; i++) {
+      if (i < this.zHi && !L[i].shown) { run++; continue; }
+      if (run > bestLen) { bestLen = run; bestMid = i - 1 - (run >> 1); }
+      run = 0;
+    }
+    if (bestMid < 0 || L[bestMid].h > room) return -1;
+    this.show(L[bestMid]);
+    return L[bestMid].h;
+  }
+
+  /** Fresh even sample of the middle (dev fills, resets); shrinks the sample to fit the height ceiling. */
+  private sampleEven(): void {
+    const L = this.layers, n = L.length;
+    for (const l of L) { l.shown = false; l.gap = 0; }
+    this.forceZones();
+    const lo = this.zLo, len = this.zHi - lo;
+    let forced = 0, fh = 0;
+    for (let i = 0; i < n; i++) if (L[i].shown) { if (i > 0) forced++; fh += L[i].h; }
+    const ceil = this.ceiling();
+    let m = Math.max(0, Math.min(len, Math.round(shownTarget(n - 1) - forced)));
+    for (let pass = 0; pass < 6 && m > 0; pass++) {
+      let sh = 0;
+      for (let j = 0; j < m; j++) sh += L[lo + Math.floor(((j + 0.5) * len) / m)].h;
+      if (fh + sh <= ceil) break;
+      m = Math.max(0, Math.min(m - 1, Math.floor((m * (ceil - fh)) / sh)));
+    }
+    for (let j = 0; j < m; j++) L[lo + Math.floor(((j + 0.5) * len) / m)].shown = true;
+  }
+
+  /** Display list + visual y of every layer (hidden ones get the junction they sit in). */
+  private layoutVisual(): void {
+    const D = this.disp;
+    D.length = 0;
+    let y = 0;
+    for (const l of this.layers) {
+      l.vy = y;
+      if (l.shown) { l.di = D.length; D.push(l); y += l.h; }
+      else l.di = Math.max(0, D.length - 1);
+    }
+    this.visualHeight = y;
+  }
+
+  /**
+   * Dev/testing only: resets to the current bottom bun and fills to exactly `n` layers (bypasses the gameplay
+   * layer cap) with a run-like mix: cooked patties (the lower 60% sauced), cheese (every other one melted),
+   * veg, bacon, onion, egg. Never used by gameplay.
+   */
+  debugFill(n: number): void {
+    this.reset(this.bunBottom);
+    const total = Math.max(1, Math.floor(n));
+    let cheese = 0;
+    for (let i = 1; i < total; i++) {
+      const kind = FILL_MIX[(i - 1) % FILL_MIX.length];
+      const l = this.makeLayer(kind, INGREDIENTS[kind].cookable ? 1 : 0);
+      if (INGREDIENTS[kind].meltable && (cheese++ & 1) === 0) l.melt = true;
+      if (INGREDIENTS[kind].cookable && i < total * 0.6) l.sauce = true;
+      this.layers.push(l);
+    }
+    if (total > 2) this.saucePasses = 1;
+    this.relayout(Sel.Rebuild);
+    this.visTop = this.visualHeight;
   }
 
   // ------------------------------------------------------------ mutations
-  /** Removes the top n layers (never the bottom bun). Returns removed count. */
+  /** Removes the top n layers (never the bottom bun). Returns removed count.
+   *  Debris: only drawn layers fly off, at most FEEL.tower.debrisMaxPerHit pieces, picked evenly. */
   loseTop(n: number, burst = 6, style: DebrisStyle = 'pop', side = 0): number {
-    let removed = 0;
-    while (removed < n && this.layers.length > 1) {
-      const l = this.layers[this.layers.length - 1];
-      this.spawnDebris(l, this.layers.length - 1, burst, style, side, removed);
-      this.layers.pop();
+    const L = this.layers;
+    const count = Math.max(0, Math.min(n, L.length - 1));
+    let ns = 0;
+    for (let i = L.length - count; i < L.length; i++) if (L[i].shown) ns++;
+    const cap = FEEL.tower.debrisMaxPerHit;
+    const picks = Math.min(ns, cap);
+    let removed = 0, j = 0, picked = 0, pieces = 0;
+    while (removed < count) {
+      const l = L[L.length - 1];
+      if (l.shown) {
+        // evenly spaced picks over the shown removed layers (all of them when there are <= cap)
+        if (Math.floor(((j + 1) * picks) / ns) > Math.floor((j * picks) / ns)) {
+          pieces += this.spawnDebris(l, L.length - 1, burst, style, side, picked, cap - pieces - (picks - picked - 1));
+          picked++;
+        }
+        j++;
+      }
+      L.pop();
       this.pool.push(l);
       removed++;
     }
-    if (removed) this.relayout();
+    if (removed) this.relayout(Sel.Loss);
     return removed;
   }
 
@@ -250,7 +471,8 @@ export class Stack {
     };
   }
 
-  private spawnDebris(l: Layer, index: number, strength: number, style: DebrisStyle, sideIn: number, order: number): void {
+  /** Spawns the debris of one removed layer (plus its melted cheese if `budget` allows). Returns pieces spawned. */
+  private spawnDebris(l: Layer, index: number, strength: number, style: DebrisStyle, sideIn: number, order: number, budget: number): number {
     const p = this.layerWorldPos(index, tmpP);
     const side = sideIn !== 0 ? Math.sign(sideIn) : Math.random() < 0.5 ? -1 : 1;
     const r = Math.random;
@@ -285,7 +507,7 @@ export class Stack {
     }
     this.debris.push(d);
     this.fx?.crumbs(p.x, p.y + l.h * 0.5, p.z, KIND_FX_COLOR[l.kind], 4, 2.6, 0.05);
-    if (l.melt) {
+    if (l.melt && budget > 1) {
       const m = this.takeDebris();
       m.variant = 'melt';
       m.pos.copy(p); m.pos.y += INGREDIENTS[l.kind].height;
@@ -295,14 +517,16 @@ export class Stack {
       m.life = FEEL.debris.life; m.bounces = 0; m.crumb = '#ffd23f';
       m.tint.copy(WHITE);
       this.debris.push(m);
+      return 2;
     }
+    return 1;
   }
 
-  /** Sweep delay so transformations ripple through the tower (bottom -> top by default). */
+  /** Sweep delay so transformations ripple through the drawn tower (bottom -> top by default). */
   private sweepDelay(index: number, fromTop = false): number {
-    const n = this.layers.length;
+    const n = this.disp.length;
     const total = Math.min(FEEL.fx.sweepMax, n * FEEL.fx.sweepPerLayer);
-    const f = n > 1 ? index / (n - 1) : 0;
+    const f = n > 1 ? Math.min(1, this.layers[index].di / (n - 1)) : 0;
     return (fromTop ? 1 - f : f) * total;
   }
 
@@ -313,7 +537,7 @@ export class Stack {
   }
 
   private setDensity(count: number): void {
-    this.fxDensity = Math.max(0.3, Math.min(1, 14 / Math.max(1, count)));
+    this.fxDensity = Math.max(0.3, Math.min(1, 14 / Math.max(1, Math.min(count, this.disp.length))));
   }
 
   cookAll(hot: boolean): { cooked: number; burnt: number; indices: number[] } {
@@ -569,7 +793,7 @@ export class Stack {
         const l = this.addLayer(f.kind, f.cook);
         if (l) {
           l.rotY = f.rotY + f.spin * f.dur;
-          this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.height / 8)) * 9;
+          this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.visualHeight / 8)) * 9;
           const amp = f.drop ? FEEL.land.finishAmp : FEEL.land.rippleAmp * (0.6 + l.h * 2.5);
           // a new landing restarts the ripple; keep the stronger of the two if one is still ringing
           this.landAmp = this.landT < 0.15 ? Math.max(this.landAmp, amp) : amp;
@@ -589,7 +813,7 @@ export class Stack {
       if (this.sway > lim) { this.sway = lim; this.swayVel *= -0.3; }
       if (this.sway < -lim) { this.sway = -lim; this.swayVel *= -0.3; }
       const W = FEEL.sway;
-      const soft = Math.max(W.lagMinSoft, Math.min(1, W.lagRefHeight / Math.max(1, this.height)));
+      const soft = Math.max(W.lagMinSoft, Math.min(1, W.lagRefHeight / Math.max(1, this.visualHeight)));
       this.sway2Vel += ((this.sway - this.sway2) * S.swayStiffness * W.lagStiffness * soft - this.sway2Vel * W.lagDamping * Math.sqrt(soft)) * dt;
       this.sway2 += this.sway2Vel * dt;
       const d2 = this.sway2 - this.sway;
@@ -613,7 +837,7 @@ export class Stack {
         const prev = l.fxT;
         l.fxT += dt;
         if (prev < 0 && l.fxT >= 0) this.reveal(l, i);
-        else if (l.fxT > 0 && this.fx && budget > 0) {
+        else if (l.fxT > 0 && this.fx && budget > 0 && l.shown) {
           if (l.fxKind === Fx.Cook && l.fxT < FEEL.fx.steamTime && Math.random() < dt * 5 * this.fxDensity) {
             budget--;
             const p = this.layerWorldPos(i, tmpP);
@@ -642,6 +866,9 @@ export class Stack {
         if (prev < 0 && l.bbqT >= 0) this.revealSpread(l, i, '#5a2412', '#c0683a');
       }
     }
+    // display list: layers above a just-hidden layer slide down into place
+    const slide = Math.exp((-3 * dt) / FEEL.tower.slideTime);
+    for (const l of this.disp) if (l.gap !== 0) { l.gap *= slide; if (l.gap < 1e-4) l.gap = 0; }
     // debris
     const B = FEEL.debris.bounce;
     for (let i = this.debris.length - 1; i >= 0; i--) {
@@ -665,7 +892,7 @@ export class Stack {
       }
       d.rot.x += d.rotVel.x * dt; d.rot.y += d.rotVel.y * dt; d.rot.z += d.rotVel.z * dt;
     }
-    let pend = this.height;
+    let pend = this.visualHeight;
     for (const f of this.flyers) pend += INGREDIENTS[f.kind].height;
     this.pendingHeight = pend;
     return landed;
@@ -675,7 +902,7 @@ export class Stack {
   private reveal(l: Layer, i: number): void {
     l.flash = 0.45;
     const fx = this.fx;
-    if (!fx) return;
+    if (!fx || !l.shown) return;
     const p = this.layerWorldPos(i, tmpP);
     const y = p.y + l.h * 0.6;
     const dens = this.fxDensity;
@@ -701,7 +928,7 @@ export class Stack {
   private revealSpread(l: Layer, i: number, drip: string, glint: string): void {
     l.flash = Math.max(l.flash, 0.3);
     const fx = this.fx;
-    if (!fx || Math.random() > this.fxDensity) return;
+    if (!fx || !l.shown || Math.random() > this.fxDensity) return;
     const p = this.layerWorldPos(i, tmpP);
     fx.drips(p.x, p.y + l.h, p.z, drip, 3, 0.78, 0.05);
     fx.sparkle(p.x, p.y + l.h + 0.05, p.z, glint, 2, 1.5);
@@ -709,7 +936,7 @@ export class Stack {
 
   /** Horizontal offset and tilt of the tower at stack-space height y. */
   private bend(y: number, out: { x: number; tilt: number }): void {
-    const H = Math.max(1.5, this.height);
+    const H = Math.max(1.5, this.visualHeight);
     const W = FEEL.sway;
     const hk = Math.min(1, H / 6);
     const idle = (Math.sin(this.time * 2.1) + Math.sin(this.time * 1.27 + 1.3) * 0.6) * W.idleAmp * hk;
@@ -723,16 +950,18 @@ export class Stack {
 
   private bendOut = { x: 0, tilt: 0 };
 
+  /** World position of a layer's drawn bottom (a hidden layer: the shown junction it sits in). */
   layerWorldPos(index: number, out: THREE.Vector3): THREE.Vector3 {
     const l = this.layers[index];
-    this.bend(l.y, this.bendOut);
+    this.bend(l.vy, this.bendOut);
     const sq = 1 - this.squash;
-    return out.set(this.base.x + this.bendOut.x, this.base.y + PLATE_TOP + l.y * sq, this.base.z);
+    return out.set(this.base.x + this.bendOut.x, this.base.y + PLATE_TOP + l.vy * sq, this.base.z);
   }
 
+  /** World position of the drawn top of the tower. */
   topWorld(out: THREE.Vector3): THREE.Vector3 {
-    this.bend(this.height, this.bendOut);
-    return out.set(this.base.x + this.bendOut.x, this.base.y + PLATE_TOP + this.height * (1 - this.squash), this.base.z);
+    this.bend(this.visualHeight, this.bendOut);
+    return out.set(this.base.x + this.bendOut.x, this.base.y + PLATE_TOP + this.visualHeight * (1 - this.squash), this.base.z);
   }
 
   // ------------------------------------------------------------ rendering
@@ -742,14 +971,16 @@ export class Stack {
     const baseY = this.base.y + PLATE_TOP;
     const L = FEEL.land;
     const fxT = FEEL.fx;
-    const n = this.layers.length;
-    const H = this.height;
+    const D = this.disp;
+    const n = D.length;
+    const H = this.visualHeight;
     let yv = 0; // visual (accumulated) bottom of the current layer
     for (let i = 0; i < n; i++) {
-      const l = this.layers[i];
+      const l = D[i];
       const baseH = INGREDIENTS[l.kind].height;
+      yv += l.gap * sq; // sliding into place after a layer below was hidden
       // landing ripple travelling down from the top
-      const depth = Math.max(0, H - l.y - l.h);
+      const depth = Math.max(0, H - l.vy - l.h);
       const rt = this.landT - depth * L.rippleDelayPerUnit;
       let w = 0;
       if (rt > 0 && rt < 0.6) w = this.landAmp * Math.exp(-rt * L.rippleDecay - depth * L.rippleFalloff) * Math.sin(rt * L.rippleFreq);

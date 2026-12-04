@@ -156,9 +156,6 @@ export class Game {
   private zoomH = 0;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
-  /** Extra camera distance of the tall-tower framing (set by camTargets); fog is pushed back by the same amount. */
-  private fogTarget = 0;
-  private fogShift = 0;
   private valueDirty = true;
   private valueTimer = 0;
   private recipeCounts: Record<string, number> = {};
@@ -742,7 +739,8 @@ export class Game {
     this.plate.rotation.z = -this.vx * 0.012;
     const landed = this.stack.update(dt, this.vx);
     if (landed.length) this.valueDirty = true;
-    this.world.update(dt, this.d, this.stack.height + PLATE_TOP);
+    // overhead props lift over the drawn tower (visual); hazard hits below use the real stack
+    this.world.update(dt, this.d, this.stack.visualHeight + PLATE_TOP);
     this.particles.update(dt);
     if (this.kiosk) {
       const big = this.kiosk.getObjectByName('bigBurger');
@@ -936,7 +934,7 @@ export class Game {
     const val = Array.isArray(v) ? v[p.cook] : v;
     this.ui.float(s.x, s.y, bonus ? `+$${val} x2!` : `+$${val}`, bonus ? '#ffe066' : '#ffffff', bonus ? 22 : 18, 0.7);
     if (this.combo >= 5 && this.combo % 5 === 0) {
-      const t = this.toScreen(this.x, this.stack.height + 1.5, -this.d);
+      const t = this.toScreen(this.x, this.stack.visualHeight + 1.5, -this.d);
       this.ui.float(t.x, t.y - 30, `COMBO x${this.combo}!`, '#ffd23f', 26 + Math.min(14, this.combo), 1.0);
     }
   }
@@ -1336,7 +1334,7 @@ export class Game {
       const top = this.stack.topWorld(tmpV);
       this.stack.fly(this.stack.bunTop, 0, tmpV2.set(top.x, top.y + 4, top.z), 0, true);
     }
-    const H = this.stack.height;
+    const H = this.stack.visualHeight; // the box wraps the drawn tower
     if (!this.finishFlags.box && this.finishFlags.bun && this.stack.flyerCount === 0 && t > 1.7) {
       this.finishFlags.box = true;
       this.finishFlags.boxed = false;
@@ -1346,7 +1344,7 @@ export class Game {
     }
     if (this.finishFlags.box && !this.finishFlags.sold) {
       const bt = t - (this.box.userData.t0 as number);
-      const bw = 2.5, bh = H + PLATE_TOP + 0.5;
+      const bw = FEEL.hero.boxWidth, bh = H + PLATE_TOP + FEEL.hero.boxHeadroom;
       const lid = this.box.getObjectByName('lid')!;
       if (bt < 0.45) {
         const q = bt / 0.45;
@@ -1487,64 +1485,51 @@ export class Game {
   }
 
   // ------------------------------------------------------------ camera
+  /**
+   * Camera targets. The run camera frames the drawn (visual) tower, which is bounded (FEEL.tower), so it
+   * stops pulling back at camMaxHeight: the tower top stays at about mid-screen and the sightline over it
+   * meets the belt < 10 u ahead. The finish orbit (FEEL.hero) is a low 3/4 view of the drawn tower.
+   */
   private camTargets(outPos: THREE.Vector3, outLook: THREE.Vector3): void {
     const C = BALANCE.camera;
     const H = this.zoomH;
     const portrait = this.camera.aspect < 1;
-    const dist = Math.min(C.baseDistance + H * C.distancePerUnit, C.tallMaxDistance) * (portrait ? 1.12 : 1);
+    const dist = (C.baseDistance + H * C.distancePerUnit) * (portrait ? 1.12 : 1);
     const z = -this.d;
     if (this.state === 'finishing' || this.state === 'results') {
       const t = this.finishT;
-      const H2 = this.stack.height;
+      const Hv = this.stack.visualHeight;
       const boxing = this.finishFlags.box && (t - (this.box.userData.t0 as number)) > 0.7;
       if (!boxing) {
-        const a = Math.min(1, Math.max(0, (t - 0.2) / 1.2));
-        const R0 = Math.max(7.5, H2 * 1.1 + 5) * (portrait ? 1.25 : 1);
-        // very tall towers: pull back so the top fits, and keep the swing inside the kitchen walls
-        const R = R0 * (1 + Math.max(0, H2 - C.heroFitFrom) * C.heroFitPerUnit);
-        const swing = Math.min(0.55, Math.asin(Math.min(1, C.heroMaxX / R)));
-        const ang = swing * (a * a * (3 - 2 * a));
-        outPos.set(Math.sin(ang) * R, H2 * 0.55 + 2.4, z + Math.cos(ang) * R);
-        outLook.set(0, H2 * 0.45 + 0.5, z);
-        this.fogTarget = R - R0;
+        const E = FEEL.hero;
+        const a = Math.min(1, Math.max(0, (t - E.orbitDelay) / E.orbitTime));
+        const R0 = Math.max(E.radiusMin, E.radiusBase + Hv * E.radiusPerUnit);
+        const R = portrait ? Math.min(R0 * E.portraitRadius, E.portraitMaxRadius) : R0;
+        const ang = E.swing * (a * a * (3 - 2 * a));
+        outPos.set(Math.sin(ang) * R, E.eyeBase + Hv * E.eyePerUnit, z + Math.cos(ang) * R);
+        outLook.set(0, E.lookBase + Hv * E.lookPerUnit, z);
       } else {
         const kz = -(this.world.finishD + 19);
         outPos.set(4.5, 5.5 + (portrait ? 2 : 0), kz + 15 + (portrait ? 4 : 0));
         outLook.set(0, 3.2, kz);
-        this.fogTarget = 0;
       }
       return;
     }
     const lx = this.x * C.lateralFollow;
-    // Tall towers: rise until the sightline over the top meets the belt tallSightAhead units ahead (the lane
-    // ahead stays visible above the tower). Below ~20 units the normal framing is higher anyway (unchanged).
-    const baseY = C.baseHeight + H * C.heightPerUnit;
-    const top = H + C.tallTopMargin;
-    const y = Math.max(baseY, top + (top * dist) / C.tallSightAhead);
-    this.fogTarget = y - baseY;
-    outPos.set(lx, y, z + dist);
+    outPos.set(lx, C.baseHeight + H * C.heightPerUnit, z + dist);
     outLook.set(lx * 0.7, H * C.lookHeightFactor, z - C.lookAhead - H * C.lookAheadPerUnit);
   }
 
   private snapCamera(): void {
-    this.zoomH = Math.min(BALANCE.camera.maxZoomHeight, this.stack.pendingHeight);
+    this.zoomH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
     this.camTargets(this.camPos, this.camLook);
-    this.fogShift = this.fogTarget;
-    this.applyFog();
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
-    this.env.setSightTarget(this.x, -this.d, this.camLook);
-  }
-
-  private applyFog(): void {
-    const f = this.scene.fog as THREE.Fog;
-    f.near = FOG_NEAR + this.fogShift;
-    f.far = FOG_FAR + this.fogShift;
   }
 
   private updateCamera(dt: number): void {
     const C = BALANCE.camera;
-    const targetH = Math.min(C.maxZoomHeight, this.stack.pendingHeight);
+    const targetH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
     this.zoomH += (targetH - this.zoomH) * (1 - Math.exp(-C.zoomSmoothing * dt));
     this.camTargets(tmpV, tmpV2);
     const finishing = this.state === 'finishing' || this.state === 'results';
@@ -1559,9 +1544,6 @@ export class Game {
     }
     this.camLook.lerp(tmpV2, finishing ? k : 1 - Math.exp(-10 * dt));
     if (!finishing) this.camLook.z = tmpV2.z;
-    this.fogShift += (this.fogTarget - this.fogShift) * (1 - Math.exp(-3 * dt));
-    this.applyFog();
-    this.env.setSightTarget(this.x, -this.d, this.camLook);
     this.camera.position.copy(this.camPos);
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);
@@ -1579,8 +1561,8 @@ export class Game {
     this.camera.position.y += this.kickY;
     tmpV3.set(this.camLook.x + this.kickX * 0.5, this.camLook.y + this.kickY * 0.5, this.camLook.z);
     this.camera.lookAt(tmpV3);
-    // shadow frustum follows the burger and grows with it
-    const H = this.stack.height;
+    // shadow frustum follows the burger and grows with the drawn tower
+    const H = this.stack.visualHeight;
     const ext = 10 + H * 0.6;
     const sc = this.sun.shadow.camera;
     if (Math.abs(sc.right - ext) > 0.5) {
@@ -1678,11 +1660,19 @@ export class Game {
     return {
       state: this.state, level: this.levelIndex + 1, d: this.d.toFixed(1), length: this.world.finishD.toFixed(0),
       layers: this.stack.layers.length, height: this.stack.height.toFixed(2), fps: this.fps.toFixed(0),
+      shown: this.stack.disp.length, visualHeight: this.stack.visualHeight.toFixed(2),
       money: this.save.data.money, calls: this.renderer.info.render.calls, tris: this.renderer.info.render.triangles,
     };
   }
 
   debugStart(): void { this.onPlayerInput(); }
+  /** Dev: replaces the tower with exactly `n` layers of a run-like mix (bypasses the 220 cap; testing only). */
+  debugStack(n: number): Record<string, unknown> {
+    this.stack.debugFill(n);
+    this.stack.rebuildDisplay();
+    this.valueDirty = true;
+    return { layers: this.stack.layers.length, height: +this.stack.height.toFixed(2), shown: this.stack.disp.length, visualHeight: +this.stack.visualHeight.toFixed(2) };
+  }
   /** Advances the simulation deterministically (used by automated tests while the tab may be throttled). */
   debugStep(seconds: number, dt = 1 / 60): void {
     const n = Math.round(seconds / dt);

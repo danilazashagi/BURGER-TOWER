@@ -20,17 +20,9 @@ const LOD_D = 80;
 /** Belt surface speed as a fraction of the camera speed (reads as a running belt). */
 const BELT_SCROLL = 0.3;
 const TOP_X0 = 5.12, TOP_X1 = 10.9;
-/** Hanging decor (every kitchen names its pendants 'lamp'): hidden while it sits in the line of sight. */
-const OVERHEAD_SETS = new Set(['lamp']);
-/**
- * Overhead instances inside the ground corridor between the camera and what it frames (closer than
- * SIGHT_CLEAR_R to it in x/z) hang in the foreground of the shot and are hidden, as is anything within
- * CAMERA_CLEAR_R of the lens. The normal run camera sits over the belt, far from the lamp rows (|x| ≥ 12).
- */
-const SIGHT_CLEAR_R = 3, CAMERA_CLEAR_R = 6;
 
 interface Inst { z: number; m: THREE.Matrix4 }
-interface DecorSet { meshes: THREE.InstancedMesh[]; list: Inst[]; lite?: DecorSet; n: number; need: number; overhead?: boolean; cullKey?: number }
+interface DecorSet { meshes: THREE.InstancedMesh[]; list: Inst[]; lite?: DecorSet; n: number; need: number }
 
 interface KitchenRuntime {
   art: KitchenArt;
@@ -49,16 +41,6 @@ const tmpE = new THREE.Euler();
 const tmpP = new THREE.Vector3();
 const tmpS = new THREE.Vector3();
 
-/** Squared ground-plane (x/z) distance from point p to segment a-b (allocation-free). */
-function segDist2XZ(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
-  const dx = bx - ax, dz = bz - az;
-  const L = dx * dx + dz * dz;
-  let t = L > 0 ? ((px - ax) * dx + (pz - az) * dz) / L : 0;
-  t = t < 0 ? 0 : t > 1 ? 1 : t;
-  const ex = ax + dx * t - px, ez = az + dz * t - pz;
-  return ex * ex + ez * ez;
-}
-
 export class Environment {
   readonly group = new THREE.Group();
   private belt: THREE.Mesh;
@@ -75,11 +57,6 @@ export class Environment {
   private holoFront: THREE.MeshBasicMaterial;
   private blobs: DecorSet;
   private winZ = Infinity;
-  private winHi = 0;
-  private winLo = 0;
-  private relaid = false;
-  /** What the camera frames (set by Game every frame): the burger position and the look target. */
-  private sight = { x: 0, z: 0, lx: 0, lz: 0 };
   private hemi: THREE.HemisphereLight | null = null;
   private sun: THREE.DirectionalLight | null = null;
   private baseLight: { sky: THREE.Color; ground: THREE.Color; hemi: number; sun: THREE.Color; sunI: number } | null = null;
@@ -134,9 +111,7 @@ export class Environment {
     const prev = scene.onBeforeRender;
     scene.onBeforeRender = (...args) => {
       prev.apply(scene, args);
-      const cam = args[2].position;
-      this.follow(cam.z);
-      this.clearSight(cam.x, cam.y, cam.z);
+      this.follow(args[2].position.z);
     };
   }
 
@@ -175,7 +150,7 @@ export class Environment {
       };
       mk(g.lit, this.kitMat);
       if (holo) { mk(g.glow, this.holoBack); mk(g.glow, this.holoFront); } else mk(g.glow, this.glowMat);
-      r!.sets.set(name, { meshes, list: [], n: 0, need: 0, overhead: OVERHEAD_SETS.has(name), cullKey: 0 });
+      r!.sets.set(name, { meshes, list: [], n: 0, need: 0 });
     };
     for (const [name, b] of Object.entries(art.props)) addSet(name, b, false);
     for (const [name, b] of Object.entries(art.holo ?? {})) addSet(`holo:${name}`, b, true);
@@ -337,7 +312,6 @@ export class Environment {
     if (Math.abs(camZ - this.winZ) < WIN_STEP) return;
     this.winZ = camZ;
     const hi = camZ + WIN_BACK, lo = camZ - WIN_AHEAD, far = camZ - LOD_D;
-    this.winHi = hi; this.winLo = lo; this.relaid = true;
     const all = [...r.sets.values(), this.blobs];
     for (const s of all) s.n = 0;
     for (const s of all) {
@@ -351,49 +325,5 @@ export class Environment {
       }
     }
     for (const s of all) for (const m of s.meshes) { m.count = s.n; m.visible = s.n > 0; if (s.n > 0) uploadInstances(m, s.n); }
-  }
-
-  /** Sets what the camera frames this frame: the burger position (x, z) and the camera's look target. */
-  setSightTarget(x: number, z: number, look: THREE.Vector3): void {
-    const s = this.sight;
-    s.x = x; s.z = z; s.lx = look.x; s.lz = look.z;
-  }
-
-  /**
-   * Hides overhead decor (hanging lamps) that would hang between the camera and the burger, or right in front of
-   * the lens: only happens in the wide finish orbit of very tall towers. In normal framing nothing is in the way,
-   * so the set keeps the layout from follow() and nothing is re-uploaded.
-   */
-  private clearSight(cx: number, cy: number, cz: number): void {
-    const r = this.cur;
-    if (!r) return;
-    const relaid = this.relaid;
-    this.relaid = false;
-    const g = this.sight, hi = this.winHi, lo = this.winLo;
-    const R2 = SIGHT_CLEAR_R * SIGHT_CLEAR_R, C2 = CAMERA_CLEAR_R * CAMERA_CLEAR_R;
-    for (const s of r.sets.values()) {
-      if (!s.overhead || s.lite || !s.meshes.length) continue;
-      const cap = s.meshes[0].instanceMatrix.count;
-      let key = 0, n = 0;
-      for (let i = 0; i < s.list.length; i++) {
-        const it = s.list[i];
-        if (it.z > hi) continue;
-        if (it.z < lo) break;
-        const e = it.m.elements;
-        const px = e[12], py = e[13] + 0.4, pz = e[14];
-        const dc = (px - cx) * (px - cx) + (py - cy) * (py - cy) + (pz - cz) * (pz - cz);
-        const hide = dc < C2
-          || segDist2XZ(px, pz, cx, cz, g.x, g.z) < R2
-          || segDist2XZ(px, pz, cx, cz, g.lx, g.lz) < R2;
-        if (hide) { key = (key * 31 + i + 1) | 0; continue; }
-        if (n >= cap) continue;
-        for (const m of s.meshes) m.setMatrixAt(n, it.m);
-        n++;
-      }
-      if (key === s.cullKey && !relaid) continue;
-      s.cullKey = key;
-      s.n = n;
-      for (const m of s.meshes) { m.count = n; m.visible = n > 0; if (n > 0) uploadInstances(m, n); }
-    }
   }
 }

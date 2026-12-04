@@ -220,15 +220,6 @@ export function arch(out: PropHandles, g: THREE.Group, mats: Materials, w: numbe
   return lift;
 }
 
-/** Thin red/black hazard frame on the belt around a w × len area starting at z = 0 going to -len. */
-export function hazardFrame(k: Kit, w: number, len: number, t = 0.2): void {
-  const stripe = (x: number, y: number, z: number) => ((Math.floor((x + z) / 0.32) & 1) ? '#24262b' : '#ffcc1a');
-  k.box(w + t * 2, 0.08, t, 0, 0, 0, { c: stripe, ...F.paint, ao: 0 });
-  k.box(w + t * 2, 0.08, t, 0, 0, -len, { c: stripe, ...F.paint, ao: 0 });
-  k.box(t, 0.08, len, -w / 2 - t / 2, 0, -len / 2, { c: stripe, ...F.paint, ao: 0 });
-  k.box(t, 0.08, len, w / 2 + t / 2, 0, -len / 2, { c: stripe, ...F.paint, ao: 0 });
-}
-
 /** Warning sign on a short post (hazards). Returns the sign mesh; post goes into the kit. */
 export function warnPost(k: Kit, x: number, z: number, h = 1.5): void {
   k.rbox(0.5, 0.1, 0.5, 0.04, x, 0, z, { c: '#2b2f37', ...F.steel });

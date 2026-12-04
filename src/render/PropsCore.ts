@@ -10,7 +10,7 @@ import { F, type Kit, roundRect } from './kit';
 import { canvasTexture } from './geo';
 import type { Materials } from './Materials';
 import type { PropHandles } from './Props';
-import { SIGN_FONT, addKit, arch, hazardFrame, kitGeo, signMesh, signTex, warnPost } from './propKit';
+import { SIGN_FONT, addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
 
 const PI = Math.PI;
 const IRON = '#2a2d33', STEEL = '#c9d3de', CHROME = '#eef2f6';
@@ -64,10 +64,7 @@ export class PropsCore {
   private sauceMat = new THREE.MeshStandardMaterial({ color: '#d9261a', roughness: 0.2 });
   private gateGood: THREE.MeshBasicMaterial;
   private gateBad: THREE.MeshBasicMaterial;
-  private dangerDisc = new THREE.MeshBasicMaterial({ color: '#ff3b30', transparent: true, opacity: 0.26, depthWrite: false });
   private cutPlane = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
-  private shadowMat = new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.35, depthWrite: false });
-  private spoilRing = new THREE.MeshBasicMaterial({ color: '#8fd42a', transparent: true, opacity: 0.7, depthWrite: false, toneMapped: false });
   private finishMat: THREE.MeshBasicMaterial;
   private checkerMat: THREE.MeshStandardMaterial;
 
@@ -206,13 +203,9 @@ export class PropsCore {
       k.cyl(0.42, 0.42, 0.08, 0, h + 0.82, 0, { c: CHROME, ...F.chrome, ao: 0 }, 16);
       for (let i = 0; i < 6; i++) k.bolt(Math.cos(i * 1.05) * 0.3, h + 0.88, Math.sin(i * 1.05) * 0.3, 0.05, { c: STEEL, ...F.steel }, 0);
       k.sphere(0.14, px, h + 0.85, 0, { c: '#ff3b30', glow: true }, 1, 1, 1, 8, 6);
-      // danger ring on the belt
-      k.add(new THREE.RingGeometry(r - 0.14, r, 48).rotateX(-PI / 2).translate(0, 0.02, 0), { c: '#ff3b30', glow: true });
     });
     addKit(g, this.mats, frame);
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 40).rotateX(-PI / 2), this.dangerDisc);
-    disc.position.y = 0.015;
-    g.add(disc);
+    // no floor marker: the spinning rotor reads through its model and its real shadow on the belt
     const rotor = new THREE.Group();
     rotor.position.set(0, h, 0);
     const blades = kitGeo(`knifeRotor|${r}`, (k) => {
@@ -237,8 +230,6 @@ export class PropsCore {
     const g = new THREE.Group();
     const frame = kitGeo(`hotplate|${w}|${len}`, (k) => {
       k.rbox(w + 0.1, 0.1, len + 0.1, 0.04, 0, 0, -len / 2, { c: '#1d1f24', ...F.steel });
-      hazardFrame(k, w + 0.1, len + 0.1);
-      k.box(w + 0.5, 0.02, len + 0.5, 0, 0, -len / 2, { c: '#ff5a1a', glow: true }); // hot halo under the frame
       warnPost(k, w / 2 + 0.05, 0.25, 1.5);
     });
     addKit(g, this.mats, frame, false);
@@ -267,8 +258,6 @@ export class PropsCore {
       k.cyl(0.55, 0.6, 0.7, 0, H - 0.6, 0, { c: '#8a96a6', ...F.steel }, 16);
       k.dome(0.3, -w / 2, H + 1.0, 0, { c: '#ff2a12', glow: true }, 1.1, 12);
       k.dome(0.3, w / 2, H + 1.0, 0, { c: '#ff2a12', glow: true }, 1.1, 12);
-      // stripes on the belt under the ram
-      k.box(w, 0.02, 1.7, 0, 0, 0, { c: (x, _y, z) => ((Math.floor((x + z + 20) / 0.45) & 1) ? '#24262b' : '#ffcc1a'), ...F.paint, ao: 0 });
     });
     addKit(g, this.mats, frame);
     const ram = new THREE.Group();
@@ -281,29 +270,14 @@ export class PropsCore {
       k.cyl(0.45, 0.45, 0.3, 0, 0.5, 0, { c: '#3a404b', ...F.paint }, 14);
     });
     addKit(ram, this.mats, ramGeo);
-    g.add(ram);
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(w, 1.7).rotateX(-PI / 2), this.shadowMat.clone());
-    shadow.position.y = 0.03;
-    g.add(shadow);
-    return { group: g, ram, shadow };
+    g.add(ram); // the ram casts the real sun shadow onto the belt (no painted floor zone)
+    return { group: g, ram };
   }
 
   spoiledMarker(): PropHandles {
     const g = new THREE.Group();
-    const puddle = kitGeo('spoiled', (k) => {
-      const s = new THREE.Shape();
-      for (let i = 0; i <= 24; i++) {
-        const a = (i / 24) * PI * 2, rr = 0.85 + Math.sin(a * 3) * 0.12 + Math.cos(a * 5) * 0.06;
-        if (i === 0) s.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); else s.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-      }
-      k.shape(s, 0.02, 0, 0.012, 0, { c: '#5f7a1c', ...F.gloss, ao: 0 }, -PI / 2, 0, 0, 0.01);
-      for (let i = 0; i < 5; i++) k.sphere(0.07 + (i % 2) * 0.04, Math.cos(i * 1.4) * 0.6, 0.03, Math.sin(i * 1.4) * 0.5, { c: '#9ccc3a', ...F.gloss, ao: 0 }, 1, 0.5, 1, 6, 4);
-      warnPost(k, 0, -0.05, 1.05);
-    });
-    addKit(g, this.mats, puddle, false);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.08, 40).rotateX(-PI / 2), this.spoilRing);
-    ring.position.y = 0.02;
-    g.add(ring);
+    // the spoiled food itself (World.render) + its stink carry the read; no puddle or ring on the belt
+    addKit(g, this.mats, kitGeo('spoiled', (k) => warnPost(k, 0, -0.05, 1.05)));
     const s = signMesh(signTex('YUCK!', '🤢', '#5f8a1a'), 1.3, 0.65);
     s.position.set(0, 1.45, 0);
     g.add(s);

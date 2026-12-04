@@ -154,7 +154,9 @@ export class Stack {
   private zLo = 1;
   private zHi = 1;
   /** Height landed while over budget and not yet paid back by hides (Land events; see select). */
-  private hideCredit = 0;
+  /** Highest height of the always-shown zones (bottom zone + top zone) since the last loss: the ceiling never
+   *  drops below it while collecting, so a thinner top zone later never makes the drawn tower shrink. */
+  private floorHold = 0;
   /** Seconds since the last landing, and until the next convergence step of the display list. */
   private sinceLand = 0;
   private settleT = 0;
@@ -195,6 +197,8 @@ export class Stack {
   fx: Particles | null = null;
   /** True while the finish sequence holds the stack still. */
   frozen = false;
+  /** Finish split: only the first `drawLimit` display entries (from the bottom) are drawn (visual only). */
+  drawLimit = Infinity;
 
   reset(bottom: Kind = this.bunBottom): void {
     this.bunBottom = bottom;
@@ -203,7 +207,7 @@ export class Stack {
     for (const f of this.flyers) this.flyerPool.push(f);
     this.flyers.length = 0;
     this.realFlyers = 0;
-    this.hideCredit = 0;
+    this.floorHold = 0;
     this.overflow = 0;
     this.overflowValue = 0;
     for (const d of this.debris) this.debrisPool.push(d);
@@ -216,6 +220,7 @@ export class Stack {
     this.bbqPasses = 0;
     this.toasted = false;
     this.frozen = false;
+    this.drawLimit = Infinity;
     this.addLayer(bottom, 0);
     this.visTop = this.height;
   }
@@ -312,10 +317,13 @@ export class Stack {
    * target only binds for very thin layers), so thick and thin towers top out at the same point of the run.
    */
   private ceiling(): number {
-    const L = this.layers, T = FEEL.tower;
-    const top = L[L.length - 1];
-    const f = this.growth(L.length - 1);
-    return T.ceilingKnee + (T.maxVisualHeight - T.ceilingKnee) * f + (L.length > 1 && isTopBun(top.kind) ? top.h : 0);
+    const L = this.layers, T = FEEL.tower, n = L.length;
+    const top = L[n - 1];
+    const kn = L[Math.min(n - 1, T.knee)];
+    // start: the real height at the knee (everything up to it is shown), at least ceilingKnee
+    const h0 = Math.min(T.maxVisualHeight, Math.max(T.ceilingKnee, kn.y + kn.h));
+    const c = Math.max(h0 + (T.maxVisualHeight - h0) * this.growth(n - 1), Math.min(T.maxVisualHeight, this.floorHold));
+    return c + (n > 1 && isTopBun(top.kind) ? top.h : 0);
   }
 
   /** Shows the bun, the bottom zone and the top zone; sets zLo/zHi (the sampled middle in between). */
@@ -343,12 +351,13 @@ export class Stack {
   /**
    * Updates which real layers are drawn. Sticky; changes only on events:
    * - Land: hides only while over target (count + hysteresis, or the height ceiling), at most landHidesMax, and
-   *   their total height never exceeds the hide credit: the height landed since the tower went over (capped at
-   *   hideCreditMax). The drawn tower never drops below where it was when it went over, and in continuous play
-   *   (no settle window) thin landings can still pay for hiding a thick layer, so it can't creep past the ceiling.
+   *   never below min(drawn height before the landing, ceiling): a landing takes back at most its own height, or
+   *   the overshoot above the ceiling (a thin landing that can't pay for a thick layer leaves < 1 layer over).
    * - Loss: converges at once (hit-stop and debris mask it).
-   * - Change (melt, sauce, slicer): no hides; Settle trims later.
-   * - Settle (from update: nothing in flight, no recent landing): gentle convergence back to the curve.
+   * - Change (melt, sauce, slicer): hides (non-busy layers) only what the change pushed above max(ceiling, the
+   *   drawn height before it), so it is never trimmed back later.
+   * - Settle (from update: nothing in flight, no recent landing, or far over the ceiling): trims only height above
+   *   the ceiling (never the count), so collecting never makes the drawn tower shorter; fills toward the curve.
    */
   private select(ev: SelEvent): void {
     const L = this.layers, n = L.length, T = FEEL.tower;
@@ -359,28 +368,55 @@ export class Stack {
       this.layoutVisual();
       return;
     }
-    if (ev === Sel.Rebuild) { this.sampleEven(); this.layoutVisual(); return; }
+    if (ev === Sel.Rebuild) { this.floorHold = 0; this.sampleEven(); this.layoutVisual(); return; }
     this.forceZones();
-    let shown = 0, vh = 0;
+    let shown = 0, vh = 0, floor = 0;
     for (let i = 0; i < n; i++) if (L[i].shown) { if (i > 0) shown++; vh += L[i].h; }
+    for (let i = 0; i < n; i++) if ((i < this.zLo || i >= this.zHi) && !(i > 0 && isTopBun(L[i].kind))) floor += L[i].h;
+    this.floorHold = ev === Sel.Loss ? floor : Math.max(this.floorHold, floor);
     const target = Math.min(k, Math.max(this.shownTarget(k), this.zLo - 1 + T.topZone));
     const ceil = this.ceiling();
     const over = () => shown > target + T.hysteresis || vh > ceil + 1e-6;
     let hides = 0;
     if (ev === Sel.Land) {
-      if (!over()) this.hideCredit = 0;
-      else {
-        this.hideCredit = Math.min(T.hideCreditMax, this.hideCredit + L[n - 1].h);
-        while (hides < T.landHidesMax && over()) {
-          const h = this.hideOne(this.hideCredit + 1e-6, false);
-          if (h < 0) break;
-          this.hideCredit -= h; shown--; vh -= h; hides++;
-        }
+      // never below where the tower was before this landing, nor below the ceiling: a landing can only take back
+      // its own height, or an overshoot above the ceiling
+      const lb = Math.min(this.visualHeight, ceil);
+      while (hides < T.landHidesMax && over()) {
+        const room = vh - lb + 1e-6;
+        let h = this.hideOne(room, false);
+        // over the height ceiling with every fitting layer busy (a station sweep): a deep sweeping layer goes
+        if (h < 0 && vh > ceil + 1e-6) h = this.hideOne(room, true, true);
+        // a dense burst far over it (start items, dispensers): even a young layer under the top zone goes
+        if (h < 0 && vh > ceil + T.overSlack) h = this.hideOne(room, true, true, 0);
+        if (h < 0) break;
+        shown--; vh -= h; hides++;
       }
-    } else if (ev === Sel.Loss || ev === Sel.Settle) {
-      const max = ev === Sel.Loss ? Infinity : 1 + Math.floor(Math.max(0, shown - target - T.hysteresis) / 8);
-      while (hides < max && over()) {
+    } else if (ev === Sel.Loss) {
+      while (over()) {
         const h = this.hideOne(Infinity, true);
+        if (h < 0) break;
+        shown--; vh -= h; hides++;
+      }
+    } else if (ev === Sel.Change) {
+      // melt / sauce / slicer add height in place: the drawn tower may grow up to the ceiling, but never past it
+      // nor past where it already was (it is not trimmed later, so it never shrinks after the sweep)
+      const cap = Math.max(ceil, this.visualHeight);
+      while (hides < 8 && vh > cap + 1e-6) { // (what no layer fits stays: < 1 layer, Settle takes it if > settleSlack)
+        let h = this.hideOne(vh - cap + T.settleUnder, true);
+        if (h < 0) h = this.hideOne(vh - cap + T.settleUnder, true, true);
+        if (h < 0) break;
+        shown--; vh -= h; hides++;
+      }
+    } else if (ev === Sel.Settle) {
+      // only trims height above the ceiling (overshoot a burst left), never the count: while collecting the
+      // drawn tower does not get shorter; it stops at most settleUnder below the ceiling
+      const max = 1 + Math.floor(Math.max(0, vh - ceil) / 0.6);
+      while (hides < max && vh > ceil + T.settleSlack) {
+        let h = this.hideOne(vh - ceil + 1e-6, true);
+        if (h < 0) h = this.hideOne(vh - ceil + T.settleUnder, true);
+        if (h < 0 && vh > ceil + T.overSlack) h = this.hideOne(Infinity, true);
+        if (h < 0 && vh > ceil + T.overSlack) h = this.hideOne(Infinity, true, true);
         if (h < 0) break;
         shown--; vh -= h; hides++;
       }
@@ -401,7 +437,7 @@ export class Stack {
    * taken by Settle/Loss when nothing else fits (never on a landing). The middle therefore keeps the most recent layers, in order (no reshuffling).
    * The layers above it keep their place and ease down. Returns its height or -1.
    */
-  private hideOne(maxH: number, allowRecent: boolean): number {
+  private hideOne(maxH: number, allowRecent: boolean, force = false, minAge: number = FEEL.tower.protectAge): number {
     const L = this.layers, T = FEEL.tower, lo = this.zLo, hi = this.zHi;
     const keepFrom = Math.max(lo, hi - T.recentKeep);
     let best = -1, bestNext = -1;
@@ -409,7 +445,7 @@ export class Stack {
       const end = pass === 0 ? keepFrom : hi;
       for (let i = lo; i < end; i++) {
         const c = L[i];
-        if (c.shown && c.h <= maxH && !this.busy(c)) { best = i; break; }
+        if (c.shown && c.h <= maxH && !(force ? c.age < minAge : this.busy(c))) { best = i; break; }
       }
     }
     if (best < 0) return -1;
@@ -487,7 +523,7 @@ export class Stack {
       this.layers.push(l);
     }
     if (total > 2) this.saucePasses = 1;
-    this.hideCredit = 0;
+    this.floorHold = 0;
     this.relayout(Sel.Rebuild);
     this.visTop = this.visualHeight;
   }
@@ -854,8 +890,11 @@ export class Stack {
     landed.length = 0;
     // flyers
     let trail = FEEL.flight.trailBudget;
+    const maxL = BALANCE.stack.maxLayers;
     for (let i = 0; i < this.flyers.length; i++) {
       const f = this.flyers[i];
+      // an item launched at the cap becomes a real layer as soon as there is room again (a loss opened it)
+      if (f.absorb && !f.drop && this.layers.length + this.realFlyers < maxL) { f.absorb = false; this.realFlyers++; }
       if (f.delay > 0) { f.delay -= dt; continue; }
       f.t += dt;
       const ft = f.t / f.dur;
@@ -863,8 +902,11 @@ export class Stack {
         trail--;
         this.fx.glow.emitRaw(f.pos.x, f.pos.y + 0.1, f.pos.z, (Math.random() - 0.5) * 0.6, 0.3, (Math.random() - 0.5) * 0.6, 0.045, TRAIL, 0.26, 0, 2);
       }
-      if (f.t >= f.dur && i === 0) {
-        this.flyers.shift();
+      // land in order of arrival (an item that arrived never waits behind a slower one: no landing bursts)
+      if (f.t >= f.dur) {
+        const F = this.flyers;
+        for (let j = i; j < F.length - 1; j++) F[j] = F[j + 1];
+        F.length--;
         this.flyerPool.push(f);
         i--;
         if (!f.absorb) this.realFlyers--;
@@ -946,6 +988,11 @@ export class Stack {
     }
     // display list: the tower above a just-hidden layer sinks into place (gentle, no snap)
     const T = FEEL.tower;
+    // a fast stream of landings (each one hiding a layer) must not stack up open gaps: the drawn top stays
+    // within gapMax of the shown height (the gaps shrink together, so the slide still reads)
+    let gaps = 0;
+    for (const l of this.disp) gaps += l.gap;
+    if (gaps > T.gapMax) { const s = T.gapMax / gaps; for (const l of this.disp) { l.gap *= s; l.gapV *= s; } }
     for (const l of this.disp) {
       if (l.gap === 0 && l.gapV === 0) continue;
       const w = 1 / T.slideTime; // critically damped: starts at rest, ~95% closed after 4.7·slideTime
@@ -1078,7 +1125,7 @@ export class Stack {
     const L = FEEL.land;
     const fxT = FEEL.fx;
     const D = this.disp;
-    const n = D.length;
+    const n = Math.min(D.length, this.drawLimit);
     const H = this.visualHeight;
     let yv = 0; // visual (accumulated) bottom of the current layer
     for (let i = 0; i < n; i++) {
@@ -1200,4 +1247,19 @@ export class Stack {
   }
 
   get flyerCount(): number { return this.flyers.length; }
+
+  /** Drawn height left after the finish split hid the display entries from `drawLimit` up. */
+  get drawnHeight(): number {
+    const D = this.disp;
+    return this.drawLimit < D.length ? D[Math.max(0, this.drawLimit)].vy : this.visualHeight;
+  }
+
+  /** Lands everything in flight right now (skip): same layers, same order, same callbacks as a normal landing. */
+  /** Finish: a squash impulse on the whole drawn tower (anticipation before the split; visual only). */
+  squashKick(v: number): void { this.squashVel -= v; }
+
+  landAllNow(): void {
+    for (const f of this.flyers) { f.delay = 0; f.t = f.dur; }
+    if (this.flyers.length) this.update(0, 0);
+  }
 }

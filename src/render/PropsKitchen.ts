@@ -10,7 +10,7 @@ import { F, type Kit } from './kit';
 import { canvasTexture } from './geo';
 import type { Materials } from './Materials';
 import type { PropHandles } from './Props';
-import { addKit, arch, hazardFrame, kitGeo, signMesh, signTex, warnPost } from './propKit';
+import { addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
 
 export interface KitchenHandles extends PropHandles {
   /** Named animated parts (see World.updateKitchenProps). */
@@ -24,12 +24,6 @@ const POST_X = 4.15; // outside the belt (half width 3.6 + rails)
 const CHROME = '#eef2f6', STEEL = '#c9d3de', DARK = '#2b2f37';
 const stripes = (s = 0.4) => (x: number, y: number, z: number) => ((Math.floor((x + y + z + 50) / s) & 1) ? '#24262b' : '#ffcc1a');
 
-function decal(w: number, len: number, mat: THREE.Material, y = 0.016): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, len).rotateX(-PI / 2), mat);
-  m.position.y = y;
-  m.renderOrder = 1;
-  return m;
-}
 function glowMat(color: string, opacity = 1, additive = false): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     color, transparent: true, opacity, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
@@ -273,7 +267,7 @@ export class PropsKitchen {
 
   // ---------------------------------------------------------------- hazards
   /** Overhead pivot + pendulum spatula; blade height and rod length are set by World each frame. */
-  spatula(amp: number): KitchenHandles {
+  spatula(): KitchenHandles {
     const g = new THREE.Group();
     const out = this.handles(g);
     const m = this.mats;
@@ -306,25 +300,7 @@ export class PropsKitchen {
     g.add(pend);
     out.lift!.userData.follow = [pend];
     out.parts.pend = pend; out.parts.rod = rod; out.parts.blade = blade;
-    // belt: sweep arc + moving danger shadow under the blade
-    const a = Math.abs(amp);
-    const arcMat = glowMat('#ff3b30', 0.14);
-    g.add(decal(a * 2 + bw, 1.0, arcMat));
-    addKit(g, m, kitGeo(`spatArc|${a}`, (k) => {
-      const shape = new THREE.Shape();
-      const R = a + KH.spatula.bladeHalf;
-      shape.absarc(0, 0, R + 0.08, PI * 0.05, PI * 0.95, false);
-      shape.absarc(0, 0, R - 0.08, PI * 0.95, PI * 0.05, true);
-      k.add(new THREE.ShapeGeometry(shape, 24).rotateX(-PI / 2).translate(0, 0.022, R * 0.95 - 0.5), { c: '#ff3b30', glow: true });
-      for (const s of [-1, 1]) k.box(0.12, 0.02, 1.0, s * R, 0.008, 0, { c: '#ff3b30', glow: true });
-    }), false);
-    const shadowMat = glowMat('#c0170e', 0.55);
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 28).rotateX(-PI / 2), shadowMat);
-    shadow.scale.set(KH.spatula.bladeHalf + 0.2, 1, 0.55);
-    shadow.position.y = 0.024;
-    shadow.renderOrder = 2;
-    g.add(shadow);
-    out.parts.shadow = shadow;
+    // no belt markings: the swinging blade casts the real sun shadow
     const sg = signMesh(signTex('SPATULA!', '!', '#e5322b', { style: 'warn' }), 2.4, 1.2);
     sg.position.set(POST_X, 3.4, 0.36);
     g.add(sg);
@@ -350,16 +326,6 @@ export class PropsKitchen {
         k.box(0.95, 0.1, 1.9, x + s * 0.1, 2.15, 0, { c: '#ffcc1a', ...F.gloss, ao: 0 });
         k.sphere(0.14, x + s * 0.1, 2.35, 0, { c: '#ff3b30', glow: true }, 1, 1, 1, 8, 6);
       }));
-      // danger zone on the belt: |x| >= reach on this side
-      const zw = 3.6 - KH.hands.reach;
-      const zm = glowMat('#ff3b30', 0.12);
-      const zone = decal(zw, 1.6, zm);
-      zone.position.x = s * (KH.hands.reach + zw / 2);
-      g.add(zone);
-      addKit(g, m, kitGeo(`handsEdge|${s}`, (k) => {
-        for (let i = 0; i < 4; i++) k.box(0.1, 0.02, 0.28, s * KH.hands.reach, 0.006, -0.6 + i * 0.4, { c: '#ff3b30', glow: true });
-      }), false);
-      out.fx[`zone${s}`] = zm;
       // arm: sleeve (cherry) + glove; World sets reach (x) and height
       const arm = new THREE.Group();
       const sleeve = unitMesh(arm, m, 'handSleeve', (k) => {
@@ -391,7 +357,6 @@ export class PropsKitchen {
     for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) spots.push([(c - (cols - 1) / 2) * (w / cols), -(r + 0.5) * (len / rows)]);
     addKit(g, m, kitGeo(`flambe|${w}|${len}`, (k) => {
       k.rbox(w, 0.1, len, 0.04, 0, 0, -len / 2, { c: '#1c1d21', ...F.steel });
-      hazardFrame(k, w, len);
       for (const [x, zz] of spots) {
         k.torus(0.44, 0.09, x, 0.12, zz, { c: '#c8743a', ...F.brass }, PI / 2, 0, 0, 24, 8);
         k.cyl(0.36, 0.36, 0.05, x, 0.08, zz, { c: '#2a1a12', ...F.steel, ao: 0 }, 18);
@@ -429,8 +394,8 @@ export class PropsKitchen {
     return out;
   }
 
-  /** Yellow/black overhead rail with an orange robot claw and a projected red target ring. */
-  claw(range: number): KitchenHandles {
+  /** Yellow/black overhead rail with an orange robot claw (it reads through the arm and its real shadow). */
+  claw(): KitchenHandles {
     const g = new THREE.Group();
     const out = this.handles(g);
     const m = this.mats;
@@ -476,23 +441,6 @@ export class PropsKitchen {
     g.add(head);
     out.parts.head = head; out.parts.fingers = fingers;
     out.lift!.userData.follow = [rod, head];
-    const ringMat = glowMat('#ff2a1a', 0.75);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(KH.claw.ring - 0.16, KH.claw.ring, 40).rotateX(-PI / 2), ringMat);
-    ring.position.y = 0.024;
-    ring.renderOrder = 2;
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(KH.claw.ring - 0.16, 28).rotateX(-PI / 2), glowMat('#ff2a1a', 0.2));
-    dot.position.y = -0.002;
-    ring.add(dot);
-    // crosshair ticks inside the ring
-    const cross = new THREE.Mesh(kitGeo('clawCross', (k) => {
-      for (let i = 0; i < 4; i++) k.box(0.1, 0.01, 0.38, Math.cos(i * PI / 2) * (KH.claw.ring - 0.42), 0.004, Math.sin(i * PI / 2) * (KH.claw.ring - 0.42), { c: '#ff2a1a', glow: true }, 0, -i * PI / 2 + PI / 2);
-    }).glow!, m.kitGlow);
-    ring.add(cross);
-    g.add(ring);
-    out.parts.ring = ring;
-    out.fx.ring = ringMat;
-    // the rail's reach on the belt
-    g.add(decal(range * 2 + KH.claw.ring * 2, 0.14, glowMat('#ffc400', 0.5)));
     const sg = signMesh(signTex('ROBOT CLAW', '!', '#e5322b', { style: 'warn' }), 2.8, 1.4);
     sg.position.set(POST_X, 3.55, 0.34);
     g.add(sg);
@@ -516,7 +464,6 @@ export class PropsKitchen {
         k.sphere(0.1, x, h + 1.1, 0, { c: '#ff4dff', glow: true }, 1, 1, 1, 8, 6);
         for (let i = 0; i < 4; i++) k.box(0.06, 0.25, 0.04, x - s * 0.2, 0.5 + i * 0.35, 0.18, { c: '#2ff3ff', glow: true });
       }
-      k.box(w, 0.02, 0.12, 0, 0.004, 0, { c: '#d500f9', glow: true });
     }));
     const beamMat = glowMat('#ff4dff', 0.95, true);
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, w + 0.3, 10).rotateZ(PI / 2), beamMat);

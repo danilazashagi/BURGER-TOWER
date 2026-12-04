@@ -1,7 +1,7 @@
 // Preloads the Blender-built runtime models (public/models/*.glb, see art/blender/build_food.py).
 // Meshes are meshopt-compressed and quantized; geometries are de-quantized here into plain
 // local-space float geometry so the rest of the renderer can use them like procedural ones.
-// If loading fails, `Assets.food` / `Assets.box` stay null and callers fall back to procedural art.
+// If loading fails, `Assets.food` stays null and callers fall back to procedural art.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -17,7 +17,7 @@ export interface FoodAssets {
   extras: Map<string, THREE.BufferGeometry>;
 }
 
-export const Assets: { food: FoodAssets | null; box: THREE.Object3D | null; empire: THREE.Object3D | null } = { food: null, box: null, empire: null };
+export const Assets: { food: FoodAssets | null; empire: THREE.Object3D | null } = { food: null, empire: null };
 
 const FLOAT_ATTRS = ['position', 'normal', 'tangent'];
 
@@ -65,31 +65,15 @@ async function loadFood(loader: GLTFLoader, url: string, onProgress: (f: number)
   return { geometries, material, plate: bakeGeometry(plate), extras };
 }
 
-async function loadBox(loader: GLTFLoader, url: string, onProgress: (f: number) => void): Promise<THREE.Object3D> {
-  const gltf = await loader.loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total));
-  const root = gltf.scene.getObjectByName('box');
-  if (!root || !root.getObjectByName('lid')) throw new Error('box.glb: missing box/lid');
-  root.removeFromParent();
-  root.position.set(0, 0, 0);
-  return root;
-}
-
 /** Loads all runtime models. Never throws: failures are logged and leave procedural fallbacks active. */
 export async function loadAssets(onProgress?: (fraction: number) => void): Promise<void> {
   // Dev A/B switch: http://localhost:5173/?procedural renders the v0.1 procedural fallback art.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('procedural')) return;
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const base = import.meta.env.BASE_URL;
-  const parts = [0, 0];
-  const report = (i: number) => (f: number) => { parts[i] = f; onProgress?.((parts[0] * 0.9 + parts[1] * 0.1)); };
-  const [food, box] = await Promise.allSettled([
-    loadFood(loader, `${base}models/food.glb`, report(0)),
-    loadBox(loader, `${base}models/box.glb`, report(1)),
-  ]);
+  const food = await Promise.allSettled([loadFood(loader, `${base}models/food.glb`, (f) => onProgress?.(f))]).then((r) => r[0]);
   if (food.status === 'fulfilled') Assets.food = food.value;
   else console.warn('Food models failed to load, using procedural fallback:', food.reason);
-  if (box.status === 'fulfilled') Assets.box = box.value;
-  else console.warn('Box model failed to load, using procedural fallback:', box.reason);
 }
 
 // ---------------------------------------------------------------- optional, lazy: empire.glb
@@ -111,4 +95,25 @@ export function loadEmpireAssets(): Promise<THREE.Object3D | null> {
       return null;
     });
   return empirePromise;
+}
+
+// ---------------------------------------------------------------- optional, lazy: finish.glb + people.glb
+// Order-pickup finish (contract: docs/ART_DIRECTION.md "Finish pickup zone"): counters per kitchen + props, and
+// skinned people with shared clips. Loaded in the background after boot; a missing file => null (procedural
+// placeholders). Each file resolves independently.
+export interface GltfLite { scene: THREE.Object3D; animations: THREE.AnimationClip[] }
+let finishPromise: Promise<{ finish: GltfLite | null; people: GltfLite | null }> | null = null;
+
+export function loadFinishAssets(): Promise<{ finish: GltfLite | null; people: GltfLite | null }> {
+  if (finishPromise) return finishPromise;
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('procedural')) return (finishPromise = Promise.resolve({ finish: null, people: null }));
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const one = (file: string): Promise<GltfLite | null> => loader.loadAsync(`${import.meta.env.BASE_URL}models/${file}`)
+    .then((g) => ({ scene: g.scene as THREE.Object3D, animations: g.animations }))
+    .catch((e: unknown) => {
+      console.info(`${file} not available, the finish uses placeholders:`, e instanceof Error ? e.message : e);
+      return null;
+    });
+  finishPromise = Promise.all([one('finish.glb'), one('people.glb')]).then(([finish, people]) => ({ finish, people }));
+  return finishPromise;
 }

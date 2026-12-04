@@ -5,7 +5,7 @@ v0.1 rules are **[I][A]** and stay. v0.2 items were requested by the user (2026-
 Exact numbers live in `src/config/`. v0.1: `balance.ts`, `ingredients.ts`, `recipes.ts`, `segments.ts`, `levels.ts`. v0.2: `content.ts`, `economy.ts`, `progression.ts`. All money and time figures in the v0.2 sections are **estimates**. The economy tables are the measured v0.2 campaign sim scaled by hand to the stage-7 knobs. They have not been re-simulated yet.
 
 ## Core loop [I][A]
-The burger moves forward automatically. The player steers it, picks up food, passes stations, chooses gates and dodges hazards. At the finish the burger is closed, boxed and sold. The money buys upgrades and businesses, then the next level starts.
+The burger moves forward automatically. The player steers it, picks up food, passes stations, chooses gates and dodges hazards. At the finish the burger is closed and served at a pickup counter: the customers take their portions and pay. The money buys upgrades and businesses, then the next level starts.
 - Errors cost layers or value. They never end a run.
 - Runs last 30–60 s, and the transitions between levels stay fast. The pillar is that collecting and cooking food feels great; the game must not become a math-gate runner.
 - Controls [I][A]: free horizontal drag, or A/D and the arrow keys. Esc/P pauses. Space/Enter starts the next level.
@@ -40,7 +40,7 @@ Patty family = raw / cooked / burnt. Grills, the Quality gate and the ×2-pattie
 The tower cap stays at 220 layers [I]. At the cap, items still fly in with their sounds and FX and are absorbed into the top [A][I] (2026-12-04 user request). They add no layer, but their value counts like a layer's: the value pill and payout, with the run multipliers applied. Recipes, the cooked bonus and the height bonus ignore them. There is no cap text. This applies to every arrival (pickups, Ingredient Multiplier doubles, stations, gates); only the finish top bun ignores the cap.
 
 ## Recipes (12) [A]
-The rule is the v0.1 rule: recipes are order-free, and the game assigns the best non-overlapping set. The HUD shows at most 4 chips (the kitchen's featured list).
+The rule is the v0.1 rule: recipes are order-free, and the game assigns the best non-overlapping set. The HUD recipe chips were removed (user request 2026-12-04) [I]; recipes still score, and a toast above the value pill announces each completed recipe.
 
 | Recipe | Needs | Bonus | Unlock |
 |---|---|---|---|
@@ -78,6 +78,7 @@ New budget rule (v0.2): a level has at most 4 gate segments, and gates take at m
 
 ## Obstacles (9) [A]
 Every hazard keeps red/striped danger cues in every kitchen. Every hazard is protectable (see Obstacle Protection).
+**Readability [I] (user request 2026-12-04):** no floor indicators under obstacles (no danger rings, glows, zones, arcs, target rings, crosshairs, rail decals, warning floor plates or fake shadow planes). A hazard reads through its model, its animation and its real sun shadow. Telegraphs on the model itself stay (laser dotted beam, burner pilot flame, hands wiggle, press/spatula motion). Collisions, timings and telegraph timing are unchanged.
 
 | Obstacle | Unlock | Behaviour / damage | Counterplay | Visual identity |
 |---|---|---|---|---|
@@ -85,10 +86,10 @@ Every hazard keeps red/striped danger cues in every kitchen. Every hazard is pro
 | Spoiled Food [I] | L2 | spoils the top 3 | spot it; the Quality gate repairs | v0.1 green stink |
 | Hot Plate [I] | L3 | chars 4 layers (from the bottom) | change lane | v0.1 glowing plate |
 | Press [I] | L4 | removes the top 5 when down (2.4 s period) | timing or the free lane | v0.1 ram |
-| Swinging Spatula [I] | L13 | pendulum across ±2.4 every 2.2 s; flips off the top 3 | pass on the side it just left | giant red spatula, shadow arc on the belt |
+| Swinging Spatula [I] | L13 | pendulum across ±2.4 every 2.2 s; flips off the top 3 | pass on the side it just left | giant red spatula and its real shadow |
 | Hungry Hands [I] | L27 | edges (abs x ≥ 1.0) are grabbed for 1.0 s of every 2.4 s; top 3 removed | stay in the centre while the hands are out | gloved hands from the diner counter that wiggle 0.4 s first |
 | Flambé Burner [I] | L43 | lane flame, on 0.8 s of every 2.2 s; chars the top 3 | pass between bursts | copper ring, blue pilot flicker, then a tall flame |
-| Robot Claw [I] | L63 | rail claw sweeps ±2.4 at 3 u/s; removes the top 4 | avoid the red target ring | orange arm on a yellow/black rail, ring always projected |
+| Robot Claw [I] | L63 | rail claw sweeps ±2.4 at 3 u/s; removes the top 4 | watch the claw head and its shadow on the rail sweep | orange arm on a yellow/black rail |
 | Laser Gate [I] | L83 | beam at 2.0 over one lane (w 4.4), on 0.8 s of every 2.0 s (clamped so the safe window stays ≥ 1.2 s); cuts above it (at least 2) | take the free lane, or cross while it is off (a dotted beam warns first). Never full-width: speed is fixed, so a full-width timed beam can't be dodged | chrome posts, magenta beam (never red or green) |
 
 ## Visual stack & camera [A][I] (2026-12-04 user request)
@@ -101,16 +102,16 @@ Implemented 2026-12-04 (knobs in `feel.ts`: `FEEL.tower`, `FEEL.hero`). All visu
   - **Bottom zone:** the bottom bun plus every layer whose bottom is below **3.0 u**. That is the knife at 2.6 plus 0.4, because the thickest coated layer is about 0.36. Here visual y = real y, so knife and laser cuts (2.0–2.6) happen exactly at the blade or beam. The zone is defined by height, not by a count: 2.66 u holds about 11 patties, about 19 average layers or about 44 cheese slices.
   - **Top zone:** the top **6** layers. The press removes 5, the most of any top hazard; the claw and bad gate remove 4, the rest 3. Fresh pickups and top-layer losses always match what is seen.
   - **Middle:** a stable, roughly even sample of the rest.
-- **What reads visual height:** camera, overhead prop lifts, the finish box, arch and hero shot, floating texts, the shadow frustum, sway/bend/ripple, station streams and the flyer landing target. Debris and FX from a hidden layer spawn at the nearest shown layer.
+- **What reads visual height:** camera, overhead prop lifts, the finish arch, hero and pickup shots, the portion split, floating texts, the shadow frustum, sway/bend/ripple, station streams and the flyer landing target. Debris and FX from a hidden layer spawn at the nearest shown layer.
 - **What never reads visual height:** gameplay checks (cut counts, laser hit test).
 - **Cap:** the 220-layer cap stays (overflow is absorbed, see Ingredients). 500/1000-layer tests use a dev-only hook (`__game.debugStack(n)`) that bypasses it.
 
 **Adaptive growth curve [I].** k = real layers above the bottom bun. Curve progress f(k) = 0 for k ≤ 15, then 1 − (1 − x)², x = (k − 15)/(kFull − 15), capped at 1.
-- **Height ceiling** C(k) = 3.6 + (5.58 − 3.6)·f(k), plus the top bun at the finish. The ceiling is what normally stops the drawn tower, so thick and thin towers top out at the same point of the run.
+- **Height ceiling** C(k) = H0 + (5.58 − H0)·f(k), plus the top bun at the finish. H0 = max(3.6, real height at the knee), and C never drops below the highest bottom-zone + top-zone height since the last loss (so a thick start burst sets the start, and a thinner top zone later never lowers it). The ceiling is what normally stops the drawn tower, so thick and thin towers top out at the same point of the run.
 - **Shown count** = min(k, 15 + 27·f(k)), never below bottom zone + top zone. The count cap (42) only binds for very thin layers; an average mix tops out at about 33–36 shown (was 37).
-- **kFull per level:** at level start, `expectedRunLayers` estimates a good run's final count E. It uses the level spec (lane-reachable pickups, station drops, good gates), the run's start items and the Ingredient Multiplier chance. It was fitted to the bot: median error 6%. kFull is set so that C passes 95% of the max once the run has made 82% of its expected growth (start + 0.82·(E − start)).
-- **Measured** (bot, 110 levels, 2026-12-04), first touch of ≥ 95% of 5.58 u:
-  - Median at 0.86 of the track with 0 upgrades, and 0.79 with max multipliers (start 12, multiplier 10).
+- **kFull per level:** at level start, `expectedRunLayers` estimates a good run's final count E. It uses the level spec (lane-reachable pickups, station drops, good gates), the run's start items and the Ingredient Multiplier chance. It was fitted to the bot: median error 6%. kFull is set so that C passes 95% of the max once the run has made 86% of its expected growth (start + 0.86·(E − start); was 0.82 before the no-shrink rules).
+- **Measured** (bot, 110 levels, 2026-12-04, after the QA stability fixes), first touch of ≥ 95% of 5.58 u:
+  - Median at 0.85 of the track with 0 upgrades, and 0.81 with max multipliers (start 12, multiplier 10); held reach median 0.85 for both.
   - Only about 0.5% of samples between 5% and 55% of the track are at ≥ 95%. Early touches are short spikes from bursts.
   - Late or never: the bot hits a knife that the estimate assumes a good run dodges (L4, L5, L104…).
 - **Floor:** bottom zone (3.0 u real) + top 6 layers = 3.9–4.9 u (70–88% of the max). Patty-heavy towers therefore look nearly full from about 20 layers, and only the last 0.5–1 u grows late.
@@ -121,7 +122,7 @@ Implemented 2026-12-04 (knobs in `feel.ts`: `FEEL.tower`, `FEEL.hero`). All visu
 | plateauExtra (D) | 27 | shown-count cap 42; the ceiling binds first |
 | maxVisualHeight | 5.58 u (≈ 6.2 with the top bun) | user: −10% (was 6.2) |
 | ceilingKnee | 3.6 u | ceiling at the knee |
-| easePower / reachAt / reachShare | 2 / 0.82 / 0.95 | ease-out; a good run reaches 95% height at ~82% of its growth |
+| easePower / reachAt / reachShare | 2 / 0.86 / 0.95 | ease-out; a good run reaches 95% height at ~86% of its growth |
 | growth | reach 0.82, double 1.0, drops 1.1, add5 2.6, x2cheese 1.35, x2patty 0.05 | `expectedRunLayers` coefficients (bot fit) |
 | bottomZoneY | 3.0 u | knife 2.6 + the thickest layer |
 | topZone | 6 layers | press 5 + 1 |
@@ -135,9 +136,11 @@ Up to k = 15 nothing changes, so the v0.1 framing and the feel of L1–5 stay. M
 
 **Stability (no popping) [A][I]** (QA pass 2026-12-04)
 - Selection is sticky per layer. The middle is trimmed only when it is over budget by more than 1 (or above the ceiling) and filled only when it is short by more than 1.
-- **Landings and the hide credit:** a landing may hide at most 2 layers. Their total height is limited by a credit: the height landed since the tower went over budget, capped at 0.4 u. The drawn tower never drops below the height it had when it went over, and thin landings can pay for hiding a thick layer. The old rule (hides ≤ the landed layer) let real runs creep to 9–12 u in continuous play (measured at the previous commit on L70/L100).
+- **No shrink while collecting [A] (lead decision 2026-12-04):** the drawn height only goes down on a real loss (hazard, bad gate). A landing may hide at most 2 layers and never below min(the drawn height before it, the ceiling): it takes back at most its own height, or an overshoot above the ceiling. A thin landing that cannot pay for a thick layer leaves less than one layer over the ceiling. Melt / sauce / slicer (Change) may grow the tower up to the ceiling; what they push above max(ceiling, the height before) is hidden at once, so it is never trimmed later.
+- **Items land in order of arrival:** a finished flyer no longer waits behind a slower one, so a ×2 gate stream plus pickups no longer lands 20+ layers in one frame (gameplay-neutral: 330-run sim identical).
+- **Bursts:** if every fitting middle layer is busy (a station sweep), a deep sweeping layer may be hidden; more than 0.35 u over the ceiling, even a layer younger than 0.2 s. Open slide gaps add at most 0.3 u to the drawn top (`gapMax`).
 - **Hides go deep:** always the lowest eligible middle layer (first in, first out), just above the bottom zone. `recentKeep` is 0 (was 6); the top zone alone protects the visible top.
-- **Settle trim:** every 0.25 s (1 + excess/8 hides). It runs once 0.6 s pass with no landing and nothing in flight, or at once while the drawn tower is > 0.35 u over its ceiling (`overSlack`: bursts in continuous play). It catches over-budget displays such as the Auto Slicer (+6 middle layers) or a synchronous fill. A loss trims at once.
+- **Settle trim:** every 0.25 s. It runs once 0.6 s pass with no landing and nothing in flight, or at once while the drawn tower is > 0.35 u over its ceiling (`overSlack`). It only trims height more than 0.25 u above the ceiling (`settleSlack`), down to the ceiling (at most 0.12 u under it), never the shown count; below the curve it waits for the curve. A loss trims at once.
 - Never hide a layer that is flashing, revealing or younger than 0.2 s (was 0.45; the landing squash is ~90% done by then). Fills reveal at most one layer per event (a loss: as many as needed) and only while ≥ 0.5 u under the ceiling.
 - Layers above a hidden one close the gap with a critically damped slide (`slideTime` 0.08 s, ≈ 95% after 0.38 s). Sampling never moves the bottom zone.
 - After a big loss (knife, press) the selection may be rebuilt at once; the hit-stop and debris mask it.
@@ -150,14 +153,17 @@ Up to k = 15 nothing changes, so the v0.1 framing and the feel of L1–5 stay. M
 - **Desktop vs portrait:** desktop keeps FOV 52°. Portrait keeps FOV 66° and ×1.12 distance; the full 7.2 u belt must stay in view at the plate.
 - The tall-tower keys (`tallSightAhead`, `tallMaxDistance`, `heroFit*`, `maxZoomHeight`), the fog push-back and the hanging-lamp sight culling were removed (lead decision): with a bounded tower they never trigger.
 
-**Finish hero shot [A][I]**
-- It reads visual height and keeps today's timing: a 1.2 s orbit ease, then the box at about 1.7 s. No added time.
-- Camera: a low 3/4 angle (pitch 17° on short burgers → 9° at the 6.12 u plateau), distance solved from the FOV so plate-to-top-bun fills ≈ 62% of the frame height (width-capped at 72%), centred; 1.2 s eased swing plus a slow drift. The box phase reframes to the open box (`boxLidRoom` 2.4 u: the open lid reaches ≈ 2.7 u above the box; at the landing it stays 4–15% below the frame top, measured at k = 10/30/50/220 on desktop and portrait), the camera tracks the box flight and eases into the v0.1 kiosk view. Measured fill: desktop 66–67% (10/50/1000 layers), portrait 67% (50/1000), 39% at 10 layers (width-limited); the box stays in frame. The top bun closes the burger even at the 220 cap.
-- Framing: the whole tower from plate to top bun is in frame with ≥ 10% headroom and fills 55–70% of the viewport height. No HUD element sits over the top bun.
-- The box is sized to the visual tower (≤ about 7.6 u), not the real height. The top-bun drop, finish ripple and confetti stay.
+**Finish: order pickup [I] (user request 2026-12-04, replaces the box flight and the run kiosk)**
+Visual only: the payout is computed exactly as before (once, when the top bun lands) and only handed out here. Knobs: `FEEL.finish`.
+- **Place:** the belt ends 9–15 u after the finish line (snapped to a conveyor module end) at a themed pickup counter (`finish.glb`, one per kitchen) with a worker beside the belt end and 8 customers already queueing in single file on the service side, facing the belt.
+- **Timeline** (measured with `debugFinish`, s after the line): the finish arch rises out of frame from the line (`archRise`) · the burger glides to the belt end (0.8–1.1 s) · top bun drops at 0.45, lands ≈ 0.85 · hop onto the hand-off pad 1.1–1.4 · anticipation squash, then the first portion pops at ≈ 1.62 and one more every clamp(1.0/N, 0.15, 0.4) s: each section of the drawn tower becomes a wrapped portion that pops with spin and sparkles, hops onto the serving tray (0.18 s), then arcs into a customer's hands (worker `w_present`, then `w_serve`) · after the last portion the empty plate swells and pops with a puff · each customer receives (0.28), cheers (0.5), pays (coin 0.12 into `pay`): a coin burst arcs from the hand into the HUD counter · results 0.35 s after the last coin. Total: 3.63 s (N = 1), 4.33 s (N = 3), 4.5 s (N = 5), 4.55 s (N = 6), 4.8 s (N = 8); hard cap 6.5 s. Served customers then leave up the queue in single file (≥ 1.3 u apart) behind the results.
+- **Customers served:** N = clamp(1, 8, round(1 + layers/16 + 0.75·min(recipes, 3) + (burger multiplier ≥ 1.2 ? 1 : 0))). 10 layers → 1–3, 50 → 4–6, 120+ → 8. The payout is split into integer shares that sum exactly to the total.
+- **Camera:** phase 1 is the hero orbit on the drawn tower (low 3/4, unchanged knobs `FEEL.hero`) during the glide and bun drop; from the bun landing it blends (0.9 s) to the pickup "money shot" (`FEEL.finish.cam`): a low 3/4 view from the belt side (desktop 24°, portrait 19° down), an exact frustum fit over the burger column and the front 5 (desktop) / 4 (portrait) queue slots, never closer than 7 / 8 u to the pad, spare height above the content; while serving the fill grows 8% (push-in) with a slow yaw drift. The heat lamps and signs stay above the queue heads (checked in all 5 kitchens at 10/50/220 layers).
+- **Skip:** tap, click, Space or Enter from 0.3 s after the line: everything lands at once, the payout is credited once and the results open. Rapid taps, a skip mid-flight of the HUD coins and a tab hide/show mid-finish never credit twice (dev check `__game.debugFinishCheck()`).
+- **Sound:** `finish_bun`, `serve`, `cheer`, `pay`, `coin_burst`, `serve_done` (manifest events; existing SFX as fallbacks).
 
 **Readability [A][I]**
-- The recipe chips, value pill and results rows use the real stack and are unchanged. Results already list the real count ("Layers N"), and loss texts show the real number (e.g. "−200").
+- The value pill and results rows use the real stack and are unchanged. Results already list the real count ("Layers N"), and loss texts show the real number (e.g. "−200").
 - [P] An informational "N layers" counter in the value pill once k > 15. It has no gameplay effect.
 
 **Risks**
@@ -239,7 +245,7 @@ Starts after L100. All content is unlocked. The visual kitchen rotates every 5 l
 
 Totals to max: v0.1 three ≈ $129k; Burger Value 16–25 ≈ $3.5M more ($39.5k → $1.12M per level: the late/endless sink); Protection ≈ $21k; Business Income ≈ $515k.
 
-**Restaurant empire [I].** A 3D Empire screen with 7 plots (drag to pan; locked plots show their unlock level). Tapping a plot opens its card: Buy, or Upgrade to the next stage. Each stage adds visible details. The Burger Stand is the v0.1 finish kiosk.
+**Restaurant empire [I].** A 3D Empire screen with 7 plots (drag to pan; locked plots show their unlock level). Tapping a plot opens its card: Buy, or Upgrade to the next stage. Each stage adds visible details. The Burger Stand is the v0.1 kiosk; since 2026-12-04 it lives on the Empire screen only (the run ends at the pickup counter).
 - Level select [I]: tabs per kitchen + Endless; any level ≤ the highest reached can be replayed (payout as normal).
 - Unlock popups [I]: one popup per newly reached level lists its unlocks (bigger "NEW KITCHEN" variant); seen ids are saved.
 | Business | Unlock | Stage costs (S1 = buy) | Base $/min per stage |
@@ -300,8 +306,8 @@ L1–9 are unchanged: the first upgrade is affordable after run 1 even after a c
 | Time | Level | What lands |
 |---|---|---|
 | 0–30 s | L1 | first pickups at about 1.5 s, the grill tip, cooked patties, the tower grows |
-| 30–60 s | L1 end | box flies to the kiosk, coins, first 1–2 upgrades bought |
-| 5 min | L4–5 | 4 hazards learned, Bacon recipe, about 10 upgrade levels, Stand S2 (the kiosk grows), Mega Burger, Empire preview |
+| 30–60 s | L1 end | customers take their portions and pay, coins, first 1–2 upgrades bought |
+| 5 min | L4–5 | 4 hazards learned, Bacon recipe, about 10 upgrade levels, Stand S2 (Empire), Mega Burger, Empire preview |
 | 10 min | L9 | dispenser, onion, Food Truck card, Onion Crunch, Lunch Rush next |
 | 30 min | L27 | Diner since about 22 min: new look, ×1.6 prices, chicken, toaster, egg, hands; Fast Food card (≈ 2 runs if saved) |
 | 1 h | L50 | Fast Food and Drive-Thru owned, Diner boss, Premium kitchen, slicer, flambé, wagyu, Premium House bought |

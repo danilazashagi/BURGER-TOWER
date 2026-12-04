@@ -5,10 +5,11 @@
 
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
+import { FEEL } from '../config/feel';
 import type { KitchenId } from '../config/content';
 import { canvasTexture, uploadInstances } from './geo';
 import { Kit } from './kit';
-import { COUNTER_Y, FLOOR_Y, KITCHEN_ART, WALL_X, type KitchenArt, type Placer } from './EnvKitchens';
+import { CONV_M, COUNTER_Y, FLOOR_Y, KITCHEN_ART, WALL_X, type KitchenArt, type Placer } from './EnvKitchens';
 import type { Materials } from './Materials';
 
 const BEHIND = 30;
@@ -215,8 +216,9 @@ export class Environment {
     return [...out];
   }
 
-  /** Lays out the kitchen for a level of length L (track distance). */
-  build(L: number, kitchen: KitchenId = 'classic'): void {
+  /** Lays out the kitchen for a level of length L (track distance). The belt and its conveyor frame end at track
+   *  distance `beltEnd` (the finish pickup counter; must be a conveyor module edge, see Environment.beltEndAfter). */
+  build(L: number, kitchen: KitchenId = 'classic', beltEnd = L + AHEAD): void {
     this.findLights();
     const r = this.runtime(kitchen);
     if (this.cur && this.cur !== r) this.cur.group.visible = false;
@@ -240,21 +242,24 @@ export class Environment {
     const W = BALANCE.track.width;
     const z0 = BEHIND, z1 = -(L + AHEAD);
     const len = z0 - z1, zc = (z0 + z1) / 2;
-    this.belt.position.set(0, 0, zc);
-    this.belt.scale.set(1, 1, len);
-    r.beltTex.repeat.set(1, len / 2.4);
+    const bz1 = Math.max(z1, -beltEnd), blen = z0 - bz1;
+    this.belt.position.set(0, 0, (z0 + bz1) / 2);
+    this.belt.scale.set(1, 1, blen);
+    r.beltTex.repeat.set(1, blen / 2.4);
     void W;
     this.floor.scale.set(WALL_X * 2 + 2, 1, len + 80);
     this.floor.position.z = zc;
     (r.floor.map as THREE.Texture).repeat.set((WALL_X * 2 + 2) / art.floorTile, (len + 80) / art.floorTile);
+    // the counter-top strips end under the finish deck, like the counter modules
+    const tz1 = Math.max(z1, bz1 + FEEL.finish.deckFront - 2), tlen = z0 - tz1;
     for (const t of this.tops) {
       t.visible = !!r.top;
       if (!r.top) continue;
       t.material = r.top;
-      t.scale.set(TOP_X1 - TOP_X0, 1, len);
-      t.position.set(t.userData.side * (TOP_X0 + TOP_X1) / 2, COUNTER_Y + 0.004, zc);
+      t.scale.set(TOP_X1 - TOP_X0, 1, tlen);
+      t.position.set(t.userData.side * (TOP_X0 + TOP_X1) / 2, COUNTER_Y + 0.004, (z0 + tz1) / 2);
     }
-    if (r.top?.map) r.top.map.repeat.set((TOP_X1 - TOP_X0) / art.topTile, len / art.topTile);
+    if (r.top?.map) r.top.map.repeat.set((TOP_X1 - TOP_X0) / art.topTile, tlen / art.topTile);
     for (const w of this.walls) {
       w.scale.set(len + 80, 50, 1);
       w.position.set(w.userData.side * WALL_X, FLOOR_Y + 25, zc);
@@ -265,7 +270,7 @@ export class Environment {
     this.blobs.list.length = 0;
     let seed = 1234567 + Math.round(L * 7);
     const placer: Placer = {
-      z0, z1,
+      z0, z1, zBelt: bz1, zDeck: bz1 + FEEL.finish.deckFront,
       rnd: () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; },
       put: (name, x, y, z, ry = 0, s = 1) => {
         const set = r.sets.get(name);
@@ -302,6 +307,12 @@ export class Environment {
     }
     this.winZ = Infinity;
     this.follow(BEHIND - 10);
+  }
+
+  /** First conveyor module edge at least `d` track units ahead (the belt can end there cleanly). */
+  static beltEndAfter(d: number): number {
+    const e0 = BEHIND + CONV_M / 2; // module edges sit at z = e0 - k * CONV_M
+    return Math.ceil((d + e0) / CONV_M) * CONV_M - e0;
   }
 
   /** Re-lays instances around the camera and scrolls the belt. */

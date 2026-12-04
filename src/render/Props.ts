@@ -1,4 +1,5 @@
-// Visual builders for stations, gates, obstacles, the finish area and the kiosk.
+// Visual builders for stations, gates, obstacles, the finish arch and the procedural Burger Stand kiosk
+// (Empire fallback when empire.glb is missing).
 // Geometries are cached and shared; each entity is a small Group.
 
 import * as THREE from 'three';
@@ -6,7 +7,6 @@ import type { GateEffect, StationType } from '../config/segments';
 import { BALANCE } from '../config/balance';
 import { Assets } from './Assets';
 import { Materials, signTexture } from './Materials';
-import { canvasTexture } from './geo';
 import { PropsCore } from './PropsCore';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -41,7 +41,6 @@ export interface PropHandles {
   ram?: THREE.Object3D;
   stream?: THREE.Mesh;
   panel?: THREE.Mesh;
-  shadow?: THREE.Mesh;
   /** Overhead part that rises to clear tall burgers. */
   lift?: THREE.Object3D;
   posts?: THREE.Mesh[];
@@ -72,27 +71,9 @@ export function applyLift(h: PropHandles, extra: number, retract = 0): void {
 export class Props {
   /** Stations, gates, hazards, dividers and the finish arch (technical-art pass, PropsCore.ts). */
   private core: PropsCore;
-  private boxMat: THREE.MeshStandardMaterial;
-  private boxFront: THREE.MeshStandardMaterial;
 
   constructor(private mats: Materials) {
     this.core = new PropsCore(mats);
-    const kraft = canvasTexture(256, 256, (ctx) => {
-      ctx.fillStyle = '#ffb648'; ctx.fillRect(0, 0, 256, 256);
-      ctx.fillStyle = '#ff8a1f'; ctx.fillRect(0, 200, 256, 56);
-      ctx.fillStyle = '#e4352a'; ctx.fillRect(0, 0, 256, 34);
-    });
-    this.boxMat = new THREE.MeshStandardMaterial({ map: kraft, roughness: 0.7 });
-    const front = canvasTexture(256, 256, (ctx) => {
-      ctx.fillStyle = '#ffb648'; ctx.fillRect(0, 0, 256, 256);
-      ctx.fillStyle = '#e4352a'; ctx.fillRect(0, 0, 256, 34);
-      ctx.fillStyle = '#ff8a1f'; ctx.fillRect(0, 200, 256, 56);
-      ctx.font = '110px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('🍔', 128, 112);
-      ctx.font = '900 30px "Arial Black",sans-serif'; ctx.fillStyle = '#fff';
-      ctx.fillText('BURGER TOWER', 128, 228);
-    });
-    this.boxFront = new THREE.MeshStandardMaterial({ map: front, roughness: 0.7 });
   }
 
   // ---------------------------------------------------------------- stations
@@ -142,78 +123,6 @@ export class Props {
   // ---------------------------------------------------------------- finish
   finishArch(): PropHandles {
     return this.core.finishArch();
-  }
-
-  /** Open-bottom takeaway box that drops over the burger: unit size, origin at the bottom,
-   *  child 'lid' hinged at the back top edge (Game scales it to (bw, bh, bw) and animates lid.rotation.x). */
-  burgerBox(): THREE.Group {
-    if (Assets.box) return this.modelBox(Assets.box);
-    const g = new THREE.Group();
-    const parts: Array<[number, number, number, number, number, number, THREE.Material]> = [
-      [1, 1, 0.06, 0, 0.5, 0.5, this.boxFront],
-      [1, 1, 0.06, 0, 0.5, -0.5, this.boxMat],
-      [0.06, 1, 1, -0.5, 0.5, 0, this.boxMat],
-      [0.06, 1, 1, 0.5, 0.5, 0, this.boxMat],
-    ];
-    for (const [sx, sy, sz, x, y, z, mat] of parts) {
-      const b = box(mat, sx, sy, sz, x, y, z);
-      g.add(b);
-    }
-    const lid = new THREE.Group();
-    lid.position.set(0, 1, -0.5);
-    const lidMesh = box(this.boxMat, 1.04, 0.06, 1.04, 0, 0, 0.52);
-    lid.add(lidMesh);
-    lid.name = 'lid';
-    g.add(lid);
-    return g;
-  }
-
-  /**
-   * Blender box (public/models/box.glb), 9-slice style. Callers scale the group to (width, height, width);
-   * the model is drawn at uniform width scale and rebuilt to the requested height: base band and rim
-   * (with its print) keep their size, only the striped wall stretches, the lid stays a flat lid on a
-   * hinge at the top, and the badge stays round and centred on the wall. Unit-model bands: base 0..0.1,
-   * wall 0.1..0.83, rim 0.83..1 (art/blender/bt/props.py BOX_BASE / BOX_RIM).
-   */
-  private modelBox(template: THREE.Object3D): THREE.Group {
-    const g = new THREE.Group();
-    const inst = template.clone(true);
-    inst.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; }
-    });
-    const wall = inst.getObjectByName('box_body');
-    const rim = inst.getObjectByName('box_rim');
-    const hinge = inst.getObjectByName('lid');
-    const logo = inst.getObjectByName('box_logo') as THREE.Mesh | undefined;
-    if (logo) logo.castShadow = false;
-    g.add(inst);
-    if (!wall || !rim || !hinge) return g; // older box.glb: plain non-uniform scaling
-    const BASE = 0.1, RIM = 0.83, LOGO_Y = 0.56;
-    // node transforms carry the meshopt dequantization (offset/scale): compose with them, don't replace
-    const w0 = { y: wall.position.y, sy: wall.scale.y };
-    const r0 = rim.position.y, h0 = hinge.position.y;
-    const l0 = logo ? { y: logo.position.y, sx: logo.scale.x, sy: logo.scale.y } : null;
-    const layout = () => {
-      const sx = g.scale.x, sy = g.scale.y;
-      if (sx < 1e-5 || sy < 1e-5) return;
-      const k = Math.max(0.4, sy / sx); // height in units of width
-      inst.scale.set(1, sx / sy, 1);
-      const s = (k - BASE - (1 - RIM)) / (RIM - BASE);
-      wall.scale.y = w0.sy * s;
-      wall.position.y = BASE + (w0.y - BASE) * s;
-      rim.position.y = r0 + k - 1;
-      hinge.position.y = h0 + k - 1;
-      if (logo && l0) {
-        const hm = k - BASE - (1 - RIM);
-        const b = Math.min(1, Math.max(0.45, hm / 0.8));
-        logo.scale.set(l0.sx * b, l0.sy * b, logo.scale.z);
-        logo.position.y = BASE + hm * 0.5 + (l0.y - LOGO_Y) * b;
-      }
-    };
-    const update = g.updateMatrixWorld.bind(g);
-    g.updateMatrixWorld = (force?: boolean) => { layout(); update(force); };
-    return g;
   }
 
   /** Burger kiosk that visually grows with progression tier (0..4). */

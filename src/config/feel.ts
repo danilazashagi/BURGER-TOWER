@@ -79,7 +79,7 @@ export const FEEL = {
     plateauExtra: 27,      // D: shown count cap knee + D = 42 (only very thin layers reach it; the ceiling binds first,
                            // at ~33-36 shown for an average mix: 37 -> ~34, -10%)
     easePower: 2,          // ease-out power of the curve after the knee
-    reachAt: 0.82,         // a good run reaches ~max height after this share of its layer growth
+    reachAt: 0.86,         // a good run reaches ~max height after this share of its layer growth
     reachShare: 0.95,      // ...meaning the ceiling is at this share of maxVisualHeight
     minSpan: 10,           // kReach >= knee + this (short runs)
     defaultExpected: 60,   // expected count when no level set one (dev stacks)
@@ -93,12 +93,14 @@ export const FEEL = {
     hysteresis: 1,         // trim/fill only when the shown count is off target by more than this
     protectAge: 0.2,       // never hide a layer younger than this (or one that is flashing / revealing); its landing squash is ~90% done
     recentKeep: 0,         // the layers just under the top zone stay shown too (a layer leaving the top zone lingers)
+    gapMax: 0.3,           // u: open gaps (hidden layers still closing) never add more than this to the drawn top
     slideTime: 0.08,       // critically damped close of the space a hidden layer leaves (≈ 95% after 0.38 s)
-    landHidesMax: 2,       // hides per landing; their total height never exceeds the hide credit
-    hideCreditMax: 0.4,    // credit = height landed since the tower went over budget (> the thickest layer, so any layer can go)
+    landHidesMax: 2,       // hides per landing; never below min(drawn height before it, ceiling)
     settleDelay: 0.6,      // s after the last landing (and no items in flight) before the display converges
     settleInterval: 0.25,  // s between convergence steps (1 hide or reveal, +1 per 8 layers of excess)
-    overSlack: 0.35,       // u over the ceiling at which the convergence step also runs during continuous landings
+    overSlack: 0.35,
+    settleSlack: 0.25,     // u over the ceiling a settle step tolerates (< 1 thick layer a thin landing could not pay back)
+    settleUnder: 0.12,     // u a settle trim may leave the drawn tower under the ceiling (it never trims the count)       // u over the ceiling at which the convergence step also runs during continuous landings
     debrisMaxPerHit: 16,   // debris pieces per loss (evenly picked from the shown removed layers)
     camMaxHeight: 6.12,    // the run camera follows the visual pending height up to this (6.8 -> 6.12 with the ceiling)
     // Run camera above camRiseFrom (blended in over camBlendLayers layers past the knee, so k <= 15 is untouched):
@@ -110,15 +112,15 @@ export const FEEL = {
     camBlendLayers: 10,
   },
   /**
-   * Finish hero shot: a low 3/4 orbit framed on the drawn tower (plate to top bun, Hf = visual height + the
-   * top bun until it lands). The camera distance is solved from the FOV so the subject fills `fill*` of the
-   * frame height (capped by `maxWidthFill` of the frame width); when the box drops the subject blends to the box.
+   * Finish hero shot, phase 1 (crossing the line, the top bun drop): a low 3/4 orbit framed on the drawn tower
+   * (plate to top bun, Hf = visual height + the top bun until it lands). The camera distance is solved from the
+   * FOV so the subject fills `fill*` of the frame height (capped by `maxWidthFill` of the frame width).
    */
   hero: {
     orbitDelay: 0.2,       // s after the finish line before the orbit starts
     orbitTime: 1.2,        // s of the eased orbit swing
     swing: 0.44,           // rad, eased swing (≈ 25°)
-    drift: 0.05,           // rad/s, slow constant drift from orbitDelay on, so the shot never freezes (≈ 31° at the box)
+    drift: 0.05,           // rad/s, slow constant drift from orbitDelay on, so the shot never freezes
     fillLandscape: 0.62,   // subject height / frame height
     fillPortrait: 0.62,
     maxWidthFill: 0.72,    // subject width / frame width (short burgers in portrait are width-limited)
@@ -128,19 +130,70 @@ export const FEEL = {
     pitchTall: 9,          // deg at the 6.12 u plateau: the eye sits below the top bun, a heroic look up the tower
     pitchRefHeight: 6.12,
     lookFrac: 0.52,        // look-at height as a fraction of the subject height (the pitch shifts the frame; ≈ centred)
-    boxFill: 0.54,         // subject height / frame height while the open box is framed (box + lid room)
-    boxBlendTime: 0.35,    // s after the box appears to blend the framing from the tower to the open box
-    boxLidRoom: 2.4,       // framed height above the box for the open lid (it reaches ≈ 2.7 u above the box at landing)
-    boxSilhouette: 1.55,   // the square box seen at the orbit angle (≈ 1.37× its width) plus near-side perspective
-    flightPrepStart: 0.5,  // s after the box appears: while the lid shuts the frame opens up to the flight arc...
-    flightPrepTime: 0.35,
-    flightFrameHeight: 7.4, // ...so the subject is at least this tall (the box arc peaks ≈ 7 u)
-    flightCamTime: 0.95,   // s from the box lift-off for the camera to blend from the hero frame to the kiosk view
-    flightLookRate: 9,     // 1/s look smoothing while the box flies (the eye keeps the slower finish smoothing)
-    boxWidth: 2.5,         // burger box footprint; its height = Hv + plate + boxHeadroom
-    boxHeadroom: 0.5,
+  },
+  /**
+   * Finish = order pickup (visual only; the payout is computed exactly as before and only distributed here).
+   * The belt ends at a pickup counter; the burger hops onto it, splits into wrapped portions that fly to the
+   * customers, who receive, cheer and pay; their coins fly into the HUD counter, then the results open.
+   */
+  finish: {
+    counterGap: 9,         // min track distance from the finish line to the counter (snapped up to a conveyor module end)
+    deckFront: 2.8,        // the pickup deck reaches this far toward the player past the belt end (finish.glb `_deck`): side counters stop under it
+    beltTop: 0.62,         // belt top height in counter space (asset contract): the zone sits at y = -beltTop
+    plateStop: 1.35,       // the burger stops this far before the belt end (plate radius ≈ 1.23)
+    archRise: 110,         // u/s the finish arch rises from the line (hidden above 25 u: gone after ≈ 0.23 s)
+    glideMin: 0.8,         // s: the burger decelerates from run speed to the belt end (2 × distance / speed, clamped)
+    glideMax: 1.1,
+    bunAt: 0.45,           // s after the line: the top bun drops (once nothing else is in flight)
+    hopTime: 0.3,          // s: belt end -> handoff tray on the counter
+    hopArc: 0.7,
+    serveDelay: 0.2,       // s after the hop before the first portion pops off
+    gapSpan: 1.0,          // portion launch interval = clamp(gapSpan / N, gapMin, gapMax)
+    gapMin: 0.15,
+    gapMax: 0.4,
+    popTime: 0.16,         // a section of the drawn tower pops into a wrapped portion...
+    flyTime: 0.3,          // ...that arcs into the customer's hand
+    flyArc: 1.3,
+    anticipation: 2.6,     // squash impulse on the burger when it lands on the pad (before the first portion)
+    tray: [0.85, 0.12, -1.15] as const, // serving tray point (relative to the hand-off): each portion plops here first
+    trayTime: 0.18,        // s hop burger -> tray (with spin)
+    trayArc: 0.6,
+    trayHold: 0.06,        // s on the tray (a little plop) before it flies to the customer's hand
+    plateDelay: 0.3,       // s after the last portion leaves: the empty plate swells and pops away (puff)
+    plateTime: 0.3,
+    receiveTime: 0.28,     // customer beats after the catch: receive -> cheer -> pay (coin at coinAt into pay)
+    cheerTime: 0.5,
+    payTime: 0.42,
+    coinAt: 0.12,
+    coinsPerCustomer: 4,   // HUD coins per paying customer (3D coins: 2)
+    resultsDelay: 0.35,    // s after the last coin leaves a hand before the results open
+    maxTime: 6.5,          // safety: results open by then whatever happens
+    skipGuard: 0.3,        // s after the line before a tap / Space / Enter skips to the results
+    walkSpeed: 1.8,        // u/s customers walk (join the queue, leave); people.glb walk clip = 0.79 u/s → timeScale ≈ 2.3
+    walkClipSpeed: 2.0,    // u/s the placeholder walk clip covers at timeScale 1 (GLB: scene.userData.walkSpeed × figure scale)
+    leaveSpacing: 1.3,     // u a leaving customer keeps behind the one ahead (they leave up the queue in single file)
+    enterStagger: 0.15,    // s between newcomers leaving the entry
+    stepUp: 0.35,          // u a customer steps toward the counter when its portion pops
+    turnRate: 12,          // 1/s heading damping
+    preQueue: 8,           // customers already waiting in the queue when the level starts (no walk-ins needed during the finish)
+    showDistance: 120,     // u: the zone (people, mixers) only updates/draws within this distance
+    /** Customers served N = clamp(min, max, round(base + layers/layersPer + recipeWeight*min(recipes, recipeMax)
+     *  + (burger multiplier >= qualityAt ? qualityBonus : 0))). 10 layers -> 1-2, 50 -> 4-6, 220 -> 8. */
+    serve: { min: 1, max: 8, base: 1, layersPer: 16, recipeWeight: 0.75, recipeMax: 3, qualityAt: 1.2, qualityBonus: 1 },
+    /** Pickup "money shot" (phase 2): low, from the belt side (the customers face the belt), an exact fit over the burger column, (optionally) the
+     *  worker and the front customers (Game.pickupShot); then a small push-in + drift toward the queue while serving. */
+    cam: {
+      blendTime: 0.9,      // s from the bun landing: hero orbit -> money shot (smoothstep)
+      drift: -0.02,        // rad/s slow yaw drift
+      minDistance: 6,
+      headY: 2.5,          // framed head height of the people (≈ 2.4 u figures)
+      push: 0.08,          // distance pushed in while serving...
+      pushFrom: 0.6,       // ...from this long after the landing
+      pushTime: 2.2,
+      landscape: { yaw: -0.12, pitch: 24, fillW: 0.9, fillH: 0.84, frontSlots: 5, worker: false, lookLift: 0, lowBias: 0.6, nearDistance: 7 },
+      portrait: { yaw: -0.2, pitch: 19, fillW: 0.9, fillH: 0.8, frontSlots: 4, worker: false, lookLift: 0, lowBias: 0.7, nearDistance: 8 },
+    },
   },
   tutorialHintTime: 1.6,   // seconds of run time before the first-level hint hides
-  boxFlyMaxHeight: 4,      // the boxed burger flying to the kiosk shrinks to at most this height (tall towers)
   inputGuardMs: 350,       // after results close, pointer input can't start the run for this long (double clicks)
 } as const;

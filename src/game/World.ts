@@ -187,7 +187,7 @@ export class World {
           break;
         }
         case 'spatula': {
-          const k = this.kprops.spatula(s.amp);
+          const k = this.kprops.spatula();
           place(k, s.x, s.d);
           pushHazard({ type: 'spatula', x: s.x, d: s.d, w: KH.spatula.bladeHalf * 2, len: 1.0, props: k, kit: k, amp: s.amp, period: s.period, phase: s.phase, tele: KH.spatula.telegraph });
           break;
@@ -205,7 +205,7 @@ export class World {
           break;
         }
         case 'claw': {
-          const k = this.kprops.claw(s.range);
+          const k = this.kprops.claw();
           place(k, s.x, s.d);
           pushHazard({ type: 'claw', x: s.x, d: s.d, w: KH.claw.ring * 2, len: 1.0, props: k, kit: k, range: s.range, speed: s.speed, phase: s.phase, dir: s.dir });
           break;
@@ -352,10 +352,6 @@ export class World {
       if (h.type === 'press' && h.props.ram) {
         const y = this.pressHeight(h);
         h.props.ram.position.y = y + 0.5;
-        if (h.props.shadow) {
-          const k = 1 - (y - 0.5) / 4;
-          (h.props.shadow.material as THREE.MeshBasicMaterial).opacity = 0.1 + k * 0.45;
-        }
       }
       if (h.type === 'hotplate' && Math.random() < dt * 16) {
         const x = h.x + (Math.random() - 0.5) * h.w;
@@ -429,10 +425,6 @@ export class World {
         P.rod.scale.y = L - 0.5;
         P.rod.position.y = -(L - 0.5) / 2;
         P.blade.position.y = -L;
-        P.shadow.position.x = xo;
-        // telegraph: shadow pulses as the blade comes back toward the centre
-        const near = 1 - Math.abs(xo) / Math.max(0.1, Math.abs(h.amp));
-        (P.shadow as THREE.Mesh).scale.z = 0.5 + near * 0.15;
         break;
       }
       case 'hands': {
@@ -455,8 +447,6 @@ export class World {
           P[`hand${s}`].position.set(tipX, y, 0);
           P[`hand${s}`].rotation.x = wig;
           P[`hand${s}`].rotation.z = st === 2 ? -s * 0.25 : 0;
-          const zm = k.fx[`zone${s}`];
-          if (zm) zm.opacity = st === 2 ? 0.5 : st === 1 ? 0.18 + (Math.sin(t * 30) * 0.5 + 0.5) * 0.25 : 0.1;
         }
         break;
       }
@@ -479,14 +469,12 @@ export class World {
       case 'claw': {
         const xo = this.clawX(h) - h.x;
         P.carriage.position.x = xo;
-        P.ring.position.x = xo;
         const railY = 6.15 + lift;
         const headY = Math.max(1.5, Math.min(railY - 1.0, stackTop + 0.9));
         P.head.position.set(xo, headY, 0);
         P.rod.scale.y = Math.max(0.1, railY - headY);
         P.rod.position.set(xo, (railY + headY) / 2, 0);
         P.fingers.rotation.y += dt * 1.5;
-        if (k.fx.ring) k.fx.ring.opacity = 0.6 + Math.sin(t * 8) * 0.2;
         break;
       }
       case 'laser': {

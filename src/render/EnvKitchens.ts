@@ -134,6 +134,10 @@ function menuBoard(title: string, items: string[], accent: string): SignDef['dra
 // ---------------------------------------------------------------- definitions
 export interface Placer {
   z0: number; z1: number;
+  /** Where the belt ends (finish counter): conveyor modules stop here. */
+  zBelt: number;
+  /** Front edge of the finish pickup deck: the side work counters stop under it (their tops are below the deck). */
+  zDeck: number;
   rnd: () => number;
   put(name: string, x: number, y: number, z: number, ry?: number, s?: number): void;
   /** Soft contact shadow on a surface at height y. */
@@ -398,9 +402,9 @@ const CLASSIC: KitchenArt = {
 
 /** Conveyor modules, counters on both sides and wall modules (shared by every kitchen). */
 function standardLayout(p: Placer, ctr: string[], wall = 'wall'): void {
-  for (let z = p.z0; z > p.z1 - CONV_M; z -= CONV_M) p.put('conv', 0, 0, z);
+  for (let z = p.z0; z - CONV_M / 2 > p.zBelt - 0.01; z -= CONV_M) p.put('conv', 0, 0, z);
   let n = 0;
-  for (let z = p.z0; z > p.z1 - CTR_M; z -= CTR_M, n++) {
+  for (let z = p.z0; z > p.z1 - CTR_M && z + CTR_M / 2 > p.zDeck; z -= CTR_M, n++) {
     p.put(ctr[n % ctr.length], 0, 0, z);
     p.put(ctr[(n + 1) % ctr.length], 0, 0, z, PI);
   }
@@ -1137,7 +1141,7 @@ const FUTURE: KitchenArt = {
     standardLayout(p, ['ctrA', 'ctrB', 'ctrC']);
     // holo panels follow their counter modules (same matrices)
     let n = 0;
-    for (let z = p.z0; z > p.z1 - CTR_M; z -= CTR_M, n++) {
+    for (let z = p.z0; z > p.z1 - CTR_M && z + CTR_M / 2 > p.zDeck; z -= CTR_M, n++) {
       const a = ['ctrA', 'ctrB', 'ctrC'][n % 3], b = ['ctrA', 'ctrB', 'ctrC'][(n + 1) % 3];
       if (a === 'ctrA') p.put('holo:panelA', 0, 0, z); else if (a === 'ctrC') p.put('holo:panelC', 0, 0, z);
       if (b === 'ctrA') p.put('holo:panelA', 0, 0, z, PI); else if (b === 'ctrC') p.put('holo:panelC', 0, 0, z, PI);

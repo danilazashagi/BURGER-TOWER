@@ -1,10 +1,10 @@
-// DOM overlay: HUD, recipe chips, toasts, floating texts, ready menu (Play + next goal), pause,
+// DOM overlay: HUD, toasts, floating texts, ready menu (Play + next goal), pause,
 // results + upgrades, modals (offline claim, unlock popups, level select, settings).
 // The Empire screen DOM lives in EmpireUI. Visual system: style.css; object icons: render/UiIcons.ts
 // (3D renders) + render/Icons.ts (ingredient renders); chrome glyphs: glyphs.ts (SVG).
 
 import './style.css';
-import { RECIPES, type RecipeDef, type RecipeToken } from '../config/recipes';
+import { RECIPES } from '../config/recipes';
 import { FEEL } from '../config/feel';
 import { FALLBACK_VARIANT, variantFor, type ExtVariant, type Kind } from '../config/ingredients';
 import { KITCHENS } from '../config/content';
@@ -18,17 +18,6 @@ import { UI_ICON_FOR, UiIcons } from '../render/UiIcons';
 import { G } from './glyphs';
 
 export type Icons = Record<string, string>;
-
-/** Recipe token -> rendered icon name (the ingredient variant). Missing icons fall back to TOKEN_EMOJI. */
-const TOKEN_ICON: Record<RecipeToken, string> = {
-  cookedPatty: 'pattyCooked', cheese: 'cheese', lettuce: 'lettuce', tomato: 'tomato', bacon: 'bacon', pickle: 'pickle',
-  cookedChicken: 'chickenCooked', cookedWagyu: 'wagyuCooked', cookedPlant: 'plantCooked', swiss: 'swiss', onion: 'onion',
-  egg: 'egg', jalapeno: 'jalapeno', mushroom: 'mushroom', clubBun: 'clubBun', bbq: 'bbq',
-};
-const TOKEN_EMOJI: Record<RecipeToken, string> = {
-  cookedPatty: '🥩', cheese: '🧀', lettuce: '🥬', tomato: '🍅', bacon: '🥓', pickle: '🥒', cookedChicken: '🍗',
-  cookedWagyu: '🥩', cookedPlant: '🌱', swiss: '🧀', onion: '🧅', egg: '🍳', jalapeno: '🌶️', mushroom: '🍄', clubBun: '🍞', bbq: '🍖',
-};
 
 export interface ResultRow {
   label: string;
@@ -148,8 +137,6 @@ export class UI {
   private valueBox: HTMLElement;
   private valueText: HTMLElement;
   private multText: HTMLElement;
-  private recipeBox: HTMLElement;
-  private chips = new Map<string, { root: HTMLElement; cnt: HTMLElement; last: number }>();
   private toasts: HTMLElement;
   private feed: HTMLElement;
   private hint: HTMLElement;
@@ -228,8 +215,6 @@ export class UI {
     this.valueText = this.valueBox.querySelector('.v')!;
     this.multText = this.valueBox.querySelector('.mult')!;
 
-    this.recipeBox = el('div', 'recipes');
-    this.setRecipes(RECIPES.slice(0, 3));
     this.toasts = el('div', 'toasts');
     this.feed = el('div', 'feed');
     this.hint = el('div', 'hint hidden', `<div class="track"><div class="bar"></div><div class="hand">${G.hand}</div></div><div class="txt">Drag to Move</div>`);
@@ -262,8 +247,8 @@ export class UI {
     play.addEventListener('click', (e) => { e.stopPropagation(); this.onPlay?.(); });
     this.readyBar.append(this.readyGoal, play);
 
-    this.root.append(this.vignette, this.shieldFx, top, center, this.valueBox, this.recipeBox, this.toasts, this.feed, this.hint, this.menu, this.readyBar);
-    this.hudEls = [center, this.valueBox, this.recipeBox, pause];
+    this.root.append(this.vignette, this.shieldFx, top, center, this.valueBox, this.toasts, this.feed, this.hint, this.menu, this.readyBar);
+    this.hudEls = [center, this.valueBox, pause];
     for (let i = 0; i < 24; i++) {
       const f = el('div', 'float');
       f.style.opacity = '0';
@@ -427,7 +412,7 @@ export class UI {
   private updateMoney(dt: number): void {
     if (this.pendingMoney > 0) {
       this.pendingAge += dt;
-      if (this.pendingAge > 4) this.pendingMoney = 0; // safety: coins never arrived (tab hidden)
+      if (this.pendingAge > 8) this.pendingMoney = 0; // safety: coins never arrived (tab hidden)
     }
     const goal = this.targetMoney - this.pendingMoney;
     if (this.shownMoney === goal) return;
@@ -462,58 +447,15 @@ export class UI {
       this.multText.classList.toggle('neg', mult < 1);
     }
   }
-  /** Rebuilds the HUD recipe chips (the kitchen's featured recipes, max 4). */
-  setRecipes(list: RecipeDef[]): void {
-    const key = list.map((r) => r.id).join(',');
-    if (key === this.recipeKey) return;
-    this.recipeKey = key;
-    this.recipeList = list;
-    this.recipeBox.innerHTML = '';
-    this.chips.clear();
-    for (const r of list.slice(0, 4)) {
-      const c = el('div', 'chip');
-      c.style.setProperty('--rc', r.color);
-      const imgs = Object.keys(r.needs).map((t) => {
-        const tok = t as RecipeToken;
-        const n = r.needs[tok]!;
-        const src = this.icons[TOKEN_ICON[tok]];
-        const icon = src ? `<img src="${src}" alt="">` : `<span class="emo">${TOKEN_EMOJI[tok]}</span>`;
-        return `<span class="ing">${icon}${n > 1 ? `<small>x${n}</small>` : ''}</span>`;
-      }).join('');
-      c.innerHTML = `${imgs}<span class="cnt num">0</span>`;
-      c.title = r.name;
-      this.recipeBox.append(c);
-      this.chips.set(r.id, { root: c, cnt: c.querySelector('.cnt')!, last: 0 });
-    }
-  }
-  private recipeKey = '';
-  private recipeList: RecipeDef[] = [];
-
-  setRecipeCounts(counts: Record<string, number>): void {
-    for (const [id, c] of this.chips) {
-      const n = counts[id] ?? 0;
-      if (n === c.last) continue;
-      c.cnt.textContent = `${n}`;
-      c.root.classList.toggle('done', n > 0);
-      if (n > c.last && c.last >= 0) {
-        c.root.classList.remove('pop');
-        void c.root.offsetWidth;
-        c.root.classList.add('pop');
-      }
-      c.last = n;
-    }
-  }
   resetRun(): void {
     this.lastValue = -1;
-    for (const c of this.chips.values()) c.last = -1;
-    this.setRecipeCounts({});
     this.toasts.innerHTML = '';
     this.feed.innerHTML = '';
   }
 
   /** Recipe completed: compact card in the bottom feed (above the value pill, never over the road ahead). */
   toast(recipeId: string, title: string, bonus: number): void {
-    const r = this.recipeList.find((x) => x.id === recipeId) ?? RECIPES.find((x) => x.id === recipeId);
+    const r = RECIPES.find((x) => x.id === recipeId);
     const icon = this.icons.burger ? `<img src="${this.icons.burger}" alt="">` : '';
     const t = el('div', 'toast recipe', `${icon}<span>${title}</span><b class="num">+$${fmt(bonus)}</b>`);
     if (r) t.style.setProperty('--rc', r.color);
@@ -569,6 +511,7 @@ export class UI {
   /** Coins burst from a screen point and fly to the money counter one by one, crediting `total`
    *  (which must have been reserved with holdMoney) as they land. */
   flyCoins(fromX: number, fromY: number, count: number, total: number, onCoin: () => void, done: () => void): void {
+    const gen = this.coinGen;
     const target = this.moneyBox.getBoundingClientRect();
     const tx = target.left + 18, ty = target.top + target.height / 2;
     let finished = 0;
@@ -590,6 +533,7 @@ export class UI {
       ], { duration: 820, delay, fill: 'both' });
       anim.onfinish = () => {
         c.remove();
+        if (gen !== this.coinGen) return; // settled (skip): this coin was already credited
         const last = ++finished === count;
         const give = last ? total - credited : Math.floor(total / count);
         credited += give;
@@ -600,6 +544,14 @@ export class UI {
         if (last) done();
       };
     }
+  }
+
+  private coinGen = 0;
+  /** Credits every held amount now (finish skipped): coins still in the air land without crediting again. */
+  settleCoins(): void {
+    this.coinGen++;
+    this.pendingMoney = 0;
+    this.pendingAge = 0;
   }
 
   // ------------------------------------------------------------ panels

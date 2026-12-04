@@ -14,7 +14,9 @@ export type SfxId =
   | 'collect' | 'collect_bun' | 'collect_meat' | 'collect_cheese' | 'collect_veg' | 'collect_bacon' | 'collect_sauce'
   | 'land' | 'sizzle' | 'grill_loop' | 'cheese' | 'sauce' | 'press' | 'slice' | 'mechanism' | 'toaster' | 'fan'
   | 'hit' | 'debris' | 'gate_good' | 'gate_bad' | 'recipe' | 'complete' | 'box' | 'whoosh' | 'coin' | 'cash'
-  | 'upgrade' | 'build' | 'click' | 'open' | 'close' | 'unlock' | 'error' | 'offline_claim';
+  | 'upgrade' | 'build' | 'click' | 'open' | 'close' | 'unlock' | 'error' | 'offline_claim'
+  // finish (order pickup); optional in the manifest: callers fall back with playOr()
+  | 'finish_bun' | 'serve' | 'cheer' | 'pay' | 'coin_burst' | 'serve_done';
 
 interface SfxDef {
   files: string[];
@@ -288,6 +290,15 @@ export class AudioSystem {
   }
 
   // ------------------------------------------------------------ SFX
+
+  /** True once the manifest lists this event (optional events may be missing). */
+  has(id: SfxId): boolean { return this.sfx.has(id); }
+
+  /** Plays `id`, or `fallback` when the manifest has no such event (or isn't loaded yet). */
+  playOr(id: SfxId, fallback: SfxId | null): void {
+    if (this.sfx.has(id)) this.play(id);
+    else if (fallback) this.play(fallback);
+  }
 
   /** Plays a one-shot. `combo` (0..) raises the pitch of collect sounds slightly per combo step. */
   play(id: SfxId, combo = 0): void {

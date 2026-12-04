@@ -368,7 +368,7 @@ class TexBuilder:
             self.regions[name] = (x0 + PAD, top + PAD, img.size[0], img.size[1])
         return int(sky.max())
 
-    def save(self, folder):
+    def save(self, folder, prefix='empire'):
         os.makedirs(folder, exist_ok=True)
         used = self.pack()
         col = np.zeros((SIZE, SIZE, 3), np.uint8)
@@ -389,12 +389,12 @@ class TexBuilder:
             put(name, np.full((64, 64, 3), _rgb(hexc), np.uint8), 0.5, 0.0)
         for name, img, rough, metal in self.items:
             put(name, np.asarray(img, np.uint8), rough, metal)
-        cp = os.path.join(folder, 'empire_color.webp')
-        op = os.path.join(folder, 'empire_orm.webp')
+        cp = os.path.join(folder, f'{prefix}_color.webp')
+        op = os.path.join(folder, f'{prefix}_orm.webp')
         Image.fromarray(col).save(cp, 'WEBP', quality=90, method=6)
         # roughness/metal are flat per region: quarter resolution is plenty
         Image.fromarray(orm).resize((SIZE // 4, SIZE // 4), Image.NEAREST).save(op, 'WEBP', quality=90, method=6)
-        print(f'[empire] atlas used {used}/{SIZE} px rows')
+        print(f'[{prefix}] atlas used {used}/{SIZE} px rows')
         return cp, op
 
     def uv(self, name, inset=1.5):

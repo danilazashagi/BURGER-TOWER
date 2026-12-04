@@ -1,0 +1,35 @@
+{
+ "counter_classic": {
+  "body": 6978,
+  "deck": 5094,
+  "total": 12072
+ },
+ "counter_diner": {
+  "body": 6862,
+  "deck": 4674,
+  "total": 11536
+ },
+ "counter_premium": {
+  "body": 6790,
+  "deck": 5104,
+  "total": 11894
+ },
+ "counter_factory": {
+  "body": 5816,
+  "deck": 5104,
+  "total": 10920
+ },
+ "counter_future": {
+  "body": 5896,
+  "deck": 5426,
+  "total": 11322
+ },
+ "props": {
+  "prop_tray": 542,
+  "prop_portion": 236,
+  "prop_bag": 114,
+  "prop_coin": 400,
+  "prop_cash": 12
+ },
+ "_glb_kb": 587.2
+}

@@ -53,6 +53,7 @@ class Part:
         self.lc = self.bm.loops.layers.float_color.new('Color')
         self.luv = self.bm.loops.layers.uv.new('UVMap')
         self.noao = self.bm.faces.layers.int.new('noao')
+        self.xf = None
 
     # ------------------------------------------------------------------ core
     def add(self, verts, faces, color, cell='matte', mat=0, uv=None, ao=True, bevel=0.0, seg=2, pos=(0, 0, 0),
@@ -68,7 +69,10 @@ class Part:
                 v = Vector((v.x * scale[0], v.y * scale[1], v.z * scale[2]))
             if R is not None:
                 v = R @ v
-            world.append(v + P)
+            v = v + P
+            if self.xf is not None:  # optional outer transform (finish counters scale equipment about a pivot)
+                v = self.xf @ v
+            world.append(v)
         bv = [bm.verts.new(_b(v)) for v in world]
         cuv = TEX.center(cell) if uv is None else None
         made = []

@@ -100,7 +100,7 @@ class FinishTape {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide });
-    const half = 4.05; // pillar to the centre line
+    const half = 4.3; // hinge at the finish pillars (inner face ±4.35) to the centre line
     for (const s of [-1, 1]) {
       // hinged at the pillar (outer end), the free end at the centre
       const m = new THREE.Mesh(new THREE.PlaneGeometry(half, 0.24).translate(-s * half / 2, 0, 0), mat);
@@ -432,7 +432,11 @@ export class World {
       if (h.type === 'knife' && h.props.rotor) h.props.rotor.rotation.y += dt * 9;
       if (h.type === 'press' && h.props.ram) {
         let y = this.pressHeight(h);
-        if (TALL) y = this.tallPressY(h, y, stackTop, playerD, playerX);
+        if (TALL) {
+          y = this.tallPressY(h, y, stackTop, playerD, playerX);
+          // the column retracts upward once passed (liftOf below): the ram rides along so they never separate
+          if (h.props.lift) y += playerD > h.d + 0.6 ? (playerD - h.d - 0.6) * 5 : 0;
+        }
         h.props.ram.position.y = y + 0.5;
         if (TALL && h.props.lift) liftOf(h.props, h.d + 0.6); // telescopic column (open-top model), if it has one
       }
@@ -500,6 +504,12 @@ export class World {
         break;
       case 'doubleGrill':
         if (P.lid) P.lid.position.y = 3.55 - (a > 0 ? Math.sin(Math.min(1, (0.7 - a) / 0.7) * Math.PI) * 0.9 : 0);
+        // TALL open-top model: the clamshell halves (rest -1.2 = open) clap shut over their cabinets while active
+        if (TALL && P.lidL) {
+          const z = -1.2 * (1 - (a > 0 ? Math.sin(Math.min(1, (0.7 - a) / 0.7) * Math.PI) : 0));
+          P.lidL.rotation.z = z;
+          if (P.lidR) P.lidR.rotation.z = z;
+        }
         break;
       case 'slicer':
         if (P.disc) P.disc.rotation.z += dt * (a > 0 ? 40 : 10);
@@ -583,6 +593,8 @@ export class World {
           P[`hand${s}`].rotation.x = wig;
           P[`hand${s}`].rotation.z = st === 2 ? -s * 0.25 : 0;
         }
+        // TALL: the telescopic masts the sleeves ride up on (one mesh, unit height from y 2.2)
+        if (TALL && P.mast) { P.mast.visible = y > 2.3; P.mast.scale.y = Math.max(0.01, y - 2.2); }
         break;
       }
       case 'flambe': {
@@ -595,7 +607,15 @@ export class World {
         P.flames.visible = on > 0.01;
         // TALL: the flame column reaches the drawn top + 0.6 (cap 14) while active
         const fh = TALL ? Math.max(3.6, Math.min(14, this.lift + 0.6)) : 3.6;
-        P.flames.scale.set(1, Math.max(0.01, on * fh * fl), 1);
+        // TALL: the flicker is centred on 1 (classic averages 0.85) so the tip really reaches fh
+        const fy = Math.max(0.01, on * fh * (TALL ? fl / 0.85 : fl));
+        P.flames.scale.set(1, fy, 1);
+        if (TALL) {
+          // children per burner: [outer, core, blue base]. The bright core reaches 0.9 of the column (classic 0.62),
+          // the blue base keeps its classic absolute height instead of stretching with the column
+          const ch = P.flames.children;
+          for (let i = 0; i + 2 < ch.length; i += 3) { ch[i + 1].scale.y = 1.45; ch[i + 2].scale.y = (0.6 * 3.6 * 0.85) / Math.max(3.6 * 0.85, fy); }
+        }
         if (on > 0.5 && playerD > h.d - 45 && playerD < h.d + 10 && Math.random() < dt * 30) {
           const x = h.x + (Math.random() - 0.5) * h.w * 0.8;
           const z = -(h.d + Math.random() * h.len);

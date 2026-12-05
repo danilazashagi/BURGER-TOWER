@@ -106,6 +106,7 @@ const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpV3 = new THREE.Vector3();
 const tmpV4 = new THREE.Vector3();
+const tmpSpout2 = new THREE.Vector3();
 const FOG_NEAR = 55, FOG_FAR = 170;
 const UP_COLORS = ['#ffe066', '#fff3a0', '#ffffff'];
 /** Runs `fn` when the browser is idle (Safari has no requestIdleCallback: short timeout instead). */
@@ -1133,12 +1134,18 @@ export class Game {
     const top = this.stack.topWorld(tmpV);
     const lift = s.props.lift?.position.y ?? 0;
     s.active = 0.7;
-    // TALL: items come out of the hopper handle (open-top models hang it on a side boom); classic: under the arch
-    const hop = TALL ? s.kit?.parts.hopper : undefined;
+    // TALL: items come out of the chute mouth (`spout`; the mega dispenser alternates `spout` / `spout2`), else the
+    // hopper handle (open-top models hang it on a side boom); classic: under the arch
+    const P = TALL ? s.kit?.parts : undefined;
+    const hop = P ? (P.spout ?? P.hopper) : undefined;
+    const hop2 = P && P.spout && P.spout2 ? P.spout2 : undefined;
     if (hop) partWorld(hop, tmpV3);
-    const dropFrom = (i: number, n: number) => (hop
-      ? tmpV2.set(tmpV3.x + (n > 1 ? ((i % 4) / 3 - 0.5) * 0.8 : 0), tmpV3.y, tmpV3.z)
-      : tmpV2.set(s.x + (n > 1 ? ((i % 4) / 3 - 0.5) * Math.min(s.w - 0.6, 2.4) : 0), 3.0 + lift, -(s.d + s.len / 2)));
+    if (hop2) partWorld(hop2, tmpSpout2);
+    const dropFrom = (i: number, n: number) => {
+      if (!hop) return tmpV2.set(s.x + (n > 1 ? ((i % 4) / 3 - 0.5) * Math.min(s.w - 0.6, 2.4) : 0), 3.0 + lift, -(s.d + s.len / 2));
+      const o = hop2 && i % 2 ? tmpSpout2 : tmpV3;
+      return tmpV2.set(o.x, o.y, o.z + (n > 1 ? ((((hop2 ? i >> 1 : i) % 3) / 2) - 0.5) * 0.5 : 0));
+    };
     switch (s.type) {
       case 'dispenser':
       case 'megaDispenser': {
@@ -1838,9 +1845,9 @@ export class Game {
   private snapCamera(): void {
     this.zoomH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
     if (TALL) {
-      const k = this.tallSideK(this.zoomH), K = FEEL.tall.cam;
-      this.camSide = K.side * k;
-      this.camFollow = K.followLo + (K.followHi - K.followLo) * k;
+      const k = this.tallSideK(this.zoomH), K = FEEL.tall.cam, pt = this.camera.aspect < 1;
+      this.camSide = (pt ? K.sidePortrait : K.side) * k;
+      this.camFollow = K.followLo + ((pt ? K.followHiPortrait : K.followHi) - K.followLo) * k;
     }
     this.camTargets(this.camPos, this.camLook);
     this.camera.position.copy(this.camPos);
@@ -1854,9 +1861,9 @@ export class Game {
     const zr = TALL && targetH < this.zoomH && this.zoomH > FEEL.tall.cam.from ? FEEL.tall.cam.zoomFall : C.zoomSmoothing;
     this.zoomH += (targetH - this.zoomH) * (1 - Math.exp(-zr * dt));
     if (TALL) {
-      const K = FEEL.tall.cam, k = this.tallSideK(this.zoomH), ks = 1 - Math.exp(-K.sideRate * dt);
-      this.camSide += (K.side * k - this.camSide) * ks;
-      this.camFollow += (K.followLo + (K.followHi - K.followLo) * k - this.camFollow) * ks;
+      const K = FEEL.tall.cam, k = this.tallSideK(this.zoomH), ks = 1 - Math.exp(-K.sideRate * dt), pt = this.camera.aspect < 1;
+      this.camSide += ((pt ? K.sidePortrait : K.side) * k - this.camSide) * ks;
+      this.camFollow += (K.followLo + ((pt ? K.followHiPortrait : K.followHi) - K.followLo) * k - this.camFollow) * ks;
     }
     this.camTargets(tmpV, tmpV2);
     const finishing = this.state === 'finishing' || this.state === 'results';

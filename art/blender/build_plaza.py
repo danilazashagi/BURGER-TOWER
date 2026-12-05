@@ -53,7 +53,12 @@ def main():
         PM.build_zone(n, ctx, empty, add, rep)
     PM.water(add)
     PM.markers(empty, ctx)
-    root['colliders'] = ctx.colliders
+    # runtime contract: `colliders` = flat list of static AABBs [x0, z0, x1, z1] (walls, pillars, decor, railings);
+    # `gateColliders` = {zone: [AABBs]} for the gate segments that sink when that zone opens.
+    root['colliders'] = ctx.colliders['static']
+    root['gateColliders'] = {k[4:]: v for k, v in ctx.colliders.items() if k.startswith('gate')}
+    root['walkExtra'] = {**{f'bridge_{k}': [b['x0'], b['z0'], b['x1'], b['z1']] for k, b in PL.bridges().items()},
+                         'pier': [PL.PIER['x0'], PL.PIER['z0'], PL.PIER['x1'], PL.PIER['z1']]}
     root['lotTopY'] = PL.LOT_Y
     # runtime props (at the origin)
     props = [PM.pad_prop('prop_pad_big', *PL.PAD_BIG), PM.pad_prop('prop_pad_mini', *PL.PAD_MINI),

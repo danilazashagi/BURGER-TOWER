@@ -303,7 +303,7 @@ def pretzel(p, x, y, z, s=1.0, col='#c9742e', salt=True):
          (-0.7, 0.6, 0.0), (-0.56, 0.86, 0.0), (-0.3, 0.86, 0.03), (-0.08, 0.6, -0.09), (0.1, 0.42, -0.05),
          (0.3, 0.14, 0.0)]
     C = [Vector(c) for c in C]
-    sub = 2 if LO else 3
+    sub = 1 if LO else 2
     pts = []
     for i in range(len(C) - 1):
         p0, p1, p2, p3 = C[max(i - 1, 0)], C[i], C[i + 1], C[min(i + 2, len(C) - 1)]
@@ -317,7 +317,7 @@ def pretzel(p, x, y, z, s=1.0, col='#c9742e', salt=True):
     tube(p, pts, 0.11 * s, col, seg=S(8), cell='gloss')
     if salt and not LO:
         rng = random.Random(5)
-        for q in pts[::3]:
+        for q in pts[::4]:
             p.box(0, 0, 0, 0.04 * s, 0.03 * s, 0.04 * s, WHITE, pos=(q.x + rng.uniform(-0.05, 0.05) * s,
                                                                     q.y + 0.09 * s, q.z + 0.07 * s),
                   R=rot(rng.uniform(0, 90)), ao=False)

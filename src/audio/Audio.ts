@@ -4,19 +4,24 @@
 //
 // Loading: the manifest and all SFX bytes are fetched right after boot (~0.7 MB). Decoding needs an
 // AudioContext, which (iOS) may only be created/resumed inside a user gesture, so SFX are decoded on
-// unlock(). Music is decoded one track at a time; the next track is fetched while the current one
-// plays and decoded just before its crossfade. Decoded music of tracks not playing is dropped.
+// unlock(). Music is a playlist played in order (random first track): each track plays through once
+// (`loop: false`) or loops to ~TRACK_TARGET_SEC (`loop: true`), then crossfades (equal power) into the
+// next. The next track is fetched while the current one plays and decoded just before its crossfade.
+// Decoded music of tracks not playing is dropped.
 //
 // Graph: voice -> sfxBus(user vol) ------------------------------\
 //        track -> trackGain -> musicBus(user vol) -> duckGain ----> master -> limiter -> destination
 
 export type SfxId =
   | 'collect' | 'collect_bun' | 'collect_meat' | 'collect_cheese' | 'collect_veg' | 'collect_bacon' | 'collect_sauce'
-  | 'land' | 'sizzle' | 'grill_loop' | 'cheese' | 'sauce' | 'press' | 'slice' | 'mechanism' | 'toaster' | 'fan'
-  | 'hit' | 'debris' | 'gate_good' | 'gate_bad' | 'recipe' | 'complete' | 'box' | 'whoosh' | 'coin' | 'cash'
+  | 'land' | 'sizzle' | 'grill_loop' | 'cheese' | 'sauce' | 'press' | 'slice' | 'mechanism' | 'toaster'
+  | 'hit' | 'debris' | 'gate_good' | 'gate_bad' | 'recipe' | 'complete' | 'whoosh' | 'coin' | 'cash'
   | 'upgrade' | 'build' | 'click' | 'open' | 'close' | 'unlock' | 'error' | 'offline_claim'
   // finish (order pickup); optional in the manifest: callers fall back with playOr()
-  | 'finish_bun' | 'serve' | 'cheer' | 'pay' | 'coin_burst' | 'serve_done';
+  | 'finish_bun' | 'serve' | 'cheer' | 'pay' | 'coin_burst' | 'serve_done'
+  // town / plaza: pad_coin = one drained coin (pass the tick index as `step` for the rising pitch),
+  // pad_done = stage paid, zone_open = district opens, money_tick = HUD count-up tick
+  | 'pad_coin' | 'pad_done' | 'zone_open' | 'money_tick';
 
 interface SfxDef {
   files: string[];
@@ -33,6 +38,10 @@ interface SfxDef {
   loop?: boolean;
   /** Briefly duck the music under this sound. */
   duckMusic?: boolean;
+  /** Pitch rise per `step` passed to play() (semitones); default: collect events only (0.5 / 0.25). */
+  stepSemitones?: number;
+  /** Cap of that rise (semitones); default COMBO_MAX_SEMITONES. */
+  maxSemitones?: number;
 }
 
 interface TrackDef {
@@ -41,8 +50,9 @@ interface TrackDef {
   title: string;
   author: string;
   volume: number;
+  /** true: loop to ~TRACK_TARGET_SEC before moving on; false: play through once, then crossfade. */
   loop: boolean;
-  /** Musical loop length; the MP3 encoder padding after it is skipped by loopEnd. */
+  /** Musical length (loop length, or the end of the content); MP3 padding after it is skipped. */
   durationSec: number;
 }
 
@@ -92,7 +102,7 @@ const MAX_VOICES = 24;
 const MAX_VOICES_PER_EVENT = 4;
 const COMBO_SEMITONE = 0.5;
 const COMBO_MAX_SEMITONES = 5;
-const CROSSFADE = 2;
+const CROSSFADE = 3;
 /** Target play time per track before moving on (whole loops). */
 const TRACK_TARGET_SEC = 150;
 /** Start decoding the next track this long before its crossfade. */
@@ -102,6 +112,16 @@ const DUCK_HOLD = 0.3;
 const MUSIC_POLL_MS = 500;
 
 const dbToGain = (db: number) => Math.pow(10, db / 20);
+/** Equal-power crossfade curve from `a` to `b` (fade in: sin, fade out: cos). */
+const fadeCurve = (a: number, b: number, fadeIn: boolean): Float32Array => {
+  const n = 32;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = (i / (n - 1)) * Math.PI / 2;
+    out[i] = fadeIn ? b * Math.sin(p) : a * Math.cos(p);
+  }
+  return out;
+};
 /** Perceptual volume curve for the 0..1 user sliders. */
 const curve = (v: number) => { const c = Math.max(0, Math.min(1, v)); return c * c; };
 
@@ -300,8 +320,8 @@ export class AudioSystem {
     else if (fallback) this.play(fallback);
   }
 
-  /** Plays a one-shot. `combo` (0..) raises the pitch of collect sounds slightly per combo step. */
-  play(id: SfxId, combo = 0): void {
+  /** Plays a one-shot. `step` (0..) raises the pitch per step (collect combo, pad coin ticks). */
+  play(id: SfxId, step = 0): void {
     const c = this.ctx;
     if (!c || c.state !== 'running' || this.sfxLevel <= 0) return;
     const s = this.sfx.get(id);
@@ -317,9 +337,10 @@ export class AudioSystem {
     const pj = s.def.pitchJitter ?? 0;
     const gj = s.def.gainJitterDb ?? 0;
     let rate = 1 + (Math.random() * 2 - 1) * pj;
-    if (combo > 0 && id.startsWith('collect')) {
-      const semis = Math.min(COMBO_MAX_SEMITONES, combo * COMBO_SEMITONE) * (id === 'collect' ? 1 : 0.5);
-      rate *= Math.pow(2, semis / 12);
+    if (step > 0) {
+      const per = s.def.stepSemitones ?? (id.startsWith('collect') ? COMBO_SEMITONE * (id === 'collect' ? 1 : 0.5) : 0);
+      const cap = s.def.maxSemitones ?? COMBO_MAX_SEMITONES * (id === 'collect' ? 1 : 0.5);
+      if (per > 0) rate *= Math.pow(2, Math.min(cap, step * per) / 12);
     }
     const vol = s.gains[idx] * (gj ? dbToGain((Math.random() * 2 - 1) * gj) : 1);
     const v = this.allocVoice(id, s.def.maxVoices ?? MAX_VOICES_PER_EVENT, now);
@@ -506,20 +527,22 @@ export class AudioSystem {
     const src = c.createBufferSource();
     src.buffer = buf;
     const loopLen = Math.min(buf.duration, t.def.durationSec > 0 ? t.def.durationSec : buf.duration);
-    src.loop = t.def.loop !== false;
+    src.loop = true;
     src.loopStart = 0;
     src.loopEnd = loopLen;
     const g = c.createGain();
-    g.gain.setValueAtTime(0, now);
-    g.gain.linearRampToValueAtTime(t.def.volume, now + (crossfade ? CROSSFADE : 0.6));
+    if (crossfade) g.gain.setValueCurveAtTime(fadeCurve(0, t.def.volume, true), now, CROSSFADE);
+    else { g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(t.def.volume, now + 0.6); }
     src.connect(g).connect(this.musicBus);
     src.start(now);
-    const loops = Math.max(1, Math.round(TRACK_TARGET_SEC / loopLen));
+    // play-through tracks still loop the buffer as a fallback while a slow network delays the next one
+    const loops = t.def.loop === false ? 1 : Math.max(1, Math.round(TRACK_TARGET_SEC / loopLen));
     this.music = { track: t, src, gain: g, switchAt: now + loops * loopLen - CROSSFADE };
     if (old) {
-      old.gain.gain.cancelScheduledValues(now);
-      old.gain.gain.setValueAtTime(old.gain.gain.value, now);
-      old.gain.gain.linearRampToValueAtTime(0, now + CROSSFADE);
+      const og = old.gain.gain;
+      const from = og.value;
+      og.cancelScheduledValues(now);
+      try { og.setValueCurveAtTime(fadeCurve(from, 0, false), now, CROSSFADE); } catch { og.setValueAtTime(from, now); og.linearRampToValueAtTime(0, now + CROSSFADE); }
       try { old.src.stop(now + CROSSFADE + 0.05); } catch { /* already stopped */ }
       old.src.onended = () => { if (this.fading === old) this.fading = null; this.killMusicVoice(old); };
       this.fading = old;

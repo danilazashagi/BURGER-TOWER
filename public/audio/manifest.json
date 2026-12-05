@@ -1,8 +1,8 @@
 {
   "sfx": {
     "collect": {
-      "files": ["sfx/collect_1.mp3", "sfx/collect_2.mp3", "sfx/collect_3.mp3", "sfx/collect_4.mp3"],
-      "gainsDb": [0.0, 2.5, -0.5, 1.5],
+      "files": ["sfx/collect_1.mp3", "sfx/collect_2.mp3", "sfx/collect_3.mp3", "sfx/collect_4.mp3", "sfx/collect_5.mp3"],
+      "gainsDb": [0.0, 2.5, 3.0, 1.5, 2.0],
       "volume": 0.5,
       "cooldownMs": 40,
       "pitchJitter": 0.04,
@@ -126,12 +126,6 @@
       "volume": 0.45,
       "cooldownMs": 300
     },
-    "fan": {
-      "files": ["sfx/fan_1.mp3"],
-      "gainsDb": [1.5],
-      "volume": 0.3,
-      "cooldownMs": 600
-    },
     "hit": {
       "files": ["sfx/hit_1.mp3", "sfx/hit_2.mp3", "sfx/hit_3.mp3", "sfx/hit_4.mp3"],
       "gainsDb": [1.0, -1.5, -2.5, -1.0],
@@ -177,13 +171,6 @@
       "maxVoices": 1,
       "duckMusic": true
     },
-    "box": {
-      "files": ["sfx/box_1.mp3", "sfx/box_2.mp3"],
-      "gainsDb": [-1.5, 3.5],
-      "volume": 0.6,
-      "cooldownMs": 300,
-      "maxVoices": 2
-    },
     "whoosh": {
       "files": ["sfx/whoosh_1.mp3", "sfx/whoosh_2.mp3"],
       "gainsDb": [-1.0, -1.5],
@@ -193,7 +180,7 @@
     },
     "coin": {
       "files": ["sfx/coin_1.mp3", "sfx/coin_2.mp3", "sfx/coin_3.mp3", "sfx/coin_4.mp3"],
-      "gainsDb": [-3.5, -2.5, -4.5, -2.5],
+      "gainsDb": [-3.5, -2.5, -4.5, -4.0],
       "volume": 0.4,
       "cooldownMs": 45,
       "pitchJitter": 0.04,
@@ -208,16 +195,19 @@
       "maxVoices": 1
     },
     "upgrade": {
-      "files": ["sfx/upgrade_1.mp3", "sfx/upgrade_2.mp3"],
-      "gainsDb": [-4.5, -1.0],
+      "files": ["sfx/upgrade_1.mp3", "sfx/upgrade_2.mp3", "sfx/upgrade_3.mp3"],
+      "gainsDb": [-3.5, -3.5, -1.0],
       "volume": 0.6,
-      "cooldownMs": 100
+      "cooldownMs": 100,
+      "pitchJitter": 0.02,
+      "maxVoices": 2
     },
     "build": {
-      "files": ["sfx/build_1.mp3"],
-      "gainsDb": [-1.0],
+      "files": ["sfx/build_1.mp3", "sfx/build_2.mp3"],
+      "gainsDb": [-3.5, -1.0],
       "volume": 0.75,
-      "cooldownMs": 800,
+      "cooldownMs": 600,
+      "pitchJitter": 0.03,
       "maxVoices": 1,
       "duckMusic": true
     },
@@ -310,44 +300,81 @@
       "cooldownMs": 1000,
       "maxVoices": 1,
       "duckMusic": true
+    },
+    "pad_coin": {
+      "files": ["sfx/pad_coin_1.mp3", "sfx/pad_coin_2.mp3", "sfx/pad_coin_3.mp3", "sfx/pad_coin_4.mp3"],
+      "gainsDb": [1.5, 1.0, 0.0, -1.0],
+      "volume": 0.3,
+      "cooldownMs": 50,
+      "pitchJitter": 0.02,
+      "gainJitterDb": 1.0,
+      "maxVoices": 4,
+      "stepSemitones": 0.25,
+      "maxSemitones": 7
+    },
+    "pad_done": {
+      "files": ["sfx/pad_done_1.mp3", "sfx/pad_done_2.mp3"],
+      "gainsDb": [-3.5, -1.0],
+      "volume": 0.7,
+      "cooldownMs": 500,
+      "pitchJitter": 0.02,
+      "maxVoices": 1,
+      "duckMusic": true
+    },
+    "zone_open": {
+      "files": ["sfx/zone_open_1.mp3", "sfx/zone_open_2.mp3"],
+      "gainsDb": [-0.5, 0.0],
+      "volume": 0.8,
+      "cooldownMs": 1500,
+      "maxVoices": 1,
+      "duckMusic": true
+    },
+    "money_tick": {
+      "files": ["sfx/money_tick_1.mp3", "sfx/money_tick_2.mp3", "sfx/money_tick_3.mp3"],
+      "gainsDb": [2.0, 3.5, 4.5],
+      "volume": 0.18,
+      "cooldownMs": 35,
+      "pitchJitter": 0.03,
+      "gainJitterDb": 1.0,
+      "maxVoices": 2
     }
   },
   "music": [
     {
-      "id": "childhood_flavors",
-      "file": "music/childhood_flavors.mp3",
-      "title": "Childhood Flavors (Ice Cream Truck Theme)",
+      "id": "buy_something",
+      "file": "music/buy_something.mp3",
+      "title": "Buy Something!",
       "author": "Cleyton R. Xavier (CleytonKauffman)",
       "volume": 0.55,
-      "loop": true,
-      "durationSec": 45.7143
+      "loop": false,
+      "durationSec": 87.94
     },
     {
-      "id": "apple_cider",
-      "file": "music/apple_cider.mp3",
-      "title": "Apple Cider (loop)",
-      "author": "Zane Little Music",
+      "id": "loop_town",
+      "file": "music/loop_town.mp3",
+      "title": "Loop Town",
+      "author": "Fupi",
       "volume": 0.55,
-      "loop": true,
-      "durationSec": 86.4
+      "loop": false,
+      "durationSec": 118.077
     },
     {
-      "id": "sideways_city",
-      "file": "music/sideways_city.mp3",
-      "title": "Sideways City (loop)",
-      "author": "Zane Little Music",
+      "id": "sunflower_valley",
+      "file": "music/sunflower_valley.mp3",
+      "title": "Sunflower Valley",
+      "author": "isaiah658",
       "volume": 0.55,
-      "loop": true,
-      "durationSec": 115.2
+      "loop": false,
+      "durationSec": 139.995
     },
     {
-      "id": "flowerbed_fields",
-      "file": "music/flowerbed_fields.mp3",
-      "title": "Flowerbed Fields [Loop]",
-      "author": "Zane Little Music",
+      "id": "candy_day",
+      "file": "music/candy_day.mp3",
+      "title": "candy day",
+      "author": "haruta",
       "volume": 0.55,
-      "loop": true,
-      "durationSec": 105.931
+      "loop": false,
+      "durationSec": 94.2
     }
   ]
 }

@@ -209,7 +209,7 @@ export const FEEL = {
       dist: 11.68, distPerUnit: 0.05,        // horizontal distance behind the plate (portrait x 1.12)
       // shadow length a(H): how far ahead of the plate the sightline over the top meets the belt
       shadowL: 5.7, shadowLPerUnit: 1.48, shadowLMax: 14.6, // desktop; with the 6.5 side offset the hidden strip runs off the belt diagonally: any-lane <= 13 u measured
-      shadowP: 6.39, shadowPPerUnit: 1.03, shadowPMax: 12.6,
+      shadowP: 6.39, shadowPPerUnit: 0.97, shadowPMax: 12.2,
       plateFrac: 0.86,                       // desktop: plate centre on screen (fraction from the top)
       topFracLo: 0.56, topFracHi: 0.5,       // portrait: tower top on screen at H 8 -> 12.5
       side: 6.5, sideFrom: 7, sideSpan: 3,   // desktop lateral 3/4 offset s = side * smoothstep((H - sideFrom) / sideSpan), to +x

@@ -35,6 +35,7 @@ _Updated: 2026-12-04_
   - **Spatula = barrier arm** (Blender model, hinged on one side, slam with impact, never full width).
   - **Blender upgrade of secondary models:** `hazards.glb`, `stations.glb` (stations, gates, arches, dividers), `decor_<kitchen>.glb` ×5 (conveyor, counters, decor). Calls unchanged; procedural fallback kept.
   - **Burger Town** (concept variant B, approved by the user): walkable 3D town replaces the Empire screen; player model `player.glb`, map `town.glb`; buying on pads only, money drains from the balance, partial deposits saved (save v3); districts open free with their kitchen. Spec: GAME_DESIGN "Burger Town".
+- 2026-12-05 **Tall tower experiment** (user request, NOT approved, waits for the user's playtest). Switch: `?tower=tall|classic` or Settings/Pause "Tall tower (experimental)" (saved, reloads; default tall). Classic = the a335960 look. Tall: drawn tower up to 12.5 u (2.24×, shown cap 110), run camera rises with a 3/4 side offset above 6.12 u, open-top stations/gates/finish pillars (side units only, `StationsOpen.ts`), hazards follow the drawn top, finish crane tilt-up + "N LAYERS!" readout + scale shot + tearing tape (finish ≤ 5.3 s). Gameplay identical (sim parity both modes). Spec: GAME_DESIGN "Tall tower experiment [P]".
 - Specs: GAME_DESIGN (content, economy, finish), ARCHITECTURE (code, perf numbers), ART_DIRECTION (art, assets, licenses), AUDIO_LICENSES.
 - `main` holds only the initial commit.
 
@@ -60,6 +61,7 @@ _Updated: 2026-12-04_
 - No publishing without the user's approval. Commit to `prototype` only.
 
 ## Needs the user's decision
+- Tall tower experiment: keep / tune / revert after the playtest. Finish frame draws +8…+15 calls vs classic at L86/L100 (more ingredient variants visible; frame time unchanged, tris within budget). Desktop camera follow 1.4 needs a real-time feel check.
 - Accept the +4% bot payout drift from the press/spatula change, or compensate.
 - Stand stage 2+ now waits for L5 (Old Town opens at L5).
 - **Lead decisions taken during the density pass, to confirm:**
@@ -81,6 +83,7 @@ _Updated: 2026-12-04_
 - Burger Town: `debugTownCheck` 10/10 (pad credit-once, partial deposits, step off / Play / hide mid-drain, tab lock); save v2 → v3 migration lossless; open 5–49 ms after `prepare()`; perf desktop 89/98 calls, 222k/263k tris; portrait 71/81, 161k/185k. Screenshots desktop + mobile (`screenshots/town_desktop.png`, `town_mobile.png`, gitignored).
 - Earlier finish tests (credit-once 22/22, `debugFinishCheck` 30/30) are from before this task and were not re-run.
 - **A full QA pass of this task was postponed by the user.**
+- Tall tower (2026-12-05): build OK, tests 43/43; 220-run sim identical in tall/classic ($762,252, L1–5 ref OK); `debugFinishCheck` 10/50/220 pass both modes at 1280×720 and 375×812; framing probe k = 10–1000 both sizes (tall 220: top 42.5% desktop / 50.5% portrait; belt hidden ≤ 14 u any lane); perf: run calls ≤ classic, finish +8…+15, tris run ≤ 0.48M / finish ≤ 0.41M. Sheets `screenshots/tall_vs_classic_{desktop,mobile}.png`. Not tested: real devices, real-time feel, audio.
 
 ## Not tested yet
 - Full QA regression of this task (postponed by the user): all hazards/stations with the new models in every kitchen, town on many devices.

@@ -7,6 +7,7 @@
 // loaded (lazy, applied on idle screens or while nothing is paying), else procedural placeholders.
 
 import * as THREE from 'three';
+import { SHADOW_LAYER } from './town/ShadowProxy';
 import { BUSINESSES, type BusinessId } from '../config/economy';
 import { PLAZA_LAYOUT, type Rect } from '../config/plazaLayout';
 import { TOWN, ZONES, padFillTime, type ZoneId } from '../config/town';
@@ -21,7 +22,7 @@ import { PadCoins, PadDecals } from './town/PadDecals';
 import { PlazaMap } from './town/PlazaMap';
 import { loadPlayerFile, loadPlazaFile, plazaFileOrder } from './town/PlazaLoad';
 import { Player } from './town/Player';
-import { fitShadow, viewRectRel } from './town/TownView';
+import { fitShadow, fitShadowToView, viewRectRel } from './town/TownView';
 
 const SUN_OFFSET = new THREE.Vector3(16, 34, 14);
 
@@ -52,6 +53,8 @@ export interface TownHost {
   onPlayStop: () => void;
   /** A lazily loaded model arrived while the plaza is closed: prepare() it on the next idle screen. */
   modelsArrived?: () => void;
+  /** UI icon registry: business icons are re-made from their GLB models once those apply. */
+  icons?: { define(name: string, build: (g: THREE.Group) => void): void; warm(names: string[], size?: number): void };
 }
 
 export type PadState = 'locked' | 'max' | 'ready' | 'partial' | 'broke';
@@ -163,6 +166,7 @@ export class TownScene {
     const mobile = matchMedia('(pointer: coarse)').matches;
     this.sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
     this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.camera.layers.enable(SHADOW_LAYER); // shadow-only proxies (walls, stage blocks)
     this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target);
     this.particles = new Particles(this.scene);
@@ -239,7 +243,15 @@ export class TownScene {
       const g = GOT.get(f);
       if (!g || this.applied.has(f)) continue;
       this.applied.add(f);
-      if (this.biz.applyGlb(g.scene).length) changed = true;
+      const ids = this.biz.applyGlb(g.scene);
+      if (ids.length) {
+        changed = true;
+        const ic = this.host.icons;
+        if (ic) {
+          for (const id of ids) ic.define(`biz_${id}`, (grp) => { this.biz.iconInto(id, grp); });
+          ic.warm(ids.map((id) => `biz_${id}`), 128);
+        }
+      }
       if (!force) break; // one file per call in the plaza (spread the merge cost)
     }
     const pl = GOT.get('player.glb');
@@ -641,9 +653,8 @@ export class TownScene {
     if (this.viewDirty) {
       this.viewDirty = false;
       viewRectRel(this.camera, this.focus, this.viewRel);
-      // shadow frustum: the view rect plus a margin for casters just outside it (south-east of the view)
-      const v = this.viewRel;
-      fitShadow(this.sun, SUN_OFFSET, [v[0] - 3, v[1] - 2, v[2] + 4, v[3] + 4], 0, 0, 12);
+      // shadow frustum: exactly the visible volume (view frustum cut to y 0…12) + 2 m in light space
+      fitShadowToView(this.sun, SUN_OFFSET, this.camera, this.focus, 12, 2);
     }
     this.sun.position.set(this.focus.x + SUN_OFFSET.x, SUN_OFFSET.y, this.focus.z + SUN_OFFSET.z);
     this.sun.target.position.set(this.focus.x, 0, this.focus.z);
@@ -688,6 +699,17 @@ export class TownScene {
   debugTeleport(x: number, z: number): void {
     this.grid.nearestFree(x, z, TOWN.player.radius, this.pos);
     this.vx = this.vz = 0;
+    this.placeCamera(true);
+  }
+  /** Dev A/B: `legacy` = source meshes cast again (proxies hidden) and the old rect-based shadow fit. */
+  debugShadowAB(legacy: boolean): void {
+    this.scene.traverse((o) => {
+      if (o.name !== '_shadow_proxy' || !o.userData.sources) return;
+      o.visible = !legacy;
+      for (const m of o.userData.sources as THREE.Mesh[]) m.castShadow = legacy;
+    });
+    if (legacy) { const v = this.viewRel; fitShadow(this.sun, SUN_OFFSET, [v[0] - 3, v[1] - 2, v[2] + 4, v[3] + 4], 0, 0, 12); }
+    else this.viewDirty = true;
     this.placeCamera(true);
   }
   debugInfo(): Record<string, unknown> {

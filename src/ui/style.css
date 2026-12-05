@@ -474,7 +474,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 .town-tag.pad.pad-ready .tt-badge { animation: tagBob 1.4s ease-in-out infinite; }
 .town-tag.pad.pad-broke .tt-plate { background: linear-gradient(#8a8fa3, #6c7186); box-shadow: 0 3px 0 #4d5164, 0 6px 12px rgba(0, 0, 0, 0.2); }
 .town-tag.pad.pad-locked .tt-plate { font-size: 13px; background: rgba(40, 46, 66, 0.84); }
-.town-tag.pad.on .tt-plate { transform: scale(1.08); }
 .town-tag.pad.draining .tt-plate { background: linear-gradient(var(--gold-1), var(--gold-2)); color: #6b3e00; text-shadow: none; box-shadow: 0 3px 0 var(--gold-3), 0 0 16px rgba(255, 200, 60, 0.8); }
 .town-tag.pad.draining .tt-cap { color: #8a5200; }
 .tb-kick { font-size: 15px; font-weight: 1000; letter-spacing: 2px; color: #fff6c8; }

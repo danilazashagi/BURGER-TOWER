@@ -13,7 +13,7 @@ export interface UiIconsOpts {
   food?: { geometries: Partial<Record<string, THREE.BufferGeometry>>; material: THREE.Material };
 }
 
-interface BuildResult {
+export interface BuildResult {
   /** Camera azimuth / elevation in radians (default 3/4 view from the front-right, slightly above). */
   az?: number;
   el?: number;
@@ -727,7 +727,22 @@ export class UiIcons {
   /** While true (gameplay running), idle warm-up waits: every icon render is a GPU readback (sync stall). */
   busy: () => boolean = () => false;
 
-  has(name: string): boolean { return name in BUILDERS; }
+  has(name: string): boolean { return this.extra.has(name) || name in BUILDERS; }
+
+  /** Runtime icons (e.g. built from a loaded GLB) override the procedural builders of the same name. */
+  private extra = new Map<string, Builder>();
+  /** Bumps whenever define() replaces an icon (UI re-renders its cached markup). */
+  version = 0;
+
+  /**
+   * Registers / replaces an icon at runtime. `build` adds meshes to the icon group (shared geometry is fine:
+   * only Kit-made resources are disposed after a render). Drops the cached renders of that name.
+   */
+  define(name: string, build: (g: THREE.Group) => BuildResult | void): void {
+    this.extra.set(name, (g) => build(g));
+    for (const k of [...this.cache.keys()]) if (k.startsWith(`${name}@`)) this.cache.delete(k);
+    this.version++;
+  }
 
   /** True if get(name, size) would be served from the cache (no render). */
   ready(name: string, size = 192): boolean { return this.cache.has(`${name}@${UiIcons.bucket(size)}`); }
@@ -742,7 +757,7 @@ export class UiIcons {
     const hit = this.cache.get(key);
     if (hit !== undefined) return hit;
     let url = '';
-    const b = BUILDERS[name];
+    const b = this.extra.get(name) ?? BUILDERS[name];
     if (b) {
       try { url = this.render(b, size); } catch (e) { console.warn('UiIcons', name, e); }
     }

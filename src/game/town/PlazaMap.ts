@@ -7,6 +7,7 @@
 // flip in tile by tile from the gate during the opening moment. No allocations per frame.
 
 import * as THREE from 'three';
+import { addShadowProxy, type ProxyStats } from './ShadowProxy';
 import { PLAZA_LAYOUT, type LotSpec, type PadSpec, type Rect, type WalkExtra, type WallRun } from '../../config/plazaLayout';
 import { TOWN, ZONES, LOCKED_TINT, type ZoneId } from '../../config/town';
 import type { BusinessId } from '../../config/economy';
@@ -207,6 +208,8 @@ export class PlazaMap {
   source: 'procedural' | 'glb' = 'procedural';
   readonly uniforms = new Map<ZoneId, ZoneUniforms>();
   private zoneMeshes = new Map<ZoneId, THREE.Object3D[]>();
+  /** Dev: wall + decor shadow proxy totals (source vs proxy triangles). */
+  readonly shadowStats: ProxyStats = { srcTris: 0, proxyTris: 0, boxes: 0, keptTris: 0, prismTris: 0, ms: 0 };
   private boardsObj = new Map<ZoneId, THREE.Object3D>();
   private procedural = new THREE.Group();
   private gates: GateBlock[] = [];
@@ -501,6 +504,8 @@ export class PlazaMap {
     };
     for (const z of ZONES) {
       for (const suffix of ['_ground', '_wall', '_decor']) { const o = found(`zone${z.id}${suffix}`); if (o) reveal(o, z.id); }
+      // boxy wall / planter parts cast from plain boxes (same shadow, a fraction of the shadow-pass triangles)
+      for (const suffix of ['_wall', '_decor']) { const o = found(`zone${z.id}${suffix}`); if (o) addShadowProxy(o, () => true, this.shadowStats); }
       const board = found(`zone${z.id}_lockboard`);
       if (board) { this.boardsObj.get(z.id)?.removeFromParent(); this.boardsObj.set(z.id, board); }
       for (let k = 0; ; k++) {

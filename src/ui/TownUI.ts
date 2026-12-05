@@ -10,7 +10,6 @@ import { ZONES, type ZoneId } from '../config/town';
 import type { PadView } from '../game/TownScene';
 import type { StickView } from '../game/town/Controls';
 import type { UiIcons } from '../render/UiIcons';
-import { BUSINESS_EMOJI } from '../meta/Unlocks';
 import { el, fmt } from './UI';
 import { G } from './glyphs';
 
@@ -34,7 +33,8 @@ export interface TownUIOpts {
   onPlay: () => void;
 }
 
-interface Tag { el: HTMLElement; key: string; num: HTMLElement | null; bar: HTMLElement | null; x: number; y: number; shown: number; text: string }
+/** `sl` = eased 0..1 "player on the pad" (plate slides to the pad's front edge and grows); `sc` = applied scale. */
+interface Tag { el: HTMLElement; key: string; num: HTMLElement | null; bar: HTMLElement | null; x: number; y: number; shown: number; text: string; sl: number; sc: number }
 
 export class TownUI {
   private root: HTMLElement;
@@ -82,7 +82,11 @@ export class TownUI {
     const src = this.ui3d.get(name, size);
     return src ? `<img src="${src}" alt="" draggable="false">` : '';
   }
-  private bizImg(id: BusinessId): string { return this.img(`biz_${id}`) || `<span class="emo">${BUSINESS_EMOJI[id] ?? '🏪'}</span>`; }
+  /** The business's 3D icon (GLB-made once its model applies); the generic plaza icon until it is rendered. */
+  private bizImg(id: BusinessId): string {
+    const n = `biz_${id}`;
+    return (this.ui3d.ready(n, 128) ? this.img(n) : '') || this.img('ui_empire');
+  }
 
   get isOpen(): boolean { return this.opts !== null; }
 
@@ -92,6 +96,7 @@ export class TownUI {
     this.root.classList.toggle('touch', opts.touch);
     this.stripKey = '';
     for (const t of this.padTags.values()) { t.key = ''; t.shown = -1; }
+    this.ui3d.warm(BUSINESSES.map((b) => `biz_${b.id}`), 128);
     this.playLv.textContent = `${opts.nextLevel()}`;
     this.fade.classList.remove('in');
     void this.fade.offsetWidth;
@@ -136,10 +141,11 @@ export class TownUI {
     const W = window.innerWidth, H = window.innerHeight;
     const topMin = 92, botMax = H - (o.touch ? 150 : 110);
     const ease = 1 - Math.exp(-dt * 10);
+    const slideK = 1 - Math.exp(-dt * 11);
     for (const p of pads) {
       let t = this.padTags.get(p.id);
       if (!t) {
-        t = { el: el('div', 'town-tag'), key: '', num: null, bar: null, x: -1, y: -1, shown: -1, text: '' };
+        t = { el: el('div', 'town-tag'), key: '', num: null, bar: null, x: -1, y: -1, shown: -1, text: '', sl: p.inside ? 1 : 0, sc: -1 };
         this.tagsBox.append(t.el);
         this.padTags.set(p.id, t);
       }
@@ -147,14 +153,19 @@ export class TownUI {
       const max = p.state === 'max';
       // price plate on the pad centre; the MAX tag over the business roof
       if (max) o.project(p.x, o.plotHeight(p.id) + 0.6, p.z - p.d * 0.5 - (p.big ? 3.2 : 1.6), this.anchor);
-      // the plate sits on the pad's front half; while the player stands on it, it slides to the front edge so the
-      // character stays visible
-      else o.project(p.x, 0.1, p.z + (p.inside ? p.d * 0.5 + 0.55 : p.d * 0.18), this.anchor);
+      // the plate sits on the pad's front half; while the player stands on it, it slides (eased) to the front edge so
+      // the character stays visible, and grows a little
+      else {
+        t.sl += ((p.inside ? 1 : 0) - t.sl) * slideK;
+        if (Math.abs(t.sl - (p.inside ? 1 : 0)) < 0.002) t.sl = p.inside ? 1 : 0;
+        const sl = t.sl * t.sl * (3 - 2 * t.sl);
+        o.project(p.x, 0.1, p.z + p.d * 0.18 + (p.d * 0.32 + 0.55) * sl, this.anchor);
+      }
       const vis = this.anchor.on && this.anchor.x > -120 && this.anchor.x < W + 120 && this.anchor.y > 40 && this.anchor.y < H + 60;
       t.el.classList.toggle('gone', !vis);
       if (!vis) continue;
       const on = p.inside && !p.rearm && p.state !== 'locked';
-      const key = `${p.state}|${i.stage}|${on ? 1 : 0}|${p.draining ? 1 : 0}|${i.deposit > 0 ? 1 : 0}|${p.big ? 1 : 0}`;
+      const key = `${p.state}|${i.stage}|${on ? 1 : 0}|${p.draining ? 1 : 0}|${i.deposit > 0 ? 1 : 0}|${p.big ? 1 : 0}|${this.ui3d.version}|${this.ui3d.ready(`biz_${p.id}`, 128) ? 1 : 0}`;
       if (key !== t.key) {
         t.key = key;
         t.el.className = `town-tag pad pad-${p.state}${p.big ? ' big' : ''}${p.draining ? ' draining' : ''}${on ? ' on' : ''}`;
@@ -182,9 +193,10 @@ export class TownUI {
       }
       if (t.bar && i.nextCost) t.bar.style.setProperty('--p', `${((i.deposit / i.nextCost) * 100).toFixed(1)}%`);
       const x = Math.round(this.anchor.x), y = Math.round(Math.max(topMin, Math.min(botMax, this.anchor.y)));
-      if (x !== t.x || y !== t.y) {
-        t.x = x; t.y = y;
-        t.el.style.transform = max ? `translate(${x}px, ${y}px) translate(-50%, -100%)` : `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      const sc = max ? 1 : Math.round((1 + 0.08 * t.sl) * 200) / 200;
+      if (x !== t.x || y !== t.y || sc !== t.sc) {
+        t.x = x; t.y = y; t.sc = sc;
+        t.el.style.transform = max ? `translate(${x}px, ${y}px) translate(-50%, -100%)` : `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${sc})`;
       }
     }
     // closed zones: one tag at the gate
@@ -195,7 +207,7 @@ export class TownUI {
       if (!s) continue;
       let t = this.lockTags.get(z.id);
       if (!t) {
-        t = { el: el('div', 'town-tag pad-locked district', `${G.lock}<span>${z.name}</span><b class="num">Lv ${z.openLevel}</b>`), key: '', num: null, bar: null, x: -1, y: -1, shown: 0, text: '' };
+        t = { el: el('div', 'town-tag pad-locked district', `${G.lock}<span>${z.name}</span><b class="num">Lv ${z.openLevel}</b>`), key: '', num: null, bar: null, x: -1, y: -1, shown: 0, text: '', sl: 0, sc: 1 };
         t.el.style.setProperty('--acc', z.theme.accent);
         this.tagsBox.append(t.el);
         this.lockTags.set(z.id, t);

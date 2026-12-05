@@ -11,6 +11,7 @@ import type { LotSpec } from '../../config/plazaLayout';
 import { TOWN } from '../../config/town';
 import { merge, paint } from '../../render/geo';
 import { mergeStatic } from './TownView';
+import { addShadowProxy, type ProxyStats } from './ShadowProxy';
 
 type Icon = 'burger' | 'cup' | 'cone' | 'donut' | 'pizza' | 'hotdog' | 'popcorn' | 'cake' | 'pretzel' | 'fries' | 'bowl' | 'taco'
   | 'churro' | 'globe' | 'apple' | 'lemon' | 'waffle' | 'robot' | 'cotton' | 'crown' | 'wheel' | 'bottle' | 'orange';
@@ -391,7 +392,7 @@ export class Businesses {
       v.bobbers = [];
       clone.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; }
-        if (/_spinz?_/.test(o.name)) { o.userData.spinZ = /_spinz_/.test(o.name); v.spinners.push(o); }
+        if (/_spinz?_/.test(o.name)) { o.userData.spinZ = /_spinz_/.test(o.name); o.userData.rot0 = o.rotation.clone(); v.spinners.push(o); }
         else if (/_bob_/.test(o.name)) { o.userData.baseY = o.position.y; v.bobbers.push(o); }
       });
       const keepSet = new Set<THREE.Object3D>([...v.spinners, ...v.bobbers]);
@@ -416,12 +417,49 @@ export class Businesses {
       ghost.renderOrder = 1;
       v.root.add(ghost);
       v.ghost = ghost;
+      // boxy static parts (lot plates, base blocks) cast from plain boxes; spinners / bobbers keep their own shadow
+      const moving = (m: THREE.Object3D) => { for (let o: THREE.Object3D | null = m; o && o !== clone; o = o.parent) if (keepSet.has(o)) return true; return false; };
+      for (const st of stages) addShadowProxy(st, (m) => !moving(m), this.shadowStats);
       v.source = 'glb';
       v.shownStage = -1;
       changed.push(v.id);
     }
     return changed;
   }
+
+  /**
+   * UI icon from the GLB (UiIcons.define): a mini shows its stage-2 product (`<id>_s2_spin_icon`), a big business
+   * its stage-2 model. Meshes share the GLB geometry; materials are cloned once per source material (the icon
+   * scene has other lights, so sharing would re-select programs on the town materials). False = no GLB yet.
+   */
+  iconInto(id: BusinessId, g: THREE.Group): boolean {
+    const v = this.views.find((x) => x.id === id);
+    if (!v || v.source !== 'glb' || !v.stages.length) return false;
+    const st = v.stages[Math.min(1, v.stages.length - 1)];
+    let src: THREE.Object3D = st;
+    if (v.spec.kind === 'mini') st.traverse((o) => { if (src === st && /_spin_/.test(o.name)) src = o; });
+    // spinners back at their file pose, so the icon doesn't depend on the spin phase
+    const now = v.spinners.map((sp) => sp.rotation.clone());
+    for (const sp of v.spinners) if (sp.userData.rot0) sp.rotation.copy(sp.userData.rot0 as THREE.Euler);
+    v.root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(src === st ? v.root.matrixWorld : src.matrixWorld).invert();
+    src.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || (o !== src && !o.visible) || Array.isArray(m.material) || !m.layers.isEnabled(0)) return;
+      let mat = this.iconMats.get(m.material);
+      if (!mat) { mat = m.material.clone(); this.iconMats.set(m.material, mat); }
+      const im = new THREE.Mesh(m.geometry, mat);
+      im.matrixAutoUpdate = false;
+      im.matrix.multiplyMatrices(inv, m.matrixWorld);
+      g.add(im);
+    });
+    v.spinners.forEach((sp, i) => sp.rotation.copy(now[i]));
+    v.root.updateMatrixWorld(true);
+    return g.children.length > 0;
+  }
+  private iconMats = new Map<THREE.Material, THREE.Material>();
+  /** Dev: stage shadow proxy totals. */
+  readonly shadowStats: ProxyStats = { srcTris: 0, proxyTris: 0, boxes: 0, keptTris: 0, prismTris: 0, ms: 0 };
 
   /** Uses plaza.glb `prop_scaffold` (unit cage assumed ≈ 4 × 4.5 × 4). */
   setScaffold(src: THREE.Object3D): void {

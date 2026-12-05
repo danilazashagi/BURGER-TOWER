@@ -467,6 +467,7 @@ export class Game {
       onDrain: () => { if (m().save === this.save) this.ui.setMoney(this.save.data.money, false); },
       onPlayStop: () => this.leaveTown(),
       modelsArrived: () => { if (this.state === 'results' || this.state === 'ready') idle(() => this.prepareTown()); },
+      icons: this.uiIcons,
     });
     this.town.resize(window.innerWidth, window.innerHeight);
     return this.town;
@@ -2259,6 +2260,7 @@ export class Game {
   /** Dev: town steering override (world x/z, magnitude 0..1; null = real input) or a teleport. */
   debugTownMove(x: number | null, z = 0): void { if (this.town) this.town.moveOverride = x === null ? null : { x, z }; }
   debugTownTeleport(x: number, z: number): void { this.town?.debugTeleport(x, z); }
+  debugTownShadowAB(legacy: boolean): void { this.town?.debugShadowAB(legacy); }
   debugTownInfo(): Record<string, unknown> | null { return this.town ? { state: this.state, ...this.town.debugInfo() } : null; }
   /**
    * Dev (screenshots): WRITES THE REAL SAVE. Sets the reached level (1-based), optionally every unlocked business to

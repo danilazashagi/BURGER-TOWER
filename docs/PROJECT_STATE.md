@@ -65,7 +65,7 @@ _Updated: 2026-12-05_
 - Tall tower experiment: keep / tune / revert after the playtest. Finish frame draws +8…+15 calls vs classic at L86/L100 (more ingredient variants visible; frame time unchanged, tris within budget). Desktop camera follow 1.4 needs a real-time feel check.
 - Accept the +4% bot payout drift from the press/spatula change, or compensate.
 - Stand stage 2+ waits for L5 (zone 1 opens at L5).
-- **Burger Plaza perf is over the old town budget in triangles** (draw calls are within it; worst case is every business at max stage, standing between zones 1 and 2): desktop 86 / 98 calls and 332k / 263k tris; portrait 79 / 81 calls and 300k / 185k tris. Half of it is the shadow pass: low walls about 40–50k, business stages 55–77k. Options, all needing approval because they change visuals: no wall shadows, a lower-poly shadow LOD for businesses, or lighter TA models.
+- **Burger Plaza perf, portrait still over the old town budget in triangles** (worst case: every business at max stage, between zones 1 and 2; shadow-only box proxies + the view-fitted shadow frustum applied 2026-12-05 with no visible change): desktop 86 → 70 / 98 calls and 332k → 261k / 263k tris (within budget); portrait 79 → 70 / 81 calls and 300k → 235k / 185k tris. The portrait main pass alone is 140k (business stages at max); the shadow pass is 95k. Further cuts would change visuals (business LOD, lighter TA models, fewer shadow casters on portrait) and need approval.
 - **Lead decisions taken during the density pass, to confirm:**
   - The stability rule "no shrink while collecting": the drawn tower only drops on a real loss; residual dips under one layer (≤ 0.26 u) are allowed.
   - Flyers land in arrival order.
@@ -88,6 +88,7 @@ _Updated: 2026-12-05_
   - Walk probe: closed gates stop the player (zone 2 at z −23.6, zone 3 gate x 31.6, zone 5 gate z −73.6); open zones and bridges pass.
   - `debugCampaign(300)`: all 124 stages bought by run 248 (≈ 4.55 h + walking); longest gap between business buys 9.9 min.
   - Screenshots at 1280×720 and 375×812 (zone 1 start, mid-payment, build, zone opening, late game) in the lead's scratchpad `empire2/prog2/`.
+  - Shadow proxies + shadow fit: pixel A/B against the old casters and the old fit (`__game.debugTownShadowAB`), 5 spots × 2 sizes: mean difference 0.06–0.59 / 255, only shadow-edge texels (the new fit has slightly denser texels). Build, tests 44/44 and `debugTownCheck` 13/13 re-run; mid-payment and late shots re-taken with the GLB icons and the sliding plate.
 - Earlier finish tests (credit-once 22/22, `debugFinishCheck` 30/30) are from before this task and were not re-run.
 - **A full QA pass of this task was postponed by the user.**
 - Tall tower (2026-12-05): build OK, tests 43/43; 220-run sim identical in tall/classic ($762,252, L1–5 ref OK); `debugFinishCheck` 10/50/220 pass both modes at 1280×720 and 375×812; framing probe k = 10–1000 both sizes (tall 220: top 42.5% desktop / 50.5% portrait; belt hidden ≤ 14 u any lane); perf: run calls ≤ classic, finish +8…+15, tris run ≤ 0.48M / finish ≤ 0.41M. Sheets `screenshots/tall_vs_classic_{desktop,mobile}.png`. Not tested: real devices, real-time feel, audio.
@@ -105,7 +106,7 @@ _Updated: 2026-12-05_
 ## Known issues / tech debt
 - Decor GLB is not used on the first level of a session if it is in a non-Classic kitchen (loads lazily; the next build swaps it).
 - Plaza: passive income credited while standing on a pad is not drained until you step off and back. `?procedural` disables the plaza GLBs and the station GLB. BBQ barrel end reads dark.
-- Plaza: the pad price plate jumps (no slide) to the pad's front edge when the player steps on it. Only 7 of the 36 businesses have a 3D UI icon; the rest show emoji badges.
+- Plaza business icons are rendered from the GLBs in idle slices after the models apply; until an icon is ready the badge shows the generic plaza icon. On a phone this is ≈ 36 small offscreen renders right after the models arrive (normally during the results screen).
 - The 3D pay coins can still briefly cross a neighbour in the queue. The desktop serve frame shows a lot of back wall above the queue (acceptable).
 - At 812×375 the "NEW KITCHEN" popup's button is cut off when many unlocks are listed.
 - Some station signs and tips still use emoji. HUD pills look small at 1920×1080. 

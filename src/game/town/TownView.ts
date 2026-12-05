@@ -50,6 +50,36 @@ export function fitShadow(sun: THREE.DirectionalLight, lightOffset: THREE.Vector
   sc.updateProjectionMatrix();
 }
 
+/**
+ * Fits the shadow camera to what the camera can actually see: the view frustum cut to the slab y 0…`height`
+ * (each corner ray where it crosses y = height and the ground; rays are clamped to `far`), plus `pad` metres in
+ * light space for PCF taps and casters at the window edge. Casters between the sun and that volume share its
+ * light-space x / y, and `near` reaches 20 m further toward the sun. Relative to the focus (the pose is fixed).
+ */
+export function fitShadowToView(sun: THREE.DirectionalLight, lightOffset: THREE.Vector3, camera: THREE.PerspectiveCamera, focus: THREE.Vector3, height: number, pad: number, far = 80): void {
+  camera.updateMatrixWorld();
+  tmpM.lookAt(lightOffset, tmpV2.set(0, 0, 0), THREE.Object3D.DEFAULT_UP).setPosition(lightOffset).invert();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, zMin = Infinity, zMax = -Infinity;
+  const cy = camera.position.y;
+  for (const [cx, cz] of CORNERS) {
+    tmpV.set(cx, cz, 0.5).unproject(camera).sub(camera.position).normalize();
+    for (const h of [0, height]) {
+      // ray parameter where it crosses y = h (above the camera or never: clamp to far)
+      const t = tmpV.y < -0.02 && cy > h ? Math.min(far, (h - cy) / tmpV.y) : far;
+      tmpV2.set(camera.position.x + tmpV.x * t - focus.x, cy + tmpV.y * t, camera.position.z + tmpV.z * t - focus.z).applyMatrix4(tmpM);
+      x0 = Math.min(x0, tmpV2.x); x1 = Math.max(x1, tmpV2.x);
+      y0 = Math.min(y0, tmpV2.y); y1 = Math.max(y1, tmpV2.y);
+      zMin = Math.min(zMin, tmpV2.z); zMax = Math.max(zMax, tmpV2.z);
+    }
+  }
+  const s = (v: number, up: boolean): number => (up ? Math.ceil(v / 2) : Math.floor(v / 2)) * 2;
+  const sc = sun.shadow.camera;
+  sc.left = s(x0 - pad, false); sc.right = s(x1 + pad, true); sc.bottom = s(y0 - pad, false); sc.top = s(y1 + pad, true);
+  sc.near = Math.max(0.5, -zMax - 20);
+  sc.far = -zMin + 4;
+  sc.updateProjectionMatrix();
+}
+
 interface CullSet { ims: THREE.InstancedMesh[]; mats: Float32Array[]; xs: Float32Array; zs: Float32Array; r: Float32Array }
 
 /**

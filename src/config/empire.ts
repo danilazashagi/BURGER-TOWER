@@ -93,7 +93,7 @@ export const BUSINESSES: Readonly<Record<BizId, BizDef>> = {
       // Auto Grill: 2 then 3 burgers/min into the warehouse (runs: ~25 per ~67 s run + empire cycle ≈ 22/min, ~7x more).
       { key: 'autoProd', name: 'Auto Grill', unit: 's', base: 0, pad: 2, requires: { worker: 1 }, levels: [{ cost: 400, value: 30 }, { cost: 1000, value: 20 }] },
       // Worker: 3 boxes per trip (~4.7 s round trip ≈ 0.64/s ≈ the 1.5 s sale rate); 6 removes any shortfall.
-      { key: 'worker', name: 'Hire Worker', unit: 'boxes', base: 0, pad: 2, requires: { showcase: 1 }, showAfter: { totalEarned: 400 }, levels: [{ cost: 200, value: 3 }, { cost: 600, value: 6 }] },
+      { key: 'worker', name: 'Hire Worker', unit: 'boxes', base: 0, pad: 2, requires: { showcase: 1 }, showAfter: { totalEarned: 400 }, levels: [{ cost: 200, value: 4 }, { cost: 600, value: 8 }] },
     ],
   },
   fries: {
@@ -105,7 +105,7 @@ export const BUSINESSES: Readonly<Record<BizId, BizDef>> = {
       { key: 'autoProd', name: 'Fryer', unit: 's', base: 10, pad: 0, levels: [{ cost: 800, value: 6 }] },
       { key: 'saleSpeed', name: 'Faster Service', unit: 's', base: 2.0, pad: 1, requires: { price: 1 }, levels: [{ cost: 1200, value: 1.5 }] },
       { key: 'price', name: 'Crispier Fries', unit: '$', base: 20, pad: 1, levels: [{ cost: 1000, value: 30 }] },
-      { key: 'worker', name: 'Hire Worker', unit: 'boxes', base: 0, pad: 2, levels: [{ cost: 1000, value: 4 }] },
+      { key: 'worker', name: 'Hire Worker', unit: 'boxes', base: 0, pad: 2, levels: [{ cost: 1000, value: 5 }] },
     ],
   },
   lemonade: {
@@ -158,7 +158,7 @@ export const EMPIRE_FEEL = {
   /** Dwell in a zone before transfers start (s). */
   transferDwell: 0.15,
   /** Worker walking speed (m/s). */
-  workerSpeed: 3.2,
+  workerSpeed: 2.2, // lead: 3.2 played the walk clip at ~5.9x; slower + more boxes per trip keeps the throughput
   /** Customer walking speed (m/s): a natural pace (people.glb walk clip ≈ 3× at the empire scale). Customers walk
    *  in through their business's own wall gap (8-12 m) and wait at the counter even before it is stocked. */
   customerSpeed: 1.6,

@@ -29,6 +29,7 @@ import { warmGpu } from '../render/geo';
 import { Particles, col } from '../render/Particles';
 import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
+import { setSignFood } from '../render/SignIcons';
 import { loadEmpireAssets, loadFinishAssets } from '../render/Assets';
 import { FinishProps } from '../render/FinishProps';
 import { UI, fmt, type ResultRow, type VolumeSetting } from '../ui/UI';
@@ -320,6 +321,7 @@ export class Game {
   /** Builds icons/UI (needs a live renderer) and loads the saved level. */
   start(): void {
     const icons = renderIcons(this.renderer, this.ing);
+    setSignFood(icons); // station / gate signs draw our food icons (render/SignIcons.ts)
     this.uiIcons = new UiIcons(this.renderer, {
       environment: this.scene.environment,
       food: { geometries: this.ing.geometries as Partial<Record<string, THREE.BufferGeometry>>, material: this.ing.matMatte },

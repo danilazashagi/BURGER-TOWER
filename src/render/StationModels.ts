@@ -12,7 +12,8 @@ import { BALANCE } from '../config/balance';
 import type { StationType } from '../config/segments';
 import { T } from './kit';
 import type { PropHandles } from './Props';
-import { shade, signMesh, signTex } from './propKit';
+import { iconSignTex, shade, signMesh } from './propKit';
+import { stationSign, gateSign, kindPic } from './SignIcons';
 import { TALL } from '../config/towerMode';
 import { openFinishArch, openGate, openStation } from './StationsOpen';
 
@@ -273,10 +274,10 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
       }
       const H = dbl ? 4.6 : 4.3;
       const top = arch(out, g, w, z, dbl
-        ? { color: '#ff9800', h: H, key: 'dgrill', light: '#ffc070', sign: signTex('x2 GRILL', '🔥', '#f08400', { sub: '+1 PATTY EACH' }), top: (a) => hood(a, w, H, z, '#8a4a00') }
+        ? { color: '#ff9800', h: H, key: 'dgrill', light: '#ffc070', sign: iconSignTex(stationSign('doubleGrill')), top: (a) => hood(a, w, H, z, '#8a4a00') }
         : {
           color: hot ? '#e8231a' : '#ff8a1f', h: H, light: hot ? '#ff9a6a' : '#ffc070', key: hot ? 'hot' : 'grill',
-          sign: hot ? signTex('HOT GRILL!', '🔥', '#e8231a', { sub: 'COOKS & BURNS' }) : signTex('GRILL', '🔥', '#ff8a1f'),
+          sign: hot ? iconSignTex(stationSign('hotgrill')) : iconSignTex(stationSign('grill')),
           top: (a) => hood(a, w, H, z, hot ? '#8a1410' : '#9a4a08'),
         });
       if (dbl) {
@@ -297,7 +298,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
       const H = 4.2;
       const k = Math.min(3.6, Math.max(2.2, w * 0.8)) / 2.64;
       arch(out, g, w, z, {
-        color: '#f6b40e', h: H, light: '#ffd08a', key: 'cheese', sign: signTex('CHEESE', '🧀', '#f2a900'),
+        color: '#f6b40e', h: H, light: '#ffd08a', key: 'cheese', sign: iconSignTex(stationSign('cheese')),
         top: (a) => {
           a.add('melter', T(0, H - 0.5, z), { sx: (w + 0.3) / 2 });
           const n = Math.max(2, Math.round(w / 1.2));
@@ -314,7 +315,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
     case 'sauce': {
       const H = 4.2;
       const top = arch(out, g, w, z, { color: '#e03222', h: H, light: null, key: 'sauce', board: false, top: (a) => { a.add('ketchup_bottle', T(0, H - 1.0, z)); } });
-      const sg = signMesh(signTex('KETCHUP', '🍅', '#e03222', { sub: '+12% VALUE' }), 2.3, 1.15);
+      const sg = signMesh(iconSignTex(stationSign('sauce')), 2.3, 1.15);
       sg.position.set(0, H + 1.55, z + 0.97);
       top.add(sg);
       const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 1, 10).translate(0, -0.5, 0), mats.sauce ?? new THREE.MeshStandardMaterial({ color: '#d9261a', roughness: 0.2 }));
@@ -327,12 +328,11 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
     case 'dispenser':
     case 'megaDispenser': {
       const mega = type === 'megaDispenser';
-      const icon = KIND_EMOJI[opt.kind ?? 'patty'] ?? '🍔';
       const col = mega ? '#1f6fe0' : '#22a447';
       const H = 4.6;
       const top = arch(out, g, w, z, {
         color: col, h: H, key: type, light: '#eafff0', sleeve: mega ? '#24262b' : '#3a404b',
-        sign: signTex(`x${opt.n ?? 4}`, icon, mega ? '#1f6fe0' : '#1fa34a', { sub: mega ? 'MEGA DROP' : 'FREE FOOD' }),
+        sign: iconSignTex(stationSign(mega ? 'megaDispenser' : 'dispenser', opt.kind, opt.n ?? 4)),
       });
       const hopper = new THREE.Group();
       hopper.position.set(0, H - 0.85, z);
@@ -351,7 +351,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
           if (mega) a.add('stripe_panel', T(s * bw * 0.32, 0.62, 0.81, 0, 0, 0, bw * 0.2, 0.62, 1));
         }
       }));
-      const badge = signMesh(signTex('', icon, '#ffffff', { w: 256, h: 256 }), 0.56, 0.56);
+      const badge = signMesh(iconSignTex({ bg: '#ffffff', style: 'station', pics: [{ ref: kindPic(opt.kind), x: 0, y: 0, s: 1.15 }] }, 256, 256), 0.56, 0.56);
       badge.position.set(0, 0.36, 0.86);
       hopper.add(badge);
       top.add(hopper);
@@ -365,7 +365,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
         for (let i = 0; i < 6; i++) a.add('toaster_coil', T(0, 0.07, -0.4 - i * (len - 0.8) / 5, 0, 0, 0, w - 0.6, 1, 1), { glow: '#ff4a12' });
       }), false);
       arch(out, g, w, z, {
-        color: '#e21e3c', trim: '#eef2f6', h: H, key: 'toast', light: '#ff7a3a', sleeve: '#dfe6ee', sign: signTex('TOASTER', '🍞', '#e21e3c', { sub: '+15% BUNS' }),
+        color: '#e21e3c', trim: '#eef2f6', h: H, key: 'toast', light: '#ff7a3a', sleeve: '#dfe6ee', sign: iconSignTex(stationSign('toaster')),
         top: (a) => {
           a.add('toaster_tunnel', T(0, H - 1.0, z), { sx: (w + 0.4) / 2, sz: (len + 0.3) / 2 });
           for (let i = 0; i < 6; i++) a.add('toaster_coil', T(0, H - 1.1, z + len / 2 - 0.3 - i * (len - 0.6) / 5, 0, 0, 0, w - 0.3, 1, 1), { glow: '#ff5a1a' });
@@ -378,7 +378,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
     case 'slicer': {
       const H = 4.6;
       const top = arch(out, g, w, z, {
-        color: '#22a447', h: H, key: 'slicer', light: '#d8ffd8', sign: signTex('SLICER', '🥬', '#1f9a44', { sub: 'VEGGIES x2' }),
+        color: '#22a447', h: H, key: 'slicer', light: '#d8ffd8', sign: iconSignTex(stationSign('slicer')),
         top: (a) => {
           a.add('slicer_box', T(0, H - 1.1, z), { sx: (w + 0.3) / 2, sz: len * 0.4 });
           a.add('slicer_port', T(0, H - 0.35, z + len * 0.4));
@@ -396,7 +396,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
       const H = 4.4;
       arch(out, g, w, z, {
         color: '#00acc1', trim: '#eef3fb', h: H, key: 'kit', light: '#9ffcff', sleeve: '#eef3fb',
-        sign: signTex('RECIPE KIT', '🍔', '#00a5c4', { sub: 'PRINT A RECIPE' }),
+        sign: iconSignTex(stationSign('recipeDispenser')),
         base: (a) => {
           a.add('printer_pad', T(0, 0, z));
           for (const s of [-1, 1]) a.add('printer_led', T(s * (w / 2 + 0.24), 0.3, z + 0.32));
@@ -421,7 +421,7 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
 
 // ---------------------------------------------------------------- gates
 /** GLB gate frame (good: green enamel posts; bad: red/black striped posts) or null. Panel + sign as before. */
-export function glbGate(info: { good: boolean; label: string; icon: string }, w: number, panelMat: THREE.Material): PropHandles | null {
+export function glbGate(info: { good: boolean; label: string; icon: string; id?: string }, w: number, panelMat: THREE.Material): PropHandles | null {
   if (!StationModels.ready) return null;
   if (TALL) return openGate(info, w, panelMat);
   const g = new THREE.Group();
@@ -452,7 +452,7 @@ export function glbGate(info: { good: boolean; label: string; icon: string }, w:
     a.add('rod', T(0, h + 0.33, 0.29, 0, 0, 0, w - 0.2, 0.05, 0.05));
     for (let x = -w / 2 + 0.35; x < w / 2 - 0.2; x += 0.42) a.add('bulb_socket', T(x, h + 0.16, 0.28), { glow: bulb });
   }));
-  const tex = signTex(info.label, info.icon, good ? '#1fb847' : '#e5322b', { style: good ? 'gate' : 'warn' });
+  const tex = iconSignTex(gateSign(info.id ?? '', info.label, good));
   const sw = Math.min(w * 0.86, 3.4), sh = sw * 0.5;
   const s = signMesh(tex, sw, sh);
   s.position.set(0, h - sh / 2 - 0.12, 0.08);

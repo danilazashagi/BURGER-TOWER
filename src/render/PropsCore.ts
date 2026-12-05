@@ -10,7 +10,8 @@ import { F, T, type Kit, roundRect } from './kit';
 import { canvasTexture } from './geo';
 import type { Materials } from './Materials';
 import type { PropHandles } from './Props';
-import { SIGN_FONT, addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
+import { SIGN_FONT, addKit, arch, kitGeo, signMesh, signTex, warnPost, iconSignTex } from './propKit';
+import { stationSign, gateSign } from './SignIcons';
 import { glbDivider, glbFinishArch, glbGate, glbStation } from './StationModels';
 import { HZ, hzAdd } from './HazardModels';
 import { TALL } from '../config/towerMode';
@@ -123,12 +124,12 @@ export class PropsCore {
       g.add(plane);
       arch(out, g, m, w, z, {
         color: hot ? '#e8231a' : '#ff8a1f', h: 4.3, light: hot ? '#ff9a6a' : '#ffc070', key: hot ? 'hot' : 'grill',
-        sign: hot ? signTex('HOT GRILL!', '🔥', '#e8231a', { sub: 'COOKS & BURNS' }) : signTex('GRILL', '🔥', '#ff8a1f'),
+        sign: hot ? iconSignTex(stationSign('hotgrill')) : iconSignTex(stationSign('grill')),
         top: (k) => hood(k, w, z, 4.3, hot ? '#b8160f' : '#d96a0c'),
       }, len);
     } else if (type === 'cheese') {
       const top = arch(out, g, m, w, z, {
-        color: '#f6b40e', h: 4.2, light: '#ffd08a', key: 'cheese', sign: signTex('CHEESE', '🧀', '#f2a900'),
+        color: '#f6b40e', h: 4.2, light: '#ffd08a', key: 'cheese', sign: iconSignTex(stationSign('cheese')),
         top: (k) => cheeseMelter(k, w, z, 4.2),
       }, len);
       void top;
@@ -138,7 +139,7 @@ export class PropsCore {
         color: '#e03222', h: H, light: null, key: 'sauce', board: false,
         top: (k) => ketchupBottle(k, z, H),
       }, len);
-      const sg = signMesh(signTex('KETCHUP', '🍅', '#e03222', { sub: '+12% VALUE' }), 2.3, 1.15);
+      const sg = signMesh(iconSignTex(stationSign('sauce')), 2.3, 1.15);
       sg.position.set(0, H + 1.55, z + 0.97);
       top.add(sg);
       const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 1, 10).translate(0, -0.5, 0), this.sauceMat);
@@ -168,7 +169,7 @@ export class PropsCore {
     return this.tallFields[good ? 0 : 1];
   }
 
-  gate(info: { good: boolean; label: string; icon: string }, w: number): PropHandles {
+  gate(info: { good: boolean; label: string; icon: string; id?: string }, w: number): PropHandles {
     const glb = glbGate(info, w, TALL ? this.tallField(info.good) : info.good ? this.gateGood : this.gateBad); // stations.glb
     if (glb) return glb;
     const g = new THREE.Group();
@@ -204,7 +205,7 @@ export class PropsCore {
       for (let x = -w / 2 + 0.35; x < w / 2 - 0.2; x += 0.42) k.sphere(0.07, x, h + 0.16, 0.29, { c: good ? '#eaffd0' : '#ffe0a0', glow: true }, 1, 1, 1, 6, 4);
     });
     addKit(lift, this.mats, top);
-    const tex = signTex(info.label, info.icon, good ? '#1fb847' : '#e5322b', { style: good ? 'gate' : 'warn' });
+    const tex = iconSignTex(gateSign(info.id ?? '', info.label, good));
     const sw = Math.min(w * 0.86, 3.4), sh = sw * 0.5;
     const s = signMesh(tex, sw, sh);
     s.position.set(0, h - sh / 2 - 0.12, 0.08);

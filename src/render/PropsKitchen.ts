@@ -10,7 +10,8 @@ import { F, type Kit } from './kit';
 import { canvasTexture } from './geo';
 import type { Materials } from './Materials';
 import type { PropHandles } from './Props';
-import { addKit, arch, kitGeo, signMesh, signTex, warnPost } from './propKit';
+import { addKit, arch, kitGeo, signMesh, signTex, warnPost, iconSignTex } from './propKit';
+import { stationSign, kindPic } from './SignIcons';
 import { glbStation } from './StationModels';
 import { HZ, HazardModels, LASER_SIGN_DY, hzAdd, hzClawGantry, hzUnit } from './HazardModels';
 import { TALL } from '../config/towerMode';
@@ -113,12 +114,11 @@ export class PropsKitchen {
       case 'dispenser':
       case 'megaDispenser': {
         const mega = type === 'megaDispenser';
-        const icon = KIND_EMOJI[opt.kind ?? 'patty'] ?? '🍔';
         const col = mega ? '#1f6fe0' : '#22a447';
         const H = 4.6;
         const top = arch(out, g, m, w, z, {
           color: col, h: H, key: type, light: '#eafff0', sleeve: mega ? '#24262b' : '#3a404b',
-          sign: signTex(`x${opt.n ?? 4}`, icon, mega ? '#1f6fe0' : '#1fa34a', { sub: mega ? 'MEGA DROP' : 'FREE FOOD' }),
+          sign: iconSignTex(stationSign(mega ? 'megaDispenser' : 'dispenser', opt.kind, opt.n ?? 4)),
         }, len);
         const hopper = new THREE.Group();
         hopper.position.set(0, H - 0.85, z);
@@ -138,7 +138,7 @@ export class PropsKitchen {
           }
           for (const s of [-1, 1]) k.sphere(0.09, s * (bw / 2 - 0.25), 0.55, 0.65, { c: '#43ff7a', glow: true }, 1, 1, 1, 6, 4);
         }));
-        const badge = signMesh(signTex('', icon, '#ffffff', { w: 256, h: 256 }), 0.92, 0.92);
+        const badge = signMesh(iconSignTex({ bg: '#ffffff', style: 'station', pics: [{ ref: kindPic(opt.kind), x: 0, y: 0, s: 1.15 }] }, 256, 256), 0.92, 0.92);
         badge.position.set(0, -0.33, 0.83);
         hopper.add(badge);
         top.add(hopper);
@@ -149,7 +149,7 @@ export class PropsKitchen {
         const H = 4.4;
         const top = arch(out, g, m, w, z, {
           color: '#00acc1', trim: '#eef3fb', h: H, key: 'kit', light: '#9ffcff', sleeve: '#eef3fb',
-          sign: signTex('RECIPE KIT', '🍔', '#00a5c4', { sub: 'PRINT A RECIPE' }),
+          sign: iconSignTex(stationSign('recipeDispenser')),
           base: (k) => {
             k.add(new THREE.RingGeometry(0.7, 0.86, 40).rotateX(-PI / 2).translate(0, 0.02, z), { c: '#2ff3ff', glow: true });
             k.add(new THREE.RingGeometry(0.3, 0.38, 32).rotateX(-PI / 2).translate(0, 0.02, z), { c: '#ff3fd2', glow: true });
@@ -179,7 +179,7 @@ export class PropsKitchen {
         coals.position.set(0, 0.1, z);
         g.add(coals);
         const H = 4.6;
-        const top = arch(out, g, m, w, z, { color: '#ff9800', h: H, key: 'dgrill', light: '#ffc070', sign: signTex('x2 GRILL', '🔥', '#f08400', { sub: '+1 PATTY EACH' }) }, len);
+        const top = arch(out, g, m, w, z, { color: '#ff9800', h: H, key: 'dgrill', light: '#ffc070', sign: iconSignTex(stationSign('doubleGrill')) }, len);
         const lid = new THREE.Group();
         lid.position.set(0, 3.55, z);
         addKit(lid, m, kitGeo(`dgrillLid|${w}|${len}`, (k) => {
@@ -199,7 +199,7 @@ export class PropsKitchen {
           k.rbox(w + 0.1, 0.08, len + 0.3, 0.03, 0, 0, z, { c: '#3a3f48', ...F.steel });
           for (let i = 0; i < 6; i++) k.box(w - 0.6, 0.03, 0.08, 0, 0.08, -0.4 - i * (len - 0.8) / 5, { c: '#ff4a12', glow: true });
         }), false);
-        const top = arch(out, g, m, w, z, { color: '#e21e3c', trim: '#eef2f6', h: H, key: 'toast', light: '#ff7a3a', sleeve: '#dfe6ee', sign: signTex('TOASTER', '🍞', '#e21e3c', { sub: '+15% BUNS' }) }, len);
+        const top = arch(out, g, m, w, z, { color: '#e21e3c', trim: '#eef2f6', h: H, key: 'toast', light: '#ff7a3a', sleeve: '#dfe6ee', sign: iconSignTex(stationSign('toaster')) }, len);
         void top;
         const roof = new THREE.Group();
         out.lift!.add(roof);
@@ -217,7 +217,7 @@ export class PropsKitchen {
       case 'slicer': {
         const H = 4.6;
         const top = arch(out, g, m, w, z, {
-          color: '#22a447', h: H, key: 'slicer', light: '#d8ffd8', sign: signTex('SLICER', '🥬', '#1f9a44', { sub: 'VEGGIES x2' }),
+          color: '#22a447', h: H, key: 'slicer', light: '#d8ffd8', sign: iconSignTex(stationSign('slicer')),
           top: (k) => {
             k.rbox(w + 0.3, 1.55, len * 0.8, 0.3, 0, H - 1.1, z, { c: '#f4f7fa', ...F.gloss }, 0, 0, 0, 2);
             k.box(w + 0.34, 0.22, len * 0.8 + 0.04, 0, H - 1.12, z, { c: '#22a447', ...F.gloss, ao: 0 });

@@ -15,18 +15,21 @@ import type { StationType } from '../config/segments';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { T } from './kit';
 import type { PropHandles } from './Props';
-import { signMesh, signTex } from './propKit';
-import { type Asm, type GlbKitchenHandles, type StationMats, KIND_EMOJI, addGeo, fxMat, geo, grillBed } from './StationModels';
+import { iconSignTex, signMesh } from './propKit';
+import { stationSign, gateSign, kindPic } from './SignIcons';
+import { type Asm, type GlbKitchenHandles, type StationMats, addGeo, fxMat, geo, grillBed } from './StationModels';
 
 const PI = Math.PI;
 /** |x| of a side unit's centre (pedestal 0.9 wide: 4.25..5.15, the counters start at 5.12). */
 export const MAST = 4.7;
 /** Telescopic pole length (a lifted pole still ends inside the sleeve at the max drawn top 12.5 + 1.3). */
 const POLE = 10.6;
-/** Sign pylon: board scale (sign 2.2 x 1.1), board bottom on the sleeve top, board centre 0.45 outward. */
-const SK = 0.833, SIGN_Y = 2.56, SIGN_DX = 0.45;
+/** Sign pylon: board scale (icon sign 2.9 x 1.45), board bottom on the sleeve top, board centre 0.6 outward,
+ *  tilted back 40° so it faces the high chase camera (board top 3.9 u). Centre stations show it on both sides
+ *  (the tower can only hide the side the player steers to); both boards are one merged mesh. */
+const SK = 1.1, SIGN_Y = 2.56, SIGN_DX = 0.6, TILT = 40 * Math.PI / 180;
 
-type Role = 'sign' | 'machine' | 'L' | 'R';
+type Role = 'sign' | 'sign2' | 'machine' | 'L' | 'R';
 interface Unit { o: THREE.Object3D; role: Role; unmirror: THREE.Object3D[] }
 
 /** Places the units for the station's world x (read once, before the first matrix update after World places it),
@@ -38,8 +41,8 @@ function orient(g: THREE.Group, units: Unit[], gate = false, key = '', handles: 
     const centre = Math.abs(x) < 0.5;
     const outer = x < 0 ? -1 : 1;
     for (const u of units) {
-      const side = u.role === 'sign' ? (centre ? 1 : outer) : u.role === 'machine' ? (centre ? -1 : outer) : u.role === 'L' ? -1 : 1;
-      u.o.visible = centre || (u.role !== 'L' && u.role !== 'R') || side === outer;
+      const side = u.role === 'sign' ? (centre ? 1 : outer) : u.role === 'sign2' ? -1 : u.role === 'machine' ? (centre ? -1 : outer) : u.role === 'L' ? -1 : 1;
+      u.o.visible = u.role === 'sign2' ? centre : centre || (u.role !== 'L' && u.role !== 'R') || side === outer;
       if (!gate) u.o.position.x = side * MAST - x;
       u.o.scale.x = side;
       for (const m of u.unmirror) m.scale.x = side;
@@ -49,9 +52,37 @@ function orient(g: THREE.Group, units: Unit[], gate = false, key = '', handles: 
   let done = false;
   const orig = g.updateMatrixWorld.bind(g);
   g.updateMatrixWorld = (force?: boolean) => {
-    if (!done) { done = true; apply(); if (key) bake(g, `${key}|${g.position.x.toFixed(2)}`, new Set(handles().filter((o): o is THREE.Object3D => !!o))); }
+    if (!done) { done = true; apply(); mergeSigns(g); if (key) bake(g, `${key}|${g.position.x.toFixed(2)}`, new Set(handles().filter((o): o is THREE.Object3D => !!o))); }
     orig(force);
   };
+}
+
+/** Merges the visible sign quads (userData.signQuad) under g that share a material into one mesh (draw calls stay
+ *  one per sign texture, whatever the number of boards). */
+function mergeSigns(g: THREE.Group): void {
+  const found: Array<{ m: THREE.Mesh; mat: THREE.Matrix4 }> = [];
+  const walk = (o: THREE.Object3D, mat: THREE.Matrix4) => {
+    for (const c of o.children) {
+      if (!c.visible) continue;
+      c.updateMatrix();
+      const cm = mat.clone().multiply(c.matrix);
+      if ((c as THREE.Mesh).isMesh && c.userData.signQuad) found.push({ m: c as THREE.Mesh, mat: cm });
+      else walk(c, cm);
+    }
+  };
+  walk(g, new THREE.Matrix4());
+  if (found.length < 2) return;
+  const mat = found[0].m.material as THREE.Material;
+  const geos = found.filter((f) => f.m.material === mat).map((f) => {
+    const q = f.m.geometry.clone().applyMatrix4(f.mat);
+    f.m.removeFromParent();
+    return q;
+  });
+  const merged = mergeGeometries(geos, false);
+  if (!merged) return;
+  const m = new THREE.Mesh(merged, mat);
+  m.userData.signQuad = true;
+  g.add(m);
 }
 
 const baked = new Map<string, Array<{ g: THREE.BufferGeometry; mat: THREE.Material; cast: boolean }>>();
@@ -137,21 +168,27 @@ function mast(a: Asm, z: number, collar: string, sleeve = '#3a404b'): void {
   a.add('open_pedestal', T(0, 0, z)).add('arch_foot', T(0, 0, z)).add('arch_sleeve', T(0, 0, z), { tint: sleeve }).add('arch_collar', T(0, 0, z), { tint: collar });
 }
 
-/** Sign pylon unit (role 'sign') behind the machine (z = zs), board top <= 4.0 u. */
+/** Sign pylon units behind the machine (z = zs), board top <= 4.0 u: role 'sign' (outer / +x side) and, on a
+ *  centre station, its mirror 'sign2' on -x. */
 function signPylon(g: THREE.Group, units: Unit[], tex: THREE.CanvasTexture, color: string, zs: number, lensGlow = true): void {
-  const u = unit(g, units, 'sign');
   const sg = geo(`opSign|${color}|${zs}`, (a) => {
     mast(a, zs, color);
-    a.add('arch_board', T(SIGN_DX, SIGN_Y, zs, 0, 0, 0, SK, SK, 1));
+    a.add('arch_board', T(SIGN_DX, SIGN_Y, zs, -TILT, 0, 0, SK, SK, 1));
   });
-  // lensGlow false: the board's two tiny lamp lenses stay unlit (saves the glow draw call where a lifted part
-  // already needs its own lit + glow pair, e.g. the melter)
-  addGeo(u.o, lensGlow ? sg : { lit: sg.lit, glow: null });
   const sw = 2.64 * SK, sh = sw * 0.5;
-  const s = signMesh(tex, sw, sh);
-  s.position.set(SIGN_DX, SIGN_Y + 0.15 * SK + sh / 2, zs + 0.115);
-  u.o.add(s);
-  u.unmirror.push(s);
+  const oy = 0.15 * SK + sh / 2, oz = 0.115;
+  for (const role of ['sign', 'sign2'] as const) {
+    const u = unit(g, units, role);
+    // lensGlow false: the board's two tiny lamp lenses stay unlit (saves the glow draw call where a lifted part
+    // already needs its own lit + glow pair, e.g. the melter)
+    addGeo(u.o, lensGlow ? sg : { lit: sg.lit, glow: null });
+    const s = signMesh(tex, sw, sh);
+    s.position.set(SIGN_DX, SIGN_Y + oy * Math.cos(TILT) + oz * Math.sin(TILT), zs - oy * Math.sin(TILT) + oz * Math.cos(TILT));
+    s.rotation.x = -TILT;
+    s.userData.signQuad = true;
+    u.o.add(s);
+    u.unmirror.push(s);
+  }
 }
 
 /** Lifted telescopic pole (bottom inside the sleeve at any lift) + its top clamp at y h. */
@@ -213,8 +250,8 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
         }
       }
       if (dbl) out.parts.lid = new THREE.Object3D(); // classic handle (World moves its y); the halves are lidL/lidR
-      signPylon(g, units, dbl ? signTex('x2 GRILL', '🔥', '#f08400', { sub: '+1 PATTY EACH' })
-        : hot ? signTex('HOT GRILL!', '🔥', '#e8231a', { sub: 'COOKS & BURNS' }) : signTex('GRILL', '🔥', '#ff8a1f'), accent, zs);
+      signPylon(g, units, dbl ? iconSignTex(stationSign('doubleGrill'))
+        : hot ? iconSignTex(stationSign('hotgrill')) : iconSignTex(stationSign('grill')), accent, zs);
       break;
     }
     case 'cheese': {
@@ -229,7 +266,7 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
         addGeo(unit(g, units, role).o, base);
         addGeo(unit(lift, units, role).o, top);
       }
-      signPylon(g, units, signTex('CHEESE', '🧀', '#f2a900'), '#f6b40e', zs, false);
+      signPylon(g, units, iconSignTex(stationSign('cheese')), '#f6b40e', zs, false);
       break;
     }
     case 'sauce': {
@@ -258,13 +295,12 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
       stream.visible = false;
       nozzle.add(stream);
       out.stream = stream;
-      signPylon(g, units, signTex('KETCHUP', '🍅', '#e03222', { sub: '+12% VALUE' }), '#e03222', zs);
+      signPylon(g, units, iconSignTex(stationSign('sauce')), '#e03222', zs);
       break;
     }
     case 'dispenser':
     case 'megaDispenser': {
       const mega = type === 'megaDispenser';
-      const icon = KIND_EMOJI[opt.kind ?? 'patty'] ?? '🍔';
       const col = mega ? '#1f6fe0' : '#22a447';
       const bw = 1.6;
       const hopperGeo = geo(`opHopper|${mega}`, (a) => {
@@ -284,7 +320,7 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
         const hopper = new THREE.Group();
         hopper.position.set(0.05, 3.3, z);
         addGeo(hopper, hopperGeo);
-        const badge = signMesh(signTex('', icon, '#ffffff', { w: 256, h: 256 }), 0.5, 0.5);
+        const badge = signMesh(iconSignTex({ bg: '#ffffff', style: 'station', pics: [{ ref: kindPic(opt.kind), x: 0, y: 0, s: 1.15 }] }, 256, 256), 0.5, 0.5);
         badge.position.set(-0.45, 0.4, 0.86);
         hopper.add(badge);
         u.unmirror.push(badge);
@@ -295,7 +331,7 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
         if (!i) out.parts.hopper = hopper; // mega: the second hopper is static (baked) and only marks spout2
         out.parts[i ? 'spout2' : 'spout'] = spout;
       });
-      signPylon(g, units, signTex(`x${opt.n ?? 4}`, icon, mega ? '#1f6fe0' : '#1fa34a', { sub: mega ? 'MEGA DROP' : 'FREE FOOD' }), col, zs);
+      signPylon(g, units, iconSignTex(stationSign(mega ? 'megaDispenser' : 'dispenser', opt.kind, opt.n ?? 4)), col, zs);
       break;
     }
     case 'toaster': {
@@ -312,7 +348,7 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
       for (const role of ['L', 'R'] as const) addGeo(unit(g, units, role).o, heater);
       out.parts.roof = new THREE.Object3D();
       g.add(out.parts.roof);
-      signPylon(g, units, signTex('TOASTER', '🍞', '#e21e3c', { sub: '+15% BUNS' }), '#e21e3c', zs);
+      signPylon(g, units, iconSignTex(stationSign('toaster')), '#e21e3c', zs);
       break;
     }
     case 'slicer': {
@@ -328,7 +364,7 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
       addGeo(disc, geo('gslicerDisc', (a) => { a.add('slicer_disc', T()); }), false);
       u.o.add(disc);
       out.parts.disc = disc;
-      signPylon(g, units, signTex('SLICER', '🥬', '#1f9a44', { sub: 'VEGGIES x2' }), '#22a447', zs);
+      signPylon(g, units, iconSignTex(stationSign('slicer')), '#22a447', zs);
       break;
     }
     case 'recipeDispenser': {
@@ -356,7 +392,7 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
       u.o.add(scan);
       out.parts.scan = scan;
       out.fx.panel = panelMat;
-      signPylon(g, units, signTex('RECIPE KIT', '🍔', '#00a5c4', { sub: 'PRINT A RECIPE' }), '#00acc1', zs);
+      signPylon(g, units, iconSignTex(stationSign('recipeDispenser')), '#00acc1', zs);
       break;
     }
     default: break;
@@ -367,7 +403,7 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
 
 /** Open-top gate: the two classic posts, a 3.5 u force field that fades out upward (TALL panel material from
  *  PropsCore) and the sign on the OUTER post top (never over a lane the tower can use). No lift. */
-export function openGate(info: { good: boolean; label: string; icon: string }, w: number, panelMat: THREE.Material): PropHandles {
+export function openGate(info: { good: boolean; label: string; icon: string; id?: string }, w: number, panelMat: THREE.Material): PropHandles {
   const g = new THREE.Group();
   const out: PropHandles = { group: g };
   const h = 3.3;
@@ -389,13 +425,19 @@ export function openGate(info: { good: boolean; label: string; icon: string }, w
   panel.userData.h = FH;
   g.add(panel);
   out.panel = panel;
-  // sign board on the outer post: 1.7 x 0.85, centred 0.3 outward of the post (inner edge 0.97 from the gate centre)
-  const k = 0.644, sw = 2.64 * k, sh = sw * 0.5;
+  // icon board on the outer post: 3.2 x 1.6, centred 1.3 outward of the post (inner edge 1.2 past the post, outside
+  // the tower column of its own lane), tilted back 40° toward the chase camera
+  const k = 1.2, sw = 2.64 * k, sh = sw * 0.5, bx = px + 1.3, by = h + 0.33;
   const signU = new THREE.Group();
   g.add(signU);
-  addGeo(signU, geo(`opGateSign|${w}`, (a) => { a.add('arch_board', T(px + 0.3, h + 0.33, 0, 0, 0, 0, k, k, 1)); }));
-  const s = signMesh(signTex(info.label, info.icon, good ? '#1fb847' : '#e5322b', { style: good ? 'gate' : 'warn' }), sw, sh);
-  s.position.set(px + 0.3, h + 0.33 + 0.15 * k + sh / 2, 0.115);
+  addGeo(signU, geo(`opGateSign|${w}`, (a) => {
+    a.add('arch_board', T(bx, by, 0, -TILT, 0, 0, k, k, 1));
+    a.add('rod_dark', T((px + bx) / 2, h + 0.2, 0, 0, 0, 0, bx - px, 0.07, 0.07));
+  }));
+  const s = signMesh(iconSignTex(gateSign(info.id ?? '', info.label, good)), sw, sh);
+  const oy = 0.15 * k + sh / 2, oz = 0.115;
+  s.position.set(bx, by + oy * Math.cos(TILT) + oz * Math.sin(TILT), -oy * Math.sin(TILT) + oz * Math.cos(TILT));
+  s.rotation.x = -TILT;
   signU.add(s);
   orient(g, [{ o: signU, role: 'sign', unmirror: [s] }], true, `gate|${w}|${good}`, () => [panel]);
   return out;

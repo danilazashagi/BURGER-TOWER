@@ -82,7 +82,11 @@ export class Props {
   }
 
   // ---------------------------------------------------------------- gates
-  static gateInfo(effect: GateEffect): { good: boolean; label: string; icon: string } {
+  static gateInfo(effect: GateEffect): { good: boolean; label: string; icon: string; id: string } {
+    return { ...Props.gateBase(effect), id: effect };
+  }
+
+  private static gateBase(effect: GateEffect): { good: boolean; label: string; icon: string } {
     switch (effect) {
       case 'add5': return { good: true, label: `+${BALANCE.gates.addCount}`, icon: '🍔' };
       case 'x2patty': return { good: true, label: 'x2 PATTY', icon: '🥩' };

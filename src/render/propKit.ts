@@ -7,6 +7,7 @@ import { F, Kit, type KitGeo } from './kit';
 import { canvasTexture } from './geo';
 import type { Materials } from './Materials';
 import type { PropHandles } from './Props';
+import { type IconSignSpec, drawIconContent, onSignFood, usesFood } from './SignIcons';
 
 export const SIGN_FONT = '"Nunito UI", "Arial Black", "Segoe UI", sans-serif';
 const EMOJI_FONT = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
@@ -66,7 +67,8 @@ function fitFont(ctx: CanvasRenderingContext2D, text: string, px: number, max: n
   return px;
 }
 
-function drawSign(ctx: CanvasRenderingContext2D, W: number, H: number, label: string, icon: string, bg: string, o: SignOpt): void {
+/** Rounded sign plate (outline, hazard border for 'warn', gradient body, white rim, gloss). Returns the inset. */
+function drawPlate(ctx: CanvasRenderingContext2D, W: number, H: number, bg: string, o: SignOpt): number {
   ctx.clearRect(0, 0, W, H);
   const r = H * 0.24, pad = H * 0.05;
   const warn = o.style === 'warn';
@@ -92,6 +94,12 @@ function drawSign(ctx: CanvasRenderingContext2D, W: number, H: number, label: st
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
   ctx.beginPath(); ctx.ellipse(W / 2, inset, W * 0.6, H * 0.32, 0, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
+  return inset;
+}
+
+function drawSign(ctx: CanvasRenderingContext2D, W: number, H: number, label: string, icon: string, bg: string, o: SignOpt): void {
+  const inset = drawPlate(ctx, W, H, bg, o);
+  const warn = o.style === 'warn';
 
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   let tx = W / 2, tw = W - inset * 2 - H * 0.16;
@@ -134,6 +142,28 @@ export function signTex(label: string, icon: string, bg: string, o: SignOpt = {}
   const tex = canvasTexture(W, H, (ctx) => drawSign(ctx, W, H, label, icon, bg, o));
   tex.anisotropy = 8;
   whenFont(() => { drawSign((tex.image as HTMLCanvasElement).getContext('2d')!, W, H, label, icon, bg, o); tex.needsUpdate = true; });
+  signCache.set(key, tex);
+  t = tex;
+  return t;
+}
+
+/** Icon-first sign (SignIcons.ts): big pictures of our own food models / stickers + an optional big numeral, on
+ *  the same plate as signTex. 2:1, cached per spec; redrawn once the UI font and the food pictures are ready. */
+export function iconSignTex(spec: IconSignSpec, W = 512, H = 256): THREE.CanvasTexture {
+  const key = `icon|${JSON.stringify(spec)}|${W}x${H}`;
+  let t = signCache.get(key);
+  if (t) return t;
+  const o: SignOpt = { style: spec.style };
+  const draw = (ctx: CanvasRenderingContext2D) => {
+    const inset = drawPlate(ctx, W, H, spec.bg, o);
+    const pad = H * 0.06;
+    drawIconContent(ctx, spec, inset + pad, inset + pad * 0.6, W - 2 * (inset + pad), H - 2 * inset - pad * 1.2, SIGN_FONT);
+  };
+  const tex = canvasTexture(W, H, draw);
+  tex.anisotropy = 8;
+  const redraw = () => { draw((tex.image as HTMLCanvasElement).getContext('2d')!); tex.needsUpdate = true; };
+  whenFont(redraw);
+  if (usesFood(spec)) onSignFood(redraw);
   signCache.set(key, tex);
   t = tex;
   return t;

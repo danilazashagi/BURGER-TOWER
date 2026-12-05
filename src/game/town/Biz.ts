@@ -391,7 +391,7 @@ export class Businesses {
       v.bobbers = [];
       clone.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; }
-        if (/_spin_/.test(o.name)) v.spinners.push(o);
+        if (/_spinz?_/.test(o.name)) { o.userData.spinZ = /_spinz_/.test(o.name); v.spinners.push(o); }
         else if (/_bob_/.test(o.name)) { o.userData.baseY = o.position.y; v.bobbers.push(o); }
       });
       const keepSet = new Set<THREE.Object3D>([...v.spinners, ...v.bobbers]);
@@ -480,7 +480,7 @@ export class Businesses {
     const B = TOWN.build;
     for (const v of this.views) {
       if (v.shownStage > 0) {
-        for (const sp of v.spinners) if (sp.parent?.visible) sp.rotation.y += dt * 0.9;
+        for (const sp of v.spinners) if (sp.parent?.visible) { if (sp.userData.spinZ) sp.rotation.z += dt * 0.5; else sp.rotation.y += dt * 0.9; }
         for (let i = 0; i < v.bobbers.length; i++) { const o = v.bobbers[i]; o.position.y = (o.userData.baseY as number) + Math.sin(t * 1.3 + i * 2.1) * 0.18; }
       }
       if (v.buildT < 0) continue;

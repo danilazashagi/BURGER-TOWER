@@ -42,7 +42,7 @@ GAITS = {
     # period s, stance fraction, contact front / back of the hip (y), lift, hips drop, hips bob, toe-off / heel pitch
     'walk': dict(T=0.70, beta=0.60, front=0.17, back=0.25, lift=0.085, drop=0.030, bob=0.012, sway=0.014,
                  toe=0.45, heel=0.28, twist=6, lean=4, arm=24, elbow=18, swingArm=0.0),
-    'run': dict(T=0.46, beta=0.25, front=0.17, back=0.36, lift=0.20, drop=0.060, bob=0.030, sway=0.008,
+    'run': dict(T=0.37, beta=0.2385, front=0.20, back=0.40, lift=0.20, liftEarly=0.7, drop=0.060, bob=0.030, sway=0.008,
                 toe=0.75, heel=0.15, twist=10, lean=12, arm=46, elbow=88, swingArm=0.0),
 }
 
@@ -204,7 +204,7 @@ def foot_pose(rig, side, pivot_name, off, theta):
     T0 = rig.H[side + 'ToeBase']
     g = rig.ground
     if pivot_name == 'ball':
-        pv = Vector((T0.x, T0.y - 0.035, g))
+        pv = T0.copy()  # the ball joint itself: the toes stay pinned while the heel rises
     else:
         pv = Vector((A0.x, rig.heel[side], g - 0.008))
     q = Quaternion((1, 0, 0), theta)
@@ -237,8 +237,8 @@ def gait_leg(rig, side, u, G, speed):
     # Hermite on y: the foot leaves and lands moving back at ground speed (no skid at lift-off / touchdown)
     m = speed * T * (1 - beta)
     h10, h11 = w ** 3 - 2 * w ** 2 + w, w ** 3 - w ** 2
-    ankle.y += m * (h10 + h11)
-    ankle.z += G['lift'] * math.sin(math.pi * min(1, w * 1.15)) ** 1.2
+    ankle.y += m * (0.45 * h10 + 0.85 * h11)  # leaves at ~half, lands at ~the ground speed (full tangents overshoot the reach)
+    ankle.z += G['lift'] * math.sin(math.pi * w ** G.get('liftEarly', 0.8)) ** 1.2  # clear of the ground until touchdown
     th = G['toe'] * (1 - ss(w / 0.45)) - G['heel'] * ss((w - 0.6) / 0.4) + 0.25 * math.sin(math.pi * w) * (1 if G is GAITS['run'] else 0.4)
     q = Quaternion((1, 0, 0), th)
     return ankle, q, Quaternion().slerp(q, ss(w / 0.35))  # toes leave the ground flat, then follow the foot
@@ -399,6 +399,7 @@ def check_slide(rig, body, act, n, speed):
             soles.setdefault('L' if v.co.x > 0 else 'R', []).append(v.index)
     prev = None
     worst, pen = 0.0, 0.0
+    toe_prev, toe_worst = None, 0.0
     for f in range(n + 1):
         sc.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
@@ -407,6 +408,13 @@ def check_slide(rig, body, act, n, speed):
         body.evaluated_get(dg).to_mesh_clear()
         for k, pts in cur.items():
             pen = max(pen, -min(p.z for p in pts) - rig.ground)
+        toes = {sd: (arm.matrix_world @ arm.pose.bones[sd + 'ToeBase'].head).copy() for sd in ('Left', 'Right')}
+        if toe_prev:
+            for sd in toes:
+                lim = rig.H[sd + 'ToeBase'].z + 0.001
+                if toes[sd].z < lim and toe_prev[sd].z < lim:
+                    toe_worst = max(toe_worst, abs((toes[sd].y - toe_prev[sd].y) * FPS - speed))
+        toe_prev = toes
         if prev:
             for k in cur:
                 ids = [j for j in range(len(cur[k])) if cur[k][j].z < rig.ground + 0.01 and prev[k][j].z < rig.ground + 0.01]
@@ -415,6 +423,7 @@ def check_slide(rig, body, act, n, speed):
                     worst = max(worst, abs(v - speed))
         prev = cur
     arm.animation_data.action = None
+    rig.toe_err = toe_worst
     return worst, pen
 
 
@@ -487,6 +496,7 @@ def main():
         slide, pen = check_slide(rig, body, act, n, sp)
         report['clips'][name]['slide_ms'] = round(slide * scale, 4)
         report['clips'][name]['penetration_m'] = round(pen * scale, 4)
+        report['clips'][name]['toe_pin_err_ms'] = round(rig.toe_err * scale, 4)
     slide, pen = check_slide(rig, body, acts['idle'][0], acts['idle'][1], 0.0)
     report['clips']['idle']['slide_ms'] = round(slide * scale, 4)
     report['clips']['idle']['penetration_m'] = round(pen * scale, 4)

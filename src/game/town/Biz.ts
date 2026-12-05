@@ -396,6 +396,8 @@ export class Businesses {
       });
       const keepSet = new Set<THREE.Object3D>([...v.spinners, ...v.bobbers]);
       for (const st of stages) mergeStatic(st, (o) => keepSet.has(o));
+      // emissive parts (neon, bulbs, signs) cast no shadow: tiny shadows, one shadow draw call less per stage
+      clone.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && /glow/.test(m.material.name)) m.castShadow = false; });
       v.root.add(clone);
       v.stages = stages;
       for (const s of stages) s.visible = false;
@@ -577,10 +579,12 @@ export class Crowd {
   /** Happy hop of every customer (passive income tick). */
   cheer(): void { for (const p of this.people) p.hop = 0.001 + Math.random() * 0.25; }
 
-  update(dt: number, t: number): void {
+  /** `view` = world rect [x0, z0, x1, z1] the camera sees (+ margin): only those customers are drawn. */
+  update(dt: number, t: number, view?: readonly number[]): void {
     for (const im of this.meshes) im.count = 0;
     this.hopT += dt;
     for (const p of this.people) {
+      if (view && (p.x < view[0] || p.x > view[2] || p.z < view[1] || p.z > view[3])) { if (p.hop > 0) p.hop = 0; continue; }
       if (p.hop > 0) { p.hop += dt / 0.45; if (p.hop >= 1) p.hop = 0; }
       const hop = p.hop > 0 ? Math.sin(Math.min(1, p.hop) * Math.PI) * 0.35 : 0;
       const bob = Math.abs(Math.sin(t * 2.2 + p.phase)) * 0.03;

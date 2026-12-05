@@ -144,6 +144,8 @@ export class TownScene {
   private camBounds: Rect = [-20, -20, 20, 17];
   /** Ground rect the camera sees, relative to the focus (recomputed when the camera pose changes). */
   private viewRel = [-20, -30, 20, 12];
+  /** World rect the crowd is drawn in (view window + margin), reused every frame. */
+  private crowdView = [0, 0, 0, 0];
   private viewDirty = true;
   private rt: THREE.WebGLRenderTarget | null = null;
   private applyT = 0;
@@ -511,7 +513,9 @@ export class TownScene {
 
     // ---- businesses, crowd, particles, camera
     this.biz.update(dt, this.time);
-    this.crowd.update(dt, this.time);
+    { const v = this.viewRel, fx = this.focus.x, fz = this.focus.z, c = this.crowdView;
+      c[0] = fx + v[0] - 3; c[1] = fz + v[1] - 3; c[2] = fx + v[2] + 3; c[3] = fz + v[3] + 4; }
+    this.crowd.update(dt, this.time, this.crowdView);
     this.coins.update(dt);
     this.decals.update(dt, this.time);
     this.particles.update(dt);

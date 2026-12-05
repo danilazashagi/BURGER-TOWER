@@ -487,8 +487,8 @@ export class PlazaMap {
         const mesh = m as THREE.Mesh;
         if (!mesh.isMesh) return;
         mesh.receiveShadow = true;
-        mesh.castShadow = !/_ground$/.test(o.name);
         const src = mesh.material as THREE.MeshStandardMaterial;
+        mesh.castShadow = !/_ground$/.test(o.name) && !/glow/.test(src.name ?? '');
         if (Array.isArray(src) || !(src as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
         const key = `${src.uuid}|${zone}`;
         let c = cloneFor.get(key) as THREE.MeshStandardMaterial | undefined;

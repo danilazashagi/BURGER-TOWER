@@ -1,6 +1,6 @@
 # Project State
 
-_Updated: 2026-12-04_
+_Updated: 2026-12-05_
 
 ## Status
 - **v0.2 "full game" build is implemented** on branch `prototype` (user request 2026-12-03). It is waiting for the user's review and playtest; it is not published.
@@ -34,8 +34,9 @@ _Updated: 2026-12-04_
   - **Press side-only:** flush to one belt edge, never past the centre by > 0.2 u, ≥ 3.4 u free (validator rule).
   - **Spatula = barrier arm** (Blender model, hinged on one side, slam with impact, never full width).
   - **Blender upgrade of secondary models:** `hazards.glb`, `stations.glb` (stations, gates, arches, dividers), `decor_<kitchen>.glb` ×5 (conveyor, counters, decor). Calls unchanged; procedural fallback kept.
-  - **Burger Town** (concept variant B, approved by the user): walkable 3D town replaces the Empire screen; player model `player.glb`, map `town.glb`; buying on pads only, money drains from the balance, partial deposits saved (save v3); districts open free with their kitchen. Spec: GAME_DESIGN "Burger Town".
+  - Burger Town (variant B) was replaced on 2026-12-05 by Burger Plaza (below).
 - 2026-12-05 **Tall tower experiment** (user request, NOT approved, waits for the user's playtest). Switch: `?tower=tall|classic` or Settings/Pause "Tall tower (experimental)" (saved, reloads; default tall). Classic = the a335960 look. Tall: drawn tower up to 12.5 u (2.24×, shown cap 110), run camera rises with a 3/4 side offset above 6.12 u, open-top stations/gates/finish pillars (side units only, `StationsOpen.ts`), hazards follow the drawn top, finish crane tilt-up + "N LAYERS!" readout + scale shot + tearing tape (finish ≤ 5.3 s). Gameplay identical (sim parity both modes). Spec: GAME_DESIGN "Tall tower experiment [P]".
+- 2026-12-05 **Burger Plaza = Empire v2** (user-approved concept; implemented, waits for the playtest). 6 walled zones on water (open L5/21/41/61/81/101), 36 businesses (16 big + 20 mini; the 7 old ones unchanged), Hero-Mart-style pads (own design) with 3D coins, smooth countdown and saved deposits, build bounce + confetti, zone opening moment (gate wall sinks, tiles flip, "NEW ZONE!" banner). Business Income unlocks at 3 big businesses owned. Save v4 (lossless from v3/v2/v1). Models `plaza.glb`, `mini.glb`, `biz_1..6.glb` (lazy; procedural placeholder of the same layout until they arrive). Spec: GAME_DESIGN "Burger Plaza".
 - Specs: GAME_DESIGN (content, economy, finish), ARCHITECTURE (code, perf numbers), ART_DIRECTION (art, assets, licenses), AUDIO_LICENSES.
 - `main` holds only the initial commit.
 
@@ -63,7 +64,8 @@ _Updated: 2026-12-04_
 ## Needs the user's decision
 - Tall tower experiment: keep / tune / revert after the playtest. Finish frame draws +8…+15 calls vs classic at L86/L100 (more ingredient variants visible; frame time unchanged, tris within budget). Desktop camera follow 1.4 needs a real-time feel check.
 - Accept the +4% bot payout drift from the press/spatula change, or compensate.
-- Stand stage 2+ now waits for L5 (Old Town opens at L5).
+- Stand stage 2+ waits for L5 (zone 1 opens at L5).
+- **Burger Plaza perf is over the old town budget in triangles** (draw calls are within it; worst case is every business at max stage, standing between zones 1 and 2): desktop 86 / 98 calls and 332k / 263k tris; portrait 79 / 81 calls and 300k / 185k tris. Half of it is the shadow pass: low walls about 40–50k, business stages 55–77k. Options, all needing approval because they change visuals: no wall shadows, a lower-poly shadow LOD for businesses, or lighter TA models.
 - **Lead decisions taken during the density pass, to confirm:**
   - The stability rule "no shrink while collecting": the drawn tower only drops on a real loss; residual dips under one layer (≤ 0.26 u) are allowed.
   - Flyers land in arrival order.
@@ -80,13 +82,19 @@ _Updated: 2026-12-04_
 - `npm run build` passes; `npm test` passes 43/43.
 - Speed/press/spatula: validator 0 warnings on 110 levels; 330 sim runs, 0 exceptions; run seconds ±0.1%.
 - Model GLBs (probe A/B vs kit): draw calls equal; hazards +0.1–0.7% tris, stations +3–4k tris, decor within budget; no new shader programs mid-run.
-- Burger Town: `debugTownCheck` 10/10 (pad credit-once, partial deposits, step off / Play / hide mid-drain, tab lock); save v2 → v3 migration lossless; open 5–49 ms after `prepare()`; perf desktop 89/98 calls, 222k/263k tris; portrait 71/81, 161k/185k. Screenshots desktop + mobile (`screenshots/town_desktop.png`, `town_mobile.png`, gitignored).
+- Burger Plaza (2026-12-05, headless SwiftShader; FPS not valid):
+  - `npm run build` passes; `npm test` 44/44 (v3 → v4 migration, BI by big count).
+  - `debugTownCheck` 13/13 with the procedural placeholder and with the GLBs: credit-once, partial deposit, step off / Play / hide mid-drain, tab lock, mini pad, closed-zone pad.
+  - Walk probe: closed gates stop the player (zone 2 at z −23.6, zone 3 gate x 31.6, zone 5 gate z −73.6); open zones and bridges pass.
+  - `debugCampaign(300)`: all 124 stages bought by run 248 (≈ 4.55 h + walking); longest gap between business buys 9.9 min.
+  - Screenshots at 1280×720 and 375×812 (zone 1 start, mid-payment, build, zone opening, late game) in the lead's scratchpad `empire2/prog2/`.
 - Earlier finish tests (credit-once 22/22, `debugFinishCheck` 30/30) are from before this task and were not re-run.
 - **A full QA pass of this task was postponed by the user.**
 - Tall tower (2026-12-05): build OK, tests 43/43; 220-run sim identical in tall/classic ($762,252, L1–5 ref OK); `debugFinishCheck` 10/50/220 pass both modes at 1280×720 and 375×812; framing probe k = 10–1000 both sizes (tall 220: top 42.5% desktop / 50.5% portrait; belt hidden ≤ 14 u any lane); perf: run calls ≤ classic, finish +8…+15, tris run ≤ 0.48M / finish ≤ 0.41M. Sheets `screenshots/tall_vs_classic_{desktop,mobile}.png`. Not tested: real devices, real-time feel, audio.
 
 ## Not tested yet
-- Full QA regression of this task (postponed by the user): all hazards/stations with the new models in every kitchen, town on many devices.
+- Full QA regression of this task (postponed by the user): all hazards/stations with the new models in every kitchen, the plaza on many devices.
+- Burger Plaza on real devices: walking and pad feel, the countdown and coin sound by ear, the zone moment in real time (the DOM banner runs on wall-clock time and was only seen half faded in stepped shots).
 - Real devices: FPS, control feel, touch, iOS Safari, Firefox.
 - Audio by ear (incl. the new finish sounds).
 - The real CrazyGames QA tool; throttled network.
@@ -96,9 +104,8 @@ _Updated: 2026-12-04_
 
 ## Known issues / tech debt
 - Decor GLB is not used on the first level of a session if it is in a non-Classic kitchen (loads lazily; the next build swaps it).
-- First town `prepare()` ≈ 0.7 s on SwiftShader (runs in results idle). Portrait town view is narrow (~8 m); a palm can fill the portrait view during the district moment.
-- Town cars use Main Street only. Passive income credited while standing on a pad is not drained until you step off and back.
-- Procedural fallback measured 154 calls at the town spawn; `?procedural` disables the station GLB too. BBQ barrel end reads dark.
+- Plaza: passive income credited while standing on a pad is not drained until you step off and back. `?procedural` disables the plaza GLBs and the station GLB. BBQ barrel end reads dark.
+- Plaza: the pad price plate jumps (no slide) to the pad's front edge when the player steps on it. Only 7 of the 36 businesses have a 3D UI icon; the rest show emoji badges.
 - The 3D pay coins can still briefly cross a neighbour in the queue. The desktop serve frame shows a lot of back wall above the queue (acceptable).
 - At 812×375 the "NEW KITCHEN" popup's button is cut off when many unlocks are listed.
 - Some station signs and tips still use emoji. HUD pills look small at 1920×1080. 

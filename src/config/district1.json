@@ -1,0 +1,57 @@
+{
+  "_doc": "Food Empire Rush v0.3, district 1 'Burger Street' layout. SINGLE SOURCE OF TRUTH for code (src/game/empire) and Blender (art/blender/build_district.py). Metres, 1 u = 1 m, y up, north = -z; the empire camera has a fixed yaw and looks north (-z) from the south, ~50 deg down. Rects are [cx, cz, w, d] (w along x, d along z). 'face' = the direction the business front (vitrine / service side) looks: '+z' (south, toward the camera). Lead-owned: change only together with the lead.",
+  "bounds": [-15, -18, 15, 9],
+  "wall": { "height": 0.7, "thick": 0.5, "gate": [-2.5, 2.5] },
+  "entrance": [0, 10.5],
+  "spawn": [0, 2.0],
+  "runPad": { "pos": [0, 5.2], "r": 1.5 },
+  "warehouse": {
+    "rect": [0, -13, 7, 6],
+    "face": "+z",
+    "pickup": [0, -8.4, 4.0, 2.2],
+    "stockArea": [0, -12.2, 5.2, 3.0]
+  },
+  "businesses": {
+    "burgerStand": {
+      "kind": "big", "product": "burger",
+      "rect": [-9, -12, 7, 5], "face": "+z",
+      "stock": [-4.6, -12.0, 1.8, 3.0],
+      "vitrine": [-7.6, -9.9, 3.6, 0.9],
+      "customer": [[-7.6, -8.2], [-7.6, -6.8], [-7.6, -5.4]],
+      "worker": [-6.0, -11.4],
+      "machine": [-11.4, -12.6],
+      "pads": [[-12.2, -6.2], [-12.2, -3.4], [-9.9, -3.4]]
+    },
+    "fries": {
+      "kind": "big", "product": "fries",
+      "rect": [9, -12, 7, 5], "face": "+z",
+      "stock": [4.6, -12.0, 1.8, 3.0],
+      "vitrine": [7.6, -9.9, 3.6, 0.9],
+      "customer": [[7.6, -8.2], [7.6, -6.8], [7.6, -5.4]],
+      "worker": [6.0, -11.4],
+      "machine": [11.4, -12.6],
+      "buyPad": [9.0, -6.6],
+      "pads": [[12.2, -6.2], [12.2, -3.4], [9.9, -3.4]]
+    },
+    "lemonade": {
+      "kind": "mini", "product": "lemonade",
+      "rect": [-10, 2, 5, 4], "face": "+z",
+      "vitrine": [-10, 3.7, 3.0, 0.7],
+      "customer": [[-10, 5.4], [-10, 6.7]],
+      "machine": [-11.4, 1.2],
+      "buyPad": [-10, 5.8],
+      "pads": [[-5.8, 2.6]]
+    },
+    "donut": {
+      "kind": "mini", "product": "donut",
+      "rect": [10, 2, 5, 4], "face": "+z",
+      "vitrine": [10, 3.7, 3.0, 0.7],
+      "customer": [[10, 5.4], [10, 6.7]],
+      "machine": [11.4, 1.2],
+      "buyPad": [10, 5.8],
+      "pads": [[5.8, 2.6]]
+    }
+  },
+  "globalPads": { "warehouse": [-2.6, -4.6], "carry": [2.6, -4.6] },
+  "padSize": { "big": [3.2, 2.3], "mini": [2.6, 2.0] }
+}

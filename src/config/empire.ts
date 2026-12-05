@@ -37,6 +37,9 @@ export interface UpgradeTrack {
   pad: number;
   /** Shown only after these are owned (track key → level ≥ n of the same business). */
   requires?: Partial<Record<BizUpgradeKey, number>>;
+  /** The pad appears only once the player has earned this much in total and / or owns this business (keeps the
+   *  first visits focused; the next-goal strip only names visible pads). */
+  showAfter?: { totalEarned?: number; owned?: BizId };
 }
 
 export interface BizDef {
@@ -86,11 +89,11 @@ export const BUSINESSES: Readonly<Record<BizId, BizDef>> = {
     tracks: [
       { key: 'showcase', name: 'Bigger Showcase', unit: 'slots', base: 5, pad: 0, levels: [{ cost: 50, value: 8 }, { cost: 250, value: 12 }] },
       { key: 'saleSpeed', name: 'Faster Service', unit: 's', base: 2.0, pad: 1, requires: { price: 1 }, levels: [{ cost: 250, value: 1.5 }] },
-      { key: 'price', name: 'Tastier Burgers', unit: '$', base: 10, pad: 1, levels: [{ cost: 150, value: 15 }, { cost: 600, value: 25 }] },
+      { key: 'price', name: 'Tastier Burgers', unit: '$', base: 10, pad: 1, showAfter: { owned: 'lemonade' }, levels: [{ cost: 150, value: 15 }, { cost: 600, value: 25 }] },
       // Auto Grill: 2 then 3 burgers/min into the warehouse (runs: ~25 per ~67 s run + empire cycle ≈ 22/min, ~7x more).
       { key: 'autoProd', name: 'Auto Grill', unit: 's', base: 0, pad: 2, requires: { worker: 1 }, levels: [{ cost: 400, value: 30 }, { cost: 1000, value: 20 }] },
       // Worker: 3 boxes per trip (~4.7 s round trip ≈ 0.64/s ≈ the 1.5 s sale rate); 6 removes any shortfall.
-      { key: 'worker', name: 'Hire Worker', unit: 'boxes', base: 0, pad: 2, requires: { showcase: 1 }, levels: [{ cost: 200, value: 3 }, { cost: 600, value: 6 }] },
+      { key: 'worker', name: 'Hire Worker', unit: 'boxes', base: 0, pad: 2, requires: { showcase: 1 }, showAfter: { totalEarned: 400 }, levels: [{ cost: 200, value: 3 }, { cost: 600, value: 6 }] },
     ],
   },
   fries: {
@@ -130,9 +133,9 @@ export const BUSINESSES: Readonly<Record<BizId, BizDef>> = {
 
 export const GLOBAL_TRACKS: Readonly<Record<GlobalUpgradeKey, UpgradeTrack>> = {
   // One run (10-39 Burgers early) fits; the cap mainly limits auto-production while nobody restocks.
-  warehouse: { key: 'warehouse', name: 'Bigger Warehouse', unit: 'boxes', base: 40, pad: 0, levels: [{ cost: 250, value: 60 }, { cost: 700, value: 100 }] },
+  warehouse: { key: 'warehouse', name: 'Bigger Warehouse', unit: 'boxes', base: 40, pad: 0, showAfter: { totalEarned: 1200 }, levels: [{ cost: 250, value: 60 }, { cost: 700, value: 100 }] },
   // Carry = one vitrine fill: 5 / 8 / 12 matches showcase 5 / 8 / 12.
-  carry: { key: 'carry', name: 'Stronger Arms', unit: 'boxes', base: 5, pad: 0, levels: [{ cost: 80, value: 8 }, { cost: 350, value: 12 }] },
+  carry: { key: 'carry', name: 'Stronger Arms', unit: 'boxes', base: 5, pad: 0, showAfter: { totalEarned: 150 }, levels: [{ cost: 80, value: 8 }, { cost: 350, value: 12 }] },
 };
 
 /** Run → products. Burgers = clamp(round(runValue / valuePerItem), min, max); runValue = the v0.1 payout total
@@ -156,9 +159,9 @@ export const EMPIRE_FEEL = {
   transferDwell: 0.15,
   /** Worker walking speed (m/s). */
   workerSpeed: 3.2,
-  /** Customer walking speed (m/s). Entrance → Burger Stand counter ≈ 20 m ≈ 7.7 s: first sale ≈ 8 s after the
-   *  first restock (~38 s on a clean save). */
-  customerSpeed: 2.6,
+  /** Customer walking speed (m/s): a natural pace (people.glb walk clip ≈ 3× at the empire scale). Customers walk
+   *  in through their business's own wall gap (8-12 m) and wait at the counter even before it is stocked. */
+  customerSpeed: 1.6,
 };
 
 /** Offline: the automated part of the empire keeps earning while away, at this share of its sustainable online

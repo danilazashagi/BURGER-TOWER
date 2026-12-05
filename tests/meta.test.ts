@@ -8,7 +8,7 @@ import { Passive, LOCK_KEY } from '../src/meta/Passive';
 import { EmpireSim } from '../src/meta/EmpireSim';
 import { simulateEconomy } from '../src/meta/EmpireEconomySim';
 import { BUSINESSES as EBIZ, GLOBAL_TRACKS, EMPIRE_FEEL, OFFLINE } from '../src/config/empire';
-import { DISTRICT } from '../src/config/districtLayout';
+import { DISTRICT, PAD_SLOTS } from '../src/config/districtLayout';
 import { allUnlocks, markUnlocksSeen, pendingUnlocks, seedSeenUnlocks } from '../src/meta/Unlocks';
 import { UPGRADES_V2, upgradeCostV2, BUSINESSES, PASSIVE, PAYOUT, type UpgradeIdV2 } from '../src/config/economy';
 
@@ -813,7 +813,7 @@ test('first visit: a seeded customer waits without stock and buys right after th
   sim.seedWaiting('burgerStand');
   run(sim, 20);
   eq(s.data.money, 0, 'waits');
-  eq(sim.rt.burgerStand.qn, 1);
+  ok(sim.rt.burgerStand.qn >= 1, 'the seeded customer is first; more arrive and wait too');
   s.data.empire.biz.burgerStand.vitrine = 1;
   run(sim, sim.saleTime('burgerStand') + 0.1);
   ok(s.data.money > 0, 'sold right away');
@@ -854,7 +854,8 @@ test('sales: a customer buys one item and pays exactly once; empty vitrine = no 
   eq(s.data.empire.biz.burgerStand.vitrine, 0);
   run(sim, 60);
   eq(s.data.money, price, 'credited once');
-  eq(sim.rt.burgerStand.cust.filter((c) => c.phase !== 0).length, 0, 'the customer left');
+  const r = sim.rt.burgerStand;
+  eq(r.cust.filter((c) => c.phase !== 0).length, r.qn, 'the buyer left; only the waiting queue is left');
 });
 
 test('pads: partial deposit is saved and completes exactly once', () => {
@@ -982,11 +983,82 @@ test('empire economy sim: 15 min bot buys the first pads, money conserved, no ov
   const r = simulateEconomy(15);
   eq(r.timeline.length, 15);
   const last = r.timeline[14];
-  ok(last.runs >= 6, `runs ${last.runs}`);
-  ok(last.earned > 1000, `earned ${last.earned}`);
-  ok(r.timeline.flatMap((m) => m.bought).length >= 8, 'purchases');
+  ok(last.runs >= 10, `runs ${last.runs}`);
+  ok(last.earned > 4000, `earned ${last.earned}`);
+  ok(r.timeline.flatMap((m) => m.bought).length >= 15, 'purchases');
   ok(r.timeline.every((m) => m.money >= 0 && Number.isFinite(m.money) && m.earned >= m.money), 'money sane');
   ok(r.timeline.some((m) => m.bought.some((b) => /Lemonade/.test(b))), 'lemonade bought');
+  const at = (what: string) => r.events.find((e) => e.what === what)?.t ?? Infinity;
+  ok(at('first restock') < 40 && at('first sale') < 45 && at('first purchase') < 70, `first minute ${JSON.stringify(r.events.slice(0, 5))}`);
+  const buys = r.events.filter((e) => e.what.startsWith('buy ')).map((e) => e.t);
+  for (let i = 1; i < buys.length; i++) ok(buys[i] - buys[i - 1] <= 120, `purchase gap ${buys[i - 1]} -> ${buys[i]}`);
+});
+
+test('pads: the first visit shows only the first upgrade; showAfter reveals pads; the goal is always a visible pad', () => {
+  const s = new Save(new MemStore());
+  const sim = new EmpireSim(s);
+  const on = () => sim.offers.filter((o) => o.on).map((o) => o.name).sort().join(',');
+  eq(on(), 'Bigger Showcase');
+  eq(sim.nextGoal()?.name, 'Bigger Showcase');
+  s.data.empire.biz.burgerStand.vitrine = 5;
+  sim.seedWaiting('burgerStand');
+  run(sim, 30);
+  ok(s.data.totalEarned >= 50, 'sold');
+  ok(on().includes('Lemonade Stand'), `lemonade appears with the first $50: ${on()}`);
+  ok(!on().includes('Bigger Warehouse') && !on().includes('Hire Worker'), `later pads stay hidden: ${on()}`);
+  // every state of a long bot campaign: the goal strip names a pad that is on
+  const r = simulateEconomy(20);
+  ok(r.timeline.length === 20, 'ran');
+  s.data.totalEarned = 1e6; s.data.empire.biz.lemonade.owned = true; sim.refreshOffers();
+  ok(on().includes('Bigger Warehouse') && on().includes('Stronger Arms') && on().includes('Tastier Burgers'), on());
+  const g = sim.nextGoal();
+  ok(g !== null && g.on, 'goal visible');
+});
+
+test('layout: pads >= 3.4 m apart (those that can show together); customers and workers never step on a pad', () => {
+  for (let i = 0; i < PAD_SLOTS.length; i++) for (let j = i + 1; j < PAD_SLOTS.length; j++) {
+    const a = PAD_SLOTS[i], b = PAD_SLOTS[j];
+    if (a.biz && a.biz === b.biz && (a.kind === 'buy') !== (b.kind === 'buy')) continue; // a buy pad and its upgrade pads never show together
+    ok(Math.hypot(a.x - b.x, a.z - b.z) >= 3.4, `${a.id} - ${b.id} ${Math.hypot(a.x - b.x, a.z - b.z).toFixed(2)} m`);
+  }
+  const s = new Save(new MemStore());
+  const e = s.data.empire;
+  for (const id of ['burgerStand', 'fries', 'lemonade', 'donut'] as const) { e.biz[id].owned = true; e.biz[id].levels.showcase = 0; }
+  e.biz.burgerStand.levels.worker = 1; e.biz.fries.levels.worker = 1;
+  e.warehouse.burger = 500; e.warehouse.fries = 500;
+  const sim = new EmpireSim(s);
+  const hits = new Set<string>();
+  const R = 0.3; // body radius
+  for (let t = 0; t < 240; t += 1 / 30) {
+    sim.update(1 / 30);
+    for (const id of ['burgerStand', 'fries', 'lemonade', 'donut'] as const) {
+      const r = sim.rt[id];
+      const pts = r.cust.filter((c) => c.phase !== 0).map((c) => [c.x, c.z]);
+      if (r.worker.on) pts.push([r.worker.x, r.worker.z]);
+      for (const [x, z] of pts) for (const p of PAD_SLOTS) {
+        if (p.kind === 'buy' && p.biz === id) continue; // hidden while the business is owned
+        if (Math.abs(x - p.x) < p.w / 2 + R && Math.abs(z - p.z) < p.d / 2 + R) hits.add(`${id} on ${p.id}`);
+      }
+    }
+  }
+  eq([...hits].join(', '), '', 'no path through a pad');
+  ok(s.data.totalEarned > 0, 'customers bought');
+});
+
+test('customers: come through their own wall gap, wait at an empty counter, buy at once after a restock', () => {
+  const s = new Save(new MemStore());
+  const sim = new EmpireSim(s);
+  run(sim, 30);
+  const r = sim.rt.burgerStand;
+  eq(r.qn, r.spots.length, 'the queue fills while empty');
+  const L = DISTRICT.businesses.burgerStand.entry;
+  ok(Math.hypot(r.outIn[0] - L[0], r.outIn[1] - L[1]) < 1, 'spawned at the entry');
+  eq(s.data.money, 0, 'no stock, no sale');
+  s.data.empire.biz.burgerStand.vitrine = 5;
+  run(sim, sim.saleTime('burgerStand') + 0.05);
+  ok(s.data.money > 0, 'sold right away');
+  run(sim, 20);
+  eq(s.data.empire.biz.burgerStand.vitrine, 0, 'all five sold');
 });
 
 // ---------------------------------------------------------------- report

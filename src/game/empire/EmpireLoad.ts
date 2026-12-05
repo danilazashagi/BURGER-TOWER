@@ -38,10 +38,16 @@ export function loadEmpireFile(f: EmpireFile): Promise<GltfLite | null> {
   return p;
 }
 
-/** Starts every empire file one after another; `arrived` runs after each one settles. */
+/** Resolves in the browser's next idle period (a run on screen keeps its frames; capped at 1 s). */
+const idleTurn = (): Promise<void> => new Promise((r) => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => r(), { timeout: 1000 });
+  else setTimeout(r, 50);
+});
+
+/** Starts every empire file one after another (each from an idle period); `arrived` runs after each one settles. */
 export function prefetchEmpire(arrived?: () => void): Promise<void> {
   let chain: Promise<unknown> = Promise.resolve();
-  for (const f of EMPIRE_FILES) chain = chain.then(() => loadEmpireFile(f)).then(() => arrived?.());
+  for (const f of EMPIRE_FILES) chain = chain.then(() => (empireLoaded.has(f) ? undefined : idleTurn())).then(() => loadEmpireFile(f)).then(() => arrived?.());
   return chain.then(() => undefined);
 }
 

@@ -4,7 +4,8 @@
 // (pure, runs in every state); this scene only feeds it the player position while open and draws its state:
 // warehouse stock, the player's carried stack (springy), vitrine items, customers / workers, pads, boxes in flight.
 // Every product is drawn through ProductMeshes (one InstancedMesh per product part). Models: district.glb /
-// products.glb / player.glb / people.glb when loaded (lazy, applied while closed), else procedural placeholders.
+// products.glb / player.glb / people.glb when loaded (fetched after boot, applied in idle slices; a late file swaps
+// in at a calm moment while open), else procedural placeholders.
 
 import * as THREE from 'three';
 import type { SfxId } from '../audio/Audio';
@@ -42,7 +43,7 @@ export interface EmpireHost {
   onBuilt(o: Readonly<PadOffer>): void;
   /** The player walked onto the RUN circle. */
   onRunPad(): void;
-  /** Lazily arrived models can be applied (only while closed). */
+  /** A lazily loaded model arrived (Game schedules the idle preparation; while open the scene swaps it itself). */
   modelsArrived?(): void;
 }
 
@@ -322,17 +323,17 @@ export class EmpireScene {
   // ------------------------------------------------------------ assets
 
   loadModels(): void {
-    prefetchEmpire(() => { if (!this.active && this.pending()) this.host.modelsArrived?.(); });
+    prefetchEmpire(() => { if (this.pending()) this.host.modelsArrived?.(); });
   }
 
-  private pending(): boolean {
+  /** A loaded file is waiting to be applied. */
+  pending(): boolean {
     for (const [f, g] of empireLoaded) if (g && !this.applied.has(f)) return true;
     return false;
   }
 
-  /** Applies arrived files (only while closed: nothing visibly swaps under the player). */
-  private applyPending(): void {
-    if (this.active) return;
+  /** Applies ONE arrived file (cheap: clones / re-parents, no GPU work). Returns false if none was waiting. */
+  private applyOne(): boolean {
     for (const [f, g] of empireLoaded) {
       if (!g || this.applied.has(f)) continue;
       this.applied.add(f);
@@ -342,24 +343,49 @@ export class EmpireScene {
       else if (f === 'district') { if (this.map.applyGlb(g.scene)) { this.composeGrid(); this.syncStages(true); } }
       this.warmed = false;
       this.compiled = false;
+      return true;
     }
+    return false;
   }
 
-  /** Idle preparation step (results / ready screens): models, async compile, then the shadow warm. False = done. */
-  prepareStep(): boolean {
+  /** Applies every arrived file (open). */
+  private applyPending(): void { while (this.applyOne()) { /* next */ } }
+
+  /**
+   * Idle preparation step (any non-empire state). `light` (a run is on screen): only applies an arrived file (a few
+   * ms, no GPU work). Otherwise also the async program compile and then the shadow / texture warm draw. Returns
+   * true while more work is left.
+   */
+  prepareStep(light = false): boolean {
     if (this.active) return false;
     this.loadModels();
-    if (this.pending()) { this.applyPending(); return true; }
-    if (this.warmed) return false;
+    if (this.applyOne()) return true;
+    if (light || this.warmed) return false;
     if (this.compiling) return true;
     if (!this.compiled) {
       this.compiling = true;
       this.warmSetup(true);
-      this.host.renderer.compileAsync(this.scene, this.camera).catch(() => undefined).then(() => { this.compiling = false; this.compiled = true; this.warmSetup(false); });
+      this.host.renderer.compileAsync(this.scene, this.camera).catch(() => undefined).then(() => { this.compiling = false; this.compiled = true; if (!this.active) this.warmSetup(false); });
       return true;
     }
     this.prepare();
     return !empireSettled();
+  }
+
+  /**
+   * While the empire is open: a model that arrived after the open is swapped in at a calm moment (no box in flight,
+   * the player outside the transfer zones and pads, no build animation): one quick swap beats a placeholder visit.
+   * Its programs compile in the background (KHR_parallel_shader_compile where available).
+   */
+  private swapWhileOpen(): void {
+    if (!this.pending() || this.compiling) return;
+    if (this.host.sim.zone >= 0 || this.flights.some((f) => f.on) || this.pads.some((p) => p.draining || p.dwell > 0)) return;
+    for (const v of this.map.views.values()) if (v.buildT >= 0) return;
+    if (!this.applyOne()) return;
+    this.player.setCarry(this.host.sim.state.carried.length > 0);
+    this.syncStages(true);
+    this.compiling = true;
+    this.host.renderer.compileAsync(this.scene, this.camera).catch(() => undefined).then(() => { this.compiling = false; this.compiled = true; });
   }
 
   /** Shows one instance of every product + every pad / people mesh for a warm-up pass. */
@@ -510,6 +536,7 @@ export class EmpireScene {
 
     // ---- the economy step (lock holder only) with the player's position: transfers fire visual events
     if (this.host.canAct()) sim.update(dt, this.pos.x, this.pos.z);
+    this.swapWhileOpen();
     this.pickT -= dt;
     if (this.pickT <= 0) { this.pickN = 0; this.placeN = 0; }
     this.player.setCarry(sim.state.carried.length > 0);

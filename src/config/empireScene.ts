@@ -32,6 +32,10 @@ export const EMPIRE_VIEW = {
   /** Pad tag scale on phones. */
   padTagScaleCompact: 0.82,
   padNameNear: 4.5,
+  /** Onboarding (EmpireUI): "Earn Money" stays this long after the first coin before the restock hint returns;
+   *  "Make more burgers!" shows this long after the first purchase (later only when the burgers ran out). */
+  earnHintTime: 3.5,
+  moreHintTime: 6,
 } as const;
 
 /** Follow camera (critically damped exact spring, fixed yaw). Desktop shows nearly the whole district. */

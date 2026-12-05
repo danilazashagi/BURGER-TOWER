@@ -21,11 +21,17 @@ export interface BizLayout {
   machine: P2;
   buyPad?: P2;
   pads: P2[];
+  /** Where this business's customers appear: outside the wall in front of one of `wall.gates` (they walk in
+   *  through that gap and leave the same way). */
+  entry: P2;
 }
+
+/** An extra wall gap (customer gate): `span` runs along the wall (z for west / east, x for south / north). */
+export interface WallGate { side: 'west' | 'east' | 'south' | 'north'; span: P2 }
 
 export interface DistrictLayout {
   bounds: readonly [number, number, number, number];
-  wall: { height: number; thick: number; gate: P2 };
+  wall: { height: number; thick: number; gate: P2; gates?: WallGate[] };
   entrance: P2;
   spawn: P2;
   runPad: { pos: P2; r: number };

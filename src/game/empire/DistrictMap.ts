@@ -206,11 +206,20 @@ export class DistrictMap {
       this.colliders.push([Math.min(ax, bx) - t / 2, Math.min(az, bz) - t / 2, Math.max(ax, bx) + t / 2, Math.max(az, bz) + t / 2]);
     };
     const [g0, g1] = W.gate;
-    seg(x0, z0, x1, z0);
-    seg(x0, z0, x0, z1);
-    seg(x1, z0, x1, z1);
-    seg(x0, z1, g0, z1);
-    seg(g1, z1, x1, z1);
+    // each side is split around its gaps (the main south gate + the customer gates, district1.json wall.gates)
+    const run = (side: 'west' | 'east' | 'south' | 'north', a: number, b: number, at: number) => {
+      const gaps = (W.gates ?? []).filter((g) => g.side === side).map((g) => [Math.min(g.span[0], g.span[1]), Math.max(g.span[0], g.span[1])] as const);
+      if (side === 'south') gaps.push([g0, g1]);
+      gaps.sort((p, q) => p[0] - q[0]);
+      let s = a;
+      const put = (u: number, v: number) => { if (side === 'west' || side === 'east') seg(at, u, at, v); else seg(u, at, v, at); };
+      for (const [u, v] of gaps) { if (u > s) put(s, u); s = Math.max(s, v); }
+      if (b > s) put(s, b);
+    };
+    run('north', x0, x1, z0);
+    run('west', z0, z1, x0);
+    run('east', z0, z1, x1);
+    run('south', x0, x1, z1);
     // corner posts
     for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const) k.rbox(t + 0.3, h + 0.35, t + 0.3, 0.1, x, 0, z, { c: '#fff1d8', ...F.paint });
     // RUN gate: striped pillars, checker header with the sign

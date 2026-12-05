@@ -84,6 +84,8 @@ export interface SimCustomer {
   look: number;
   /** Set on the sale step, cleared by the scene (pay animation trigger). */
   paid: boolean;
+  /** Front customer with stock on the vitrine: the sale timer `t` runs (also during the last steps forward). */
+  serving: boolean;
 }
 
 export const WPHASE = { home: 0, toWh: 1, load: 2, back: 3, unload: 4 } as const;
@@ -119,12 +121,36 @@ export interface BizRuntime {
   /** Spots (x, z) of the queue, front first. */
   spots: ReadonlyArray<readonly [number, number]>;
   side: number;
+  /** Customer entry: outside the wall (spawn / despawn) and just inside its gap, for the in / out lanes. */
+  outIn: readonly [number, number];
+  gateInIn: readonly [number, number];
+  outOut: readonly [number, number];
+  gateInOut: readonly [number, number];
+  /** z of the point behind the queue (arrivals turn in there) and of the leavers' lane past it. */
+  approachZ: number;
+  exitZ: number;
+}
+
+/**
+ * Customer lanes through a business's wall gap (district1.json `entry`): the outside point and the point just
+ * inside the wall, shifted along the wall by ±lane (arrivals and leavers keep apart).
+ */
+export function entryLanes(entry: readonly [number, number], lane: number): { outer: [number, number]; inner: [number, number] }[] {
+  const [x0, z0, x1, z1] = DISTRICT.bounds, k = EMPIRE_SIM.gateInset;
+  const [ex, ez] = entry;
+  // the wall the entry stands outside of: inward normal (nx, nz), along-wall axis (ax, az)
+  let nx = 0, nz = 0;
+  if (ex < x0) nx = 1; else if (ex > x1) nx = -1; else if (ez > z1) nz = -1; else nz = 1;
+  const ax = Math.abs(nz), az = Math.abs(nx);
+  const ix = nx > 0 ? x0 + k : nx < 0 ? x1 - k : ex, iz = nz < 0 ? z1 - k : nz > 0 ? z0 + k : ez;
+  return [-1, 1].map((s) => ({ outer: [ex + ax * lane * s, ez + az * lane * s] as [number, number], inner: [ix + ax * lane * s, iz + az * lane * s] as [number, number] }));
 }
 
 const tmpOut = { paid: 0, done: false };
+const spotTmp: [number, number] = [0, 0];
 
 function mkCustomer(): SimCustomer {
-  return { phase: PHASE.off, x: 0, z: 0, yaw: Math.PI, speed: 0, path: new Float32Array(16), n: 0, wp: 0, q: -1, t: 0, look: 0, paid: false };
+  return { phase: PHASE.off, x: 0, z: 0, yaw: Math.PI, speed: 0, path: new Float32Array(16), n: 0, wp: 0, q: -1, t: 0, look: 0, paid: false, serving: false };
 }
 
 /** Moves (x, z) toward the current waypoint; returns true when the path end is reached. */
@@ -163,12 +189,12 @@ export class EmpireSim {
   private lookN = 0;
   /** Sales $ since the last read (economy sim / HUD). */
   salesAcc = 0;
-  private readonly gateIn: readonly [number, number];
+  /** totalEarned at which a hidden pad / business appears next (refreshOffers recomputes it). */
+  private revealAt = Infinity;
 
   constructor(save: SimSave) {
     this.save = save;
     const D = DISTRICT;
-    this.gateIn = [(D.wall.gate[0] + D.wall.gate[1]) / 2, D.bounds[3] - EMPIRE_SIM.gateInset];
     const rt = {} as Record<BizId, BizRuntime>;
     const pk = D.warehouse.pickup;
     for (const id of BIZ_IDS) {
@@ -179,12 +205,21 @@ export class EmpireSim {
       const st = L.stock ?? L.vitrine;
       const front = [st[0], st[1] + st[3] / 2 + EMPIRE_SIM.workerFront] as const;
       const whPoint = [pk[0] - side * (pk[2] / 2 - EMPIRE_SIM.workerPickupInset), pk[1]] as const;
+      // arrivals use the lane nearer the queue, leavers the other one
+      const [la, lb] = entryLanes(L.entry, EMPIRE_SIM.entryLane);
+      const back = spots[spots.length - 1];
+      const near = Math.hypot(la.inner[0] - back[0], la.inner[1] - back[1]) <= Math.hypot(lb.inner[0] - back[0], lb.inner[1] - back[1]);
+      const lin = near ? la : lb, lout = near ? lb : la;
+      // a south-wall gate is right behind the queue: never walk past the gap and back
+      const south = L.entry[1] > D.bounds[3];
+      const approachZ = south ? Math.min(back[1] + EMPIRE_SIM.queueApproach, lin.inner[1]) : back[1] + EMPIRE_SIM.queueApproach;
+      const exitZ = south ? Math.min(back[1] + EMPIRE_SIM.queueApproach + EMPIRE_SIM.entryLane, lout.inner[1]) : back[1] + EMPIRE_SIM.queueApproach + EMPIRE_SIM.entryLane;
       const cust: SimCustomer[] = [];
-      for (let i = 0; i < spots.length + EMPIRE_SIM.leavingPool; i++) cust.push(mkCustomer());
+      for (let i = 0; i < spots.length + EMPIRE_SIM.pipeline + EMPIRE_SIM.leavingPool; i++) cust.push(mkCustomer());
       rt[id] = {
-        id, product: BUSINESSES[id].product, big: BUSINESSES[id].kind === 'big', cust, queue: new Int16Array(spots.length), qn: 0, spawnT: 0, prodT: 0,
+        id, product: BUSINESSES[id].product, big: BUSINESSES[id].kind === 'big', cust, queue: new Int16Array(spots.length + EMPIRE_SIM.pipeline), qn: 0, spawnT: 0, prodT: 0,
         worker: { on: false, phase: WPHASE.home, x: home[0], z: home[1], yaw: 0, speed: 0, path: new Float32Array(8), n: 0, wp: 0, t: 0 },
-        home, front, whPoint, spots, side,
+        home, front, whPoint, spots, side, outIn: lin.outer, gateInIn: lin.inner, outOut: lout.outer, gateInOut: lout.inner, approachZ, exitZ,
       };
     }
     this.rt = rt;
@@ -267,7 +302,7 @@ export class EmpireSim {
     const ci = r.cust.findIndex((c) => c.phase === PHASE.off);
     if (ci < 0) return;
     const c = r.cust[ci], spot = r.spots[0];
-    c.phase = PHASE.walk; c.q = 0; c.paid = false; c.t = 0; c.look = this.lookN++ % 9;
+    c.phase = PHASE.walk; c.q = 0; c.paid = false; c.serving = false; c.t = 0; c.look = this.lookN++ % 9;
     c.x = spot[0]; c.z = spot[1]; c.yaw = Math.PI; c.n = 0; c.wp = 0;
     r.queue[r.qn++] = ci;
     r.spawnT = 0;
@@ -288,7 +323,7 @@ export class EmpireSim {
         this.fill(o, `buy.${id}`, null, b.name, '', b.buyCost, 1, 1, 0);
       } else if (sl.kind === 'global') {
         const t = GLOBAL_TRACKS[sl.global!], lv = s.global[sl.global!];
-        if (lv >= t.levels.length) continue;
+        if (lv >= t.levels.length || !this.shown(t)) continue;
         this.fill(o, `g.${t.key}`, t.key, t.name, t.unit, t.levels[lv].cost, lv + 1, t.levels.length, t.levels[lv].value);
       } else {
         const id = sl.biz!;
@@ -299,7 +334,29 @@ export class EmpireSim {
         this.fill(o, `${id}.${t.key}`, t.key, t.name, t.unit, t.levels[lv].cost, lv + 1, t.levels.length, t.levels[lv].value);
       }
     }
+    this.revealAt = this.nextReveal();
     this.version++;
+  }
+
+  /** `showAfter` of a track (or a business unlock): met yet? */
+  private shown(t: { showAfter?: UpgradeTrack['showAfter'] }): boolean {
+    const a = t.showAfter;
+    if (!a) return true;
+    if (a.owned && !this.state.biz[a.owned].owned) return false;
+    return a.totalEarned === undefined || this.save.data.totalEarned >= a.totalEarned;
+  }
+
+  /** The lowest totalEarned threshold that would reveal something still hidden (Infinity = none). */
+  private nextReveal(): number {
+    const te = this.save.data.totalEarned;
+    let m = Infinity;
+    const see = (v: number | undefined) => { if (v !== undefined && v > te && v < m) m = v; };
+    for (const id of BIZ_IDS) {
+      see(BUSINESSES[id].unlock?.totalEarned);
+      for (const t of BUSINESSES[id].tracks) see(t.showAfter?.totalEarned);
+    }
+    for (const k in GLOBAL_TRACKS) see(GLOBAL_TRACKS[k as GlobalUpgradeKey].showAfter?.totalEarned);
+    return m;
   }
 
   private fill(o: PadOffer, key: string, track: PadOffer['track'], name: string, unit: string, cost: number, level: number, max: number, value: number): void {
@@ -317,6 +374,7 @@ export class EmpireSim {
       if (t.pad !== index || b.levels[t.key as BizUpgradeKey] >= t.levels.length) continue;
       let ok = true;
       if (t.requires) for (const k in t.requires) if (b.levels[k as BizUpgradeKey] < (t.requires[k as BizUpgradeKey] ?? 0)) ok = false;
+      if (ok && !this.shown(t)) ok = false;
       if (ok) return t;
     }
     return null;
@@ -367,12 +425,17 @@ export class EmpireSim {
     else s.biz[o.biz!].levels[o.track as BizUpgradeKey]++;
   }
 
-  /** The cheapest visible business purchase, else the cheapest visible upgrade (the "Next:" strip). */
+  /**
+   * The "Next:" strip: the visible pad with the smallest remaining price, a business counting half (a new business
+   * is the bigger goal, so it wins against an upgrade up to twice as cheap). Only visible pads: never a hidden one.
+   */
   nextGoal(): PadOffer | null {
-    let best: PadOffer | null = null;
-    for (const o of this.offers) if (o.on && o.kind === 'buy' && (!best || o.cost - o.deposit < best.cost - best.deposit)) best = o;
-    if (best) return best;
-    for (const o of this.offers) if (o.on && (!best || o.cost - o.deposit < best.cost - best.deposit)) best = o;
+    let best: PadOffer | null = null, bs = Infinity;
+    for (const o of this.offers) {
+      if (!o.on) continue;
+      const sc = (o.cost - o.deposit) * (o.kind === 'buy' ? 0.5 : 1);
+      if (sc < bs) { bs = sc; best = o; }
+    }
     return best;
   }
 
@@ -565,70 +628,90 @@ export class EmpireSim {
   private customers(id: BizId, dt: number): void {
     const r = this.rt[id], b = this.state.biz[id];
     const v = EMPIRE_FEEL.customerSpeed;
-    // spawn: a free queue spot, unreserved stock, the walk-in gap elapsed
+    // spawn: a free queue spot and the walk-in gap elapsed. Customers come and wait even while the vitrine is
+    // empty (demand shows; nobody buys without stock), so a restock sells at once instead of after a walk-in.
+    // Beyond the queue spots, more customers are already on their way while the vitrine holds more stock than the
+    // queue can buy (the walk-in takes several seconds; without them the walk would cap the sale rate). They wait
+    // behind the queue if they arrive early.
     r.spawnT += dt;
-    if (r.qn < r.spots.length && b.vitrine > r.qn && r.spawnT >= BUSINESSES[id].customerGap) {
+    const maxQ = r.spots.length + Math.min(EMPIRE_SIM.pipeline, Math.max(0, b.vitrine - r.spots.length));
+    if (r.qn < maxQ && r.spawnT >= BUSINESSES[id].customerGap) {
       const ci = r.cust.findIndex((c) => c.phase === PHASE.off);
       if (ci >= 0) {
         r.spawnT = 0;
         const c = r.cust[ci];
-        const back = r.spots[r.spots.length - 1], spot = r.spots[r.qn];
-        c.phase = PHASE.walk; c.q = r.qn; c.paid = false; c.t = 0;
+        const back = r.spots[r.spots.length - 1];
+        this.spotOf(r, r.qn, spotTmp);
+        c.phase = PHASE.walk; c.q = r.qn; c.paid = false; c.serving = false; c.t = 0;
         c.look = this.lookN++ % 9;
-        c.x = DISTRICT.entrance[0]; c.z = DISTRICT.entrance[1];
-        setPath(c, this.gateIn[0], this.gateIn[1], back[0], back[1] + 1.2, spot[0], spot[1]);
+        c.x = r.outIn[0]; c.z = r.outIn[1];
+        setPath(c, r.gateInIn[0], r.gateInIn[1], back[0], r.approachZ, spotTmp[0], spotTmp[1]);
         r.queue[r.qn++] = ci;
         this.ev.customerSpawn?.(id, ci);
       }
     }
-    if (r.qn === 0) r.spawnT = Math.min(r.spawnT, BUSINESSES[id].customerGap);
+    if (r.qn >= maxQ) r.spawnT = Math.min(r.spawnT, BUSINESSES[id].customerGap);
     for (let ci = 0; ci < r.cust.length; ci++) {
       const c = r.cust[ci];
       if (c.phase === PHASE.off) continue;
-      if (c.phase === PHASE.walk) {
-        if (walk(c, v, dt)) {
-          c.speed = 0;
-          c.yaw = Math.PI; // face the vitrine (north)
-          // the front customer is served once there is stock (a seeded waiter may wait for the first restock)
-          if (c.q === 0 && b.vitrine > 0) { c.phase = PHASE.buy; c.t = this.saleTime(id); }
-        }
-      } else if (c.phase === PHASE.buy) {
+      if (c.phase === PHASE.leave) {
+        if (walk(c, v, dt)) { c.phase = PHASE.off; this.ev.customerLeave?.(id, ci); }
+        continue;
+      }
+      if (c.phase === PHASE.walk && walk(c, v, dt)) {
         c.speed = 0;
+        c.yaw = Math.PI; // face the vitrine (north)
+        c.phase = PHASE.buy; // at its spot: waits (for its turn, or for stock)
+      } else if (c.phase === PHASE.buy) c.speed = 0;
+      // the front customer's sale timer runs once there is stock (also while it takes the last steps forward);
+      // the sale itself happens at the counter
+      if (c.q === 0 && b.vitrine > 0) {
+        if (!c.serving) { c.serving = true; c.t = this.saleTime(id); }
         c.t -= dt;
-        if (c.t <= 0) this.sell(id, ci);
-      } else if (walk(c, v, dt)) {
-        c.phase = PHASE.off;
-        this.ev.customerLeave?.(id, ci);
+        if (c.t <= 0 && c.phase === PHASE.buy) this.sell(id, ci);
       }
     }
   }
 
+  /** Where queue place q stands: a queue spot, or (customers on their way beyond the spots) behind the queue,
+   *  1 m apart toward the business's gap. */
+  private spotOf(r: BizRuntime, q: number, out: [number, number]): [number, number] {
+    if (q < r.spots.length) { out[0] = r.spots[q][0]; out[1] = r.spots[q][1]; return out; }
+    const bx = r.spots[r.spots.length - 1][0], bz = r.approachZ;
+    const dx = r.gateInIn[0] - bx, dz = r.gateInIn[1] - bz, d = Math.hypot(dx, dz);
+    const k = d > 1e-3 ? Math.min(d, q - r.spots.length) / d : 0;
+    out[0] = bx + dx * k; out[1] = bz + dz * k;
+    return out;
+  }
+
   private sell(id: BizId, ci: number): void {
     const r = this.rt[id], b = this.state.biz[id], c = r.cust[ci];
-    if (b.vitrine <= 0) { c.t = 0.2; return; } // never without stock (reservations make this unreachable)
+    if (b.vitrine <= 0) { c.serving = false; return; }
     const slot = --b.vitrine;
     const amount = Math.max(0, Math.round(this.price(id)));
     this.save.addMoney(amount);
     this.salesAcc += amount;
     this.markDirty();
     c.paid = true;
-    // leave: step aside toward the centre, out through the gate
+    c.serving = false;
+    // leave: step aside toward the district centre, behind the queue, out through the business's own gap
     const sp = r.spots[0];
+    const sx = sp[0] + r.side * EMPIRE_SIM.exitStep;
     c.phase = PHASE.leave; c.q = -1;
-    setPath(c, sp[0] + r.side * EMPIRE_SIM.exitStep, sp[1] + 0.4, this.gateIn[0], this.gateIn[1], DISTRICT.entrance[0], DISTRICT.entrance[1]);
+    setPath(c, sx, sp[1] + 0.4, sx, r.exitZ, r.gateInOut[0], r.gateInOut[1], r.outOut[0], r.outOut[1]);
     // the queue advances
     for (let k = 1; k < r.qn; k++) {
       const qi = r.queue[k];
       r.queue[k - 1] = qi;
       const q = r.cust[qi];
       q.q = k - 1;
-      const to = r.spots[k - 1];
+      const to = this.spotOf(r, k - 1, spotTmp);
       if (q.phase === PHASE.walk && q.wp < q.n) { q.path[(q.n - 1) * 2] = to[0]; q.path[(q.n - 1) * 2 + 1] = to[1]; }
       else { setPath(q, to[0], to[1]); q.phase = PHASE.walk; }
     }
     r.qn--;
     this.ev.sale?.(id, amount, slot, ci);
-    if (!this.offers.every((o) => o.kind !== 'buy' || o.on || this.state.biz[o.biz!].owned)) this.refreshOffers(); // totalEarned unlocks
+    if (this.save.data.totalEarned >= this.revealAt) this.refreshOffers(); // totalEarned unlocks / showAfter
   }
 
   // ------------------------------------------------------------ dev

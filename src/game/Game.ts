@@ -212,8 +212,11 @@ export class Game {
   private hitStop = 0;
   /** Camera kick spring (directional impulse on hits/landings). */
   private kickX = 0; private kickY = 0; private kickVX = 0; private kickVY = 0;
-  /** Game-time countdown before the first-level hint hides. */
-  private hintTimer = 0;
+  /** First-level run hints: 0 off · 1 "Drag to Move" · 2 waiting for the first pickups · 3 "Collect Food" · 4 done. */
+  private runTut = 0;
+  private tutSteer = 0;
+  private tutPicks = 0;
+  private tutT = 0;
   private zoomH = 0;
   /** TALL mode: smoothed lateral 3/4 offset and lateral follow of the run camera (rule B). */
   private camSide = 0;
@@ -393,11 +396,11 @@ export class Game {
     if (!this.cleanSave) this.offerOffline(this.passive.start(!document.hidden));
     else this.passive.start(!document.hidden);
     this.markUnlocksSeenSilently();
-    // Empire models (lazy): fetched once a run has been played; each arrival is applied in idle slices on the
-    // ready / results screens and the scene is compiled in the background, so the first open is instant.
-    setTimeout(() => {
-      if (this.save.data.stats.runs > 0) void prefetchEmpire(() => this.prepareTown());
-    }, 2500);
+    // Empire models: fetched one after another 2.5 s after boot on every save (after the run's own assets; a clean
+    // save is on its first run by then). Each arrival is applied in idle slices (during a run only the cheap apply),
+    // the scene is compiled and warmed in idle time on the finish / results / ready screens, so even the first
+    // "My Empire" shows the real district and characters.
+    setTimeout(() => { void prefetchEmpire(() => this.prepareTown()); }, 2500);
     // finish product box (products.glb `prod_burger`, optional): fetched right after boot so even the first finish
     // has it; swapped in only between runs (applyProductsGlb), its program linked in the background
     setTimeout(() => {
@@ -422,7 +425,9 @@ export class Game {
       this.uiIcons.renderFront(); // this level's tip icons (a run started at once must not render them mid-run)
       return empModels;
     }).then(() => {
-      if (returning) this.ensureTown().prepare();
+      // returning players: built, applied and warmed here; a clean save only builds the (placeholder) scene behind
+      // the loader, so the idle steps during the first run / finish only apply models and compile
+      if (returning) this.ensureTown().prepare(); else this.ensureTown();
       return gpuIdle(this.renderer);
     });
     return Promise.race([ready, new Promise<void>((r) => setTimeout(r, 4500))]).then(() => {
@@ -502,7 +507,7 @@ export class Game {
       onSale: (amount, x, y, z, visible) => this.onEmpireSale(amount, x, y, z, visible),
       onBuilt: (o) => this.onEmpireBuilt(o),
       onRunPad: () => this.leaveTown(),
-      modelsArrived: () => { if (this.state === 'results' || this.state === 'ready') idle(() => this.prepareTown()); },
+      modelsArrived: () => { if (this.state !== 'town') this.prepareTown(); },
     });
     this.town.resize(window.innerWidth, window.innerHeight);
     return this.town;
@@ -516,13 +521,18 @@ export class Game {
   }
   private productIconSrc = '';
 
-  /** Ready / results idle time: build the empire, apply its models and compile its programs before the first open. */
+  /**
+   * Idle-time preparation of the empire before its first open: during a run only arrived models are applied (cheap,
+   * no GPU work); on the finish / results / ready screens also the async program compile and the warm draw.
+   */
   private prepareTown(): void {
-    if (this.plazaPrep) return;
+    if (this.plazaPrep || this.simulating) return;
     this.plazaPrep = true;
     const step = (): void => {
-      if (this.state !== 'results' && this.state !== 'ready') { this.plazaPrep = false; return; }
-      const more = this.ensureTown().prepareStep();
+      const s = this.state;
+      if (s === 'town' || s === 'paused' || this.simulating) { this.plazaPrep = false; return; }
+      const light = s === 'running';
+      const more = this.ensureTown().prepareStep(light);
       if (this.town && this.town.products.source !== this.productIconSrc) this.defineProductIcons();
       if (more) idle(step); else this.plazaPrep = false;
     };
@@ -602,8 +612,9 @@ export class Game {
     if (visible && this.state === 'town' && this.town) {
       this.town.project(x, y, z, this.saleAt);
       if (this.saleAt.on) {
-        this.ui.holdMoney(amount);
-        this.ui.flyCoins(this.saleAt.x, this.saleAt.y, Math.min(4, 1 + Math.floor(amount / 10)), amount, () => undefined, () => this.audio.play('coin'));
+        // the very first sale of a save is a moment ("Earn Money"): more coins, a bigger +$ and a burst at the pill
+        const first = this.save.data.totalEarned <= amount;
+        this.ui.saleCoins(this.saleAt.x, this.saleAt.y, amount, first, () => { if (first) this.audio.play('coin'); }, () => this.audio.play('coin'));
       }
     }
     this.ui.setMoney(this.save.data.money, false);
@@ -642,7 +653,7 @@ export class Game {
     this.stackHidden = false;
     this.d = 0; this.x = 0; this.targetX = 0; this.vx = 0;
     this.combo = 0; this.comboTimer = 0;
-    this.hitStop = 0; this.hintTimer = 0; this.baseY = 0;
+    this.hitStop = 0; this.runTut = 0; this.baseY = 0;
     this.kickX = this.kickY = this.kickVX = this.kickVY = 0;
     this.particles.clear();
     this.result = null;
@@ -775,8 +786,8 @@ export class Game {
       this.state = 'running';
       this.ui.setMenuVisible(false);
       this.gameplayStart();
-      const tut = this.levelIndex === 0;
-      if (tut) this.hintTimer = FEEL.tutorialHintTime;
+      // first level: "Drag to Move" stays until the player really steers (updateRunTut), then "Collect Food" once
+      if (this.levelIndex === 0 && !this.simulating) { this.runTut = 1; this.tutSteer = 0; this.tutPicks = 0; this.tutT = 0; }
       else this.ui.showHint(false);
     }
   }
@@ -915,10 +926,7 @@ export class Game {
     }
     this.comboTimer -= dt;
     if (this.comboTimer <= 0) this.combo = 0;
-    if (this.hintTimer > 0 && this.state === 'running') {
-      this.hintTimer -= dt;
-      if (this.hintTimer <= 0) this.ui.showHint(false);
-    }
+    if (this.runTut > 0 && this.runTut < 4 && this.state === 'running') this.updateRunTut(dt, delta);
     this.stack.base.set(this.x, this.baseY, -this.d);
     this.plate.position.copy(this.stack.base);
     this.plate.rotation.z = -this.vx * 0.012;
@@ -1103,7 +1111,32 @@ export class Game {
     }
   }
 
+  /** First-level hints, taught by doing: the hand stays until a real drag; "Collect Food" as the first pickups near. */
+  private updateRunTut(dt: number, steer: number): void {
+    const H = FEEL.runHints;
+    this.tutT += dt;
+    if (this.runTut === 1) {
+      this.tutSteer += Math.abs(steer);
+      if (this.tutSteer >= H.dragDone) { this.runTut = 2; this.tutT = 0; this.ui.showHint(false); }
+      return;
+    }
+    if (this.runTut === 2) {
+      if (this.seenTips.has('collect')) { this.runTut = 4; return; }
+      // any untaken pickup within the lead time ahead (the list is not sorted by distance)
+      const ahead = this.speed * H.collectLead;
+      if (this.world.level.pickups.some((p) => !p.taken && p.d >= this.d && p.d - this.d <= ahead)) {
+        this.runTut = 3; this.tutT = 0; this.tutPicks = 0;
+        this.seenTips.add('collect'); this.save.markTip('collect');
+        this.ui.showHint(true, 'Collect Food', 'collect');
+      }
+      return;
+    }
+    if (this.tutPicks >= H.collectPicks || this.tutT > H.collectMax) { this.runTut = 4; this.ui.showHint(false); }
+  }
+
   private maybeTip(key: string, d: number): void {
+    // no station / hazard tip while a first-level hint is on screen (one line at a time); it shows once the hint is gone
+    if (this.runTut >= 1 && this.runTut <= 3) return;
     if (this.simulating || this.seenTips.has(key) || d - this.d > 22 * BALANCE.track.zScale || d < this.d) return;
     this.seenTips.add(key);
     this.save.markTip(key);
@@ -1112,6 +1145,7 @@ export class Game {
 
   private collect(p: Pickup): void {
     p.taken = true;
+    if (this.runTut === 3) this.tutPicks++;
     const from = tmpV2.set(p.x, 0.35, -p.d);
     // at the layer cap the item still flies in and is absorbed by the tower (its value counts, no layer)
     this.stack.fly(p.kind, p.cook, from);
@@ -1568,6 +1602,7 @@ export class Game {
   private beginFinish(): void {
     this.audio.stopLoops();
     this.state = 'finishing';
+    this.prepareTown(); // the run is over: compile / warm the empire in the finish's idle time
     this.gameplayStop();
     this.ui.showHint(false);
     this.finishT = 0;

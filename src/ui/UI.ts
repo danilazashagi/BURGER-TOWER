@@ -10,6 +10,7 @@ import { FALLBACK_VARIANT, variantFor, type ExtVariant, type Kind } from '../con
 import { KITCHENS } from '../config/content';
 import { MILESTONES, ENDLESS } from '../config/progression';
 import type { BusinessId, UpgradeIdV2 } from '../config/economy';
+import { CAM_PRESETS, type CamPreset } from '../config/camera';
 import { kitchenMenuMultiplier, type UpgradeInfo } from '../meta/Economy';
 import type { NextGoal } from '../meta/Empire';
 import { allUnlocks, type UnlockEntry } from '../meta/Unlocks';
@@ -685,6 +686,9 @@ export class UI {
     /** Experimental tall tower mode (switching saves and reloads the page). */
     tall?: boolean;
     onTall?: (on: boolean) => void;
+    /** Experimental camera preset (tall mode only; switching saves and reloads the page). */
+    cam?: CamPreset;
+    onCam?: (p: CamPreset) => void;
   }): void {
     this.closeOverlay();
     this.onSfx?.('open');
@@ -699,6 +703,7 @@ export class UI {
     vols.append(this.volumeRow('sfx', 'Sound', opts.sfx, opts.onVolume), this.volumeRow('music', 'Music', opts.music, opts.onVolume));
     body.append(resume, vols);
     if (opts.onTall) body.append(this.tallRow(!!opts.tall, opts.onTall));
+    if (opts.onCam && opts.cam) body.append(this.camRow(opts.cam, opts.onCam));
     body.append(restart);
     o.append(p);
     o.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -716,6 +721,22 @@ export class UI {
     const hint = el('span', 'tall-hint', 'Reloads the game');
     btn.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); onTall(!on); };
     row.append(btn, label, state, hint);
+    return row;
+  }
+
+  /** "Camera (experimental): A / B / C / Old" row: switching saves the choice and reloads the page. */
+  private camRow(cur: CamPreset, onCam: (p: CamPreset) => void): HTMLElement {
+    const row = el('div', 'vol-row tall-row cam-row');
+    const label = el('span', 'vol-name', 'Camera <small>(experimental)</small>');
+    const opts = el('div', 'cam-opts');
+    for (const p of CAM_PRESETS) {
+      const b = el('button', `btn btn-sm ${p === cur ? 'btn-blue' : 'btn-white'}`, p === 'legacy' ? 'Old' : p.toUpperCase());
+      b.setAttribute('aria-label', `Camera ${p === 'legacy' ? 'old' : p.toUpperCase()}`);
+      b.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); if (p !== cur) onCam(p); };
+      opts.append(b);
+    }
+    const hint = el('span', 'tall-hint', 'Reloads the game');
+    row.append(label, opts, hint);
     return row;
   }
 
@@ -1107,7 +1128,7 @@ export class UI {
   }
 
   /** Settings from the ready screen: sound/music (same controls as pause) + reset progress (with confirm). */
-  showSettings(opts: { sfx: VolumeSetting; music: VolumeSetting; onVolume: (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean) => void; onReset?: () => void; tall?: boolean; onTall?: (on: boolean) => void }): void {
+  showSettings(opts: { sfx: VolumeSetting; music: VolumeSetting; onVolume: (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean) => void; onReset?: () => void; tall?: boolean; onTall?: (on: boolean) => void; cam?: CamPreset; onCam?: (p: CamPreset) => void }): void {
     this.onSfx?.('open');
     this.queueModal(() => {
       const m = el('div', 'settings');
@@ -1121,6 +1142,7 @@ export class UI {
         done.onclick = (e) => { e.stopPropagation(); close(); };
         body.append(vols);
         if (opts.onTall) body.append(this.tallRow(!!opts.tall, opts.onTall));
+        if (opts.onCam && opts.cam) body.append(this.camRow(opts.cam, opts.onCam));
         body.append(done);
         if (opts.onReset) {
           const reset = el('button', 'link-btn', `${G.trash}<span>Reset progress</span>`);

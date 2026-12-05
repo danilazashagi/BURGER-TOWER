@@ -638,13 +638,12 @@ export class TownScene {
     }
     if (snap) { this.focus.set(gx, 0, gz); this.focusV.set(0, 0, 0); }
     else {
-      // critically damped spring (smooth, frame-rate independent)
-      const w = 2 / C.follow;
-      const ex = this.focus.x - gx, ez = this.focus.z - gz;
-      const ax = -w * w * ex - 2 * w * this.focusV.x, az = -w * w * ez - 2 * w * this.focusV.z;
-      const h = Math.min(dt, 1 / 30);
-      this.focusV.x += ax * h; this.focusV.z += az * h;
-      this.focus.x += this.focusV.x * h; this.focus.z += this.focusV.z * h;
+      // critically damped spring, exact step (unconditionally stable, the same path at any frame rate or hitch)
+      const w = 2 / C.follow, ex = Math.exp(-w * dt);
+      const ox = this.focus.x - gx, oz = this.focus.z - gz;
+      const tx = (this.focusV.x + w * ox) * dt, tz = (this.focusV.z + w * oz) * dt;
+      this.focusV.x = (this.focusV.x - w * tx) * ex; this.focusV.z = (this.focusV.z - w * tz) * ex;
+      this.focus.x = gx + (ox + tx) * ex; this.focus.z = gz + (oz + tz) * ex;
     }
     const pitch = (C.pitch * Math.PI) / 180;
     this.camera.position.set(this.focus.x, Math.sin(pitch) * this.dist + 0.8, this.focus.z + Math.cos(pitch) * this.dist);

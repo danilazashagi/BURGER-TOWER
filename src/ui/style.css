@@ -669,6 +669,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 
 /* ---- experimental tall tower mode: settings toggle + finish size readout */
 .tall-row .vol-name small { font-size: 11px; font-weight: 800; color: var(--ink-2, #8a7a6a); }
+.cam-row .vol-name { grid-column: 1 / span 3; }
+.cam-opts { grid-column: 1 / span 3; display: flex; gap: 6px; margin-top: 6px; }
+.cam-opts .btn { flex: 1; min-height: 44px; padding: 0 6px; }
+.cam-row .tall-hint { grid-column: 1 / span 3; margin-top: 6px; }
 .tall-hint { grid-column: 2 / span 2; text-align: left; font-size: 12px; font-weight: 800; color: #9a8a7a; }
 .readout { position: absolute; left: 50%; top: calc(var(--top, 0px) + 9%); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; opacity: 0; text-align: center; white-space: nowrap; color: #fff; text-shadow: var(--text-ol); }
 .readout.show { animation: roPop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both; }

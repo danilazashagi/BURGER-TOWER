@@ -6,6 +6,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BALANCE, KITCHEN_HAZARDS as KH, KITCHEN_STATIONS as KS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
 import { TALL, setTowerMode } from '../config/towerMode';
+import { ACTIVE_RUN_CAM, CAM_PRESET, FINISH_WHOLE, TOP_H, setCamPreset, type CamPreset, type RunCamAspect } from '../config/camera';
 import { BUN_SKINS, INGREDIENTS, KIND_BY_ID, isTopBun, type CookState, type Kind } from '../config/ingredients';
 import { activeRecipes, type RecipeDef, type RecipeToken } from '../config/recipes';
 import { HAZARDS_V2, INGREDIENTS_V2, KITCHENS, STATIONS_V2, type KitchenId } from '../config/content';
@@ -444,6 +445,7 @@ export class Game {
       sfx: { on: d.sound, volume: d.settings.sfxVolume }, music: { on: d.music, volume: d.settings.musicVolume }, onVolume: this.onVolume,
       onReset: () => { this.save.reset(); location.reload(); },
       tall: TALL, onTall: (on) => { this.save.write(); setTowerMode(on ? 'tall' : 'classic'); },
+      cam: TALL ? CAM_PRESET : undefined, onCam: (p: CamPreset) => { this.save.write(); setCamPreset(p); },
     });
   }
 
@@ -749,6 +751,7 @@ export class Game {
       onRestart: () => { this.audio.play('click'); this.loadLevel(this.levelIndex); },
       onVolume: this.onVolume,
       tall: TALL, onTall: (on) => { this.save.write(); setTowerMode(on ? 'tall' : 'classic'); },
+      cam: TALL ? CAM_PRESET : undefined, onCam: (p: CamPreset) => { this.save.write(); setCamPreset(p); },
     });
   }
 
@@ -1743,7 +1746,12 @@ export class Game {
       outLook.set(this.x, lookY, z);
       const zf = this.finishZ, TF = FEEL.tall.finish;
       // TALL, big tower: crane tilt-up from the plate to the drawn top before the bun drops
-      if (zf > 0) {
+      if (zf > 0 && ACTIVE_RUN_CAM) {
+        // camera presets: the whole burger (plate to the landing top bun) instead of the crane tilt-up
+        this.wholeShot(t, bunH, tanV, tanH, portrait, tmpV3, tmpV4);
+        outPos.lerp(tmpV3, zf);
+        outLook.lerp(tmpV4, zf);
+      } else if (zf > 0) {
         const c = smoothstep((t - TF.craneFrom) / (TF.craneTo - TF.craneFrom));
         const y0 = this.baseY + PLATE_TOP, top = this.baseY + fh;
         const cd = portrait ? TF.craneDistPortrait : TF.craneDist;
@@ -1780,7 +1788,16 @@ export class Game {
     const ex = blend * Math.max(0, Hc - T.camRiseFrom);
     outPos.set(lx, C.baseHeight + Hc * C.heightPerUnit + ex * T.camRise, z + dist);
     outLook.set(lx * 0.7, Hc * C.lookHeightFactor, z - C.lookAhead - Hc * C.lookAheadPerUnit - ex * T.camLookFar);
-    if (TALL && H > FEEL.tall.cam.from) {
+    if (ACTIVE_RUN_CAM) {
+      // camera presets (src/config/camera.ts): the classic formula up to `from`, then the preset rule
+      const A = portrait ? ACTIVE_RUN_CAM.portrait : ACTIVE_RUN_CAM.desktop;
+      const w = smoothstep((H - A.from) / A.blend);
+      if (w > 0) {
+        this.presetRunCam(A, H, z, tmpV3, tmpV4);
+        outPos.lerp(tmpV3, w);
+        outLook.lerp(tmpV4, w);
+      }
+    } else if (TALL && H > FEEL.tall.cam.from) {
       const w = smoothstep((H - FEEL.tall.cam.from) / FEEL.tall.cam.blend);
       this.tallRunCam(H, portrait, z, tmpV3, tmpV4);
       outPos.lerp(tmpV3, w);
@@ -1811,6 +1828,45 @@ export class Game {
     const aim = portrait ? K.aimPortrait : K.aimLandscape;
     outPos.set(ex, Y, z + D);
     outLook.set(ex + (aim * (px - ex) * R) / D, Y - R * Math.tan(pitch), z - K.lookAhead);
+  }
+
+  /**
+   * Camera preset run rule (src/config/camera.ts header): saturating curves of the drawn height for pitch, distance,
+   * look-ahead and look height; the eye and the look point follow the plate x with the same factor (no rotation from
+   * steering); the lateral 3/4 offset (`camSide`, eased in time) yaws the view by a fixed share `aim`.
+   */
+  private presetRunCam(A: RunCamAspect, H: number, z: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const x = Math.min(1, Math.max(0, (H - A.from) / (TOP_H - A.from)));
+    const e = 1 - Math.pow(1 - x, A.ease);
+    const pitch = THREE.MathUtils.degToRad(A.pitch[0] + (A.pitch[1] - A.pitch[0]) * e);
+    const dist = A.dist[0] + (A.dist[1] - A.dist[0]) * e;
+    const ahead = A.ahead[0] + (A.ahead[1] - A.ahead[0]) * e;
+    const ly = A.lookY[0] + (A.lookY[1] - A.lookY[0]) * e;
+    const S = this.camSide, f = A.follow * this.x;
+    const lx = f + S * (1 - A.aim), ex = f + S;
+    const hor = Math.hypot(dist + ahead, ex - lx);
+    outPos.set(ex, ly + hor * Math.tan(pitch), z + dist);
+    outLook.set(lx, ly, z - ahead);
+  }
+
+  /** Camera preset: target lateral offset for drawn height H (smoothstep over sideFrom..sideTo). */
+  private presetSide(H: number, portrait: boolean): number {
+    const A = portrait ? ACTIVE_RUN_CAM!.portrait : ACTIVE_RUN_CAM!.desktop;
+    return A.side * smoothstep((H - A.sideFrom) / (A.sideTo - A.sideFrom));
+  }
+
+  /**
+   * Camera presets, finish phase 1 on a big tower: the whole burger (plate to the landing top bun) in frame, an exact
+   * frustum fit (fitFrame) from a low 3/4 view with a slow drift (FINISH_WHOLE).
+   */
+  private wholeShot(t: number, bunH: number, tanV: number, tanH: number, portrait: boolean, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const W = portrait ? FINISH_WHOLE.portrait : FINISH_WHOLE.desktop, m = FINISH_WHOLE.margin;
+    const b = this.stack.base, pts = this.framePts, r = 1.25;
+    const top = b.y + PLATE_TOP + this.stack.drawnHeight + bunH + m;
+    pts[0].set(b.x - r, b.y, b.z); pts[1].set(b.x + r, b.y, b.z); pts[2].set(b.x, b.y, b.z - r); pts[3].set(b.x, b.y, b.z + r);
+    pts[4].set(b.x - r, top, b.z); pts[5].set(b.x + r, top, b.z); pts[6].set(b.x, top, b.z - r); pts[7].set(b.x, top, b.z + r);
+    this.tmpV6.copy(b);
+    this.fitFrame(8, W.yaw + FINISH_WHOLE.drift * t, W.pitch, tanH * W.fillW, tanV * W.fillH, W.lowBias, this.tmpV6, W.nearDist, 0, outPos, outLook);
   }
 
   /** TALL lateral offset progress (0 below sideFrom, 1 at sideFrom + sideSpan) for drawn height H. */
@@ -1901,7 +1957,8 @@ export class Game {
 
   private snapCamera(): void {
     this.zoomH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
-    if (TALL) {
+    if (ACTIVE_RUN_CAM) this.camSide = this.presetSide(this.zoomH, this.camera.aspect < 1);
+    else if (TALL) {
       const k = this.tallSideK(this.zoomH), K = FEEL.tall.cam, pt = this.camera.aspect < 1;
       this.camSide = (pt ? K.sidePortrait : K.side) * k;
       this.camFollow = K.followLo + ((pt ? K.followHiPortrait : K.followHi) - K.followLo) * k;
@@ -1915,9 +1972,12 @@ export class Game {
     const C = BALANCE.camera;
     const targetH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
     // TALL: a falling tall tower (knife 13 -> 3 u) lowers the camera more slowly than it rises (no whip)
-    const zr = TALL && targetH < this.zoomH && this.zoomH > FEEL.tall.cam.from ? FEEL.tall.cam.zoomFall : C.zoomSmoothing;
+    const zr = ACTIVE_RUN_CAM ? (targetH < this.zoomH ? ACTIVE_RUN_CAM.zoomFall : ACTIVE_RUN_CAM.zoomRise)
+      : TALL && targetH < this.zoomH && this.zoomH > FEEL.tall.cam.from ? FEEL.tall.cam.zoomFall : C.zoomSmoothing;
     this.zoomH += (targetH - this.zoomH) * (1 - Math.exp(-zr * dt));
-    if (TALL) {
+    if (ACTIVE_RUN_CAM) {
+      this.camSide += (this.presetSide(this.zoomH, this.camera.aspect < 1) - this.camSide) * (1 - Math.exp(-ACTIVE_RUN_CAM.sideRate * dt));
+    } else if (TALL) {
       const K = FEEL.tall.cam, k = this.tallSideK(this.zoomH), ks = 1 - Math.exp(-K.sideRate * dt), pt = this.camera.aspect < 1;
       this.camSide += ((pt ? K.sidePortrait : K.side) * k - this.camSide) * ks;
       this.camFollow += (K.followLo + ((pt ? K.followHiPortrait : K.followHi) - K.followLo) * k - this.camFollow) * ks;
@@ -1934,7 +1994,8 @@ export class Game {
       this.camPos.y += (tmpV.y - this.camPos.y) * k;
       this.camPos.z = tmpV.z;
     }
-    this.camLook.lerp(tmpV2, finishing ? kl : 1 - Math.exp(-10 * dt));
+    // camera presets: the look point is smoothed like the eye, so steering never rotates the view
+    this.camLook.lerp(tmpV2, finishing || ACTIVE_RUN_CAM ? kl : 1 - Math.exp(-10 * dt));
     if (!finishing) this.camLook.z = tmpV2.z;
     this.camera.position.copy(this.camPos);
     if (this.shake > 0) {
@@ -2059,6 +2120,93 @@ export class Game {
       shown: this.stack.disp.length, visualHeight: this.stack.visualHeight.toFixed(2),
       money: this.save.data.money, calls: this.renderer.info.render.calls, tris: this.renderer.info.render.triangles,
     };
+  }
+
+  /**
+   * Dev (QA camera presets): metrics of the rendered camera this frame. Occlusion: rays from the eye to belt points
+   * (y = 0, x in +-3.6, s = 0..40 u ahead of the plate) against the drawn tower (a cylinder of radius `r` from the
+   * plate to the drawn top, its axis following the sway); `occAll` = farthest hidden s on any lane, `occLane` on the
+   * plate's lane (|x - px| <= 1.25). Screen fractions are from the top-left. `fin*` = the finish column (plate to the
+   * landing top bun).
+   */
+  debugCam(r = 1.05, far = 24.3): Record<string, number | string> {
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const b = this.stack.base, eye = cam.position;
+    const top = this.stack.topWorld(new THREE.Vector3());
+    const by = b.y, ty = top.y, H = Math.max(0.01, ty - by);
+    const hidden = (x: number, s: number): boolean => {
+      const pz = b.z - s;
+      for (let i = 0; i <= 24; i++) {
+        const z = b.z - r + (2 * r * i) / 24;
+        const t = (eye.z - z) / (eye.z - pz);
+        if (t <= 0 || t >= 1) continue;
+        const y = eye.y + (0 - eye.y) * t;
+        if (y < by || y > ty) continue;
+        const ax = b.x + (top.x - b.x) * ((y - by) / H);
+        const x0 = eye.x + (x - eye.x) * t;
+        if ((x0 - ax) * (x0 - ax) + (z - b.z) * (z - b.z) < r * r) return true;
+      }
+      return false;
+    };
+    let occAll = 0, occLane = 0;
+    for (let s = 0; s <= 40; s += 0.25) for (let x = -3.6; x <= 3.601; x += 0.1) {
+      if (!hidden(x, s)) continue;
+      occAll = Math.max(occAll, s);
+      if (Math.abs(x - b.x) <= 1.25) occLane = Math.max(occLane, s);
+    }
+    const P = (x: number, y: number, z: number) => { const v = tmpV.set(x, y, z).project(cam); return { x: v.x * 0.5 + 0.5, y: 0.5 - v.y * 0.5, z: v.z }; };
+    const pl = P(b.x, by + 0.1, b.z), tp = P(top.x, ty + 0.1, top.z);
+    const crop = tp.y < 0 ? Math.min(1, -tp.y / Math.max(1e-3, pl.y - tp.y)) : 0;
+    let farIn = 0, farY = 1;
+    for (const x of [-3.6, b.x, 3.6]) { const q = P(x, 0, b.z - far); if (q.x >= 0 && q.x <= 1 && q.y >= 0 && q.y <= 1) farIn++; farY = Math.min(farY, q.y); }
+    const fwd = tmpV2.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const bunH = !this.finishFlags.bun || this.stack.flyerCount > 0 ? INGREDIENTS[this.stack.bunTop].height : 0;
+    const fTop = by + PLATE_TOP + this.stack.drawnHeight + bunH;
+    const fa = P(b.x - 1.2, by, b.z), fb = P(b.x + 1.2, by, b.z), fc = P(b.x - 1.2, fTop, b.z), fd = P(b.x + 1.2, fTop, b.z);
+    const r3 = (v: number) => +v.toFixed(3);
+    return {
+      preset: TALL ? CAM_PRESET : 'classic', state: this.state, layers: this.stack.layers.length, drawn: r3(this.stack.visualHeight), zoomH: r3(this.zoomH), px: r3(b.x),
+      occAll, occLane, plateX: r3(pl.x), plateY: r3(pl.y), topY: r3(tp.y), crop: r3(crop), farIn, farY: r3(farY),
+      distH: r3(Math.hypot(eye.x - b.x, eye.z - b.z)), dist3: r3(eye.distanceTo(b)), eyeY: r3(eye.y),
+      pitch: r3(THREE.MathUtils.radToDeg(Math.asin(-fwd.y))), yaw: r3(THREE.MathUtils.radToDeg(Math.atan2(fwd.x, -fwd.z))),
+      finMinX: r3(Math.min(fa.x, fb.x, fc.x, fd.x)), finMaxX: r3(Math.max(fa.x, fb.x, fc.x, fd.x)), finTopY: r3(Math.min(fc.y, fd.y)), finBotY: r3(Math.max(fa.y, fb.y)),
+    };
+  }
+
+  /**
+   * Dev (QA camera smoothness): steps `seconds` frame by frame (dt 1/60) and records the base camera (camPos/camLook,
+   * before the hit kick and shake) per frame: the largest per-frame change of pitch, yaw (deg) and horizontal eye-plate
+   * distance (steering moves the plate under the lagging eye) and of the eye height, and when. `at` = {time: js} hooks (e.g. a forced knife cut) run before that frame.
+   */
+  debugCamTrace(seconds: number, at: Record<string, () => void> = {}): Record<string, number> {
+    const ang = () => {
+      const dx = this.camLook.x - this.camPos.x, dy = this.camLook.y - this.camPos.y, dz = this.camLook.z - this.camPos.z;
+      return { p: THREE.MathUtils.radToDeg(Math.atan2(-dy, Math.hypot(dx, dz))), y: THREE.MathUtils.radToDeg(Math.atan2(dx, -dz)), d: Math.hypot(this.camPos.x - this.stack.base.x, this.camPos.z - this.stack.base.z), e: this.camPos.y };
+    };
+    const hooks = Object.entries(at).map(([k, f]) => ({ t: Number(k), f, done: false }));
+    let prev = ang();
+    const out = { dPitch: 0, dPitchT: 0, dYaw: 0, dYawT: 0, dDist: 0, dDistT: 0, dEyeY: 0, dEyeYT: 0, minPitch: 90, maxPitch: -90, minYaw: 180, maxYaw: -180, maxDist: 0, frames: 0 };
+    const n = Math.round(seconds * 60);
+    for (let i = 0; i < n; i++) {
+      const t = i / 60;
+      for (const h of hooks) if (!h.done && t >= h.t) { h.done = true; h.f(); }
+      if (this.state !== 'running') break;
+      this.update(1 / 60);
+      const a = ang();
+      const dp = Math.abs(a.p - prev.p), dy = Math.abs(a.y - prev.y), dd = Math.abs(a.d - prev.d);
+      if (dp > out.dPitch) { out.dPitch = dp; out.dPitchT = t; }
+      if (dy > out.dYaw) { out.dYaw = dy; out.dYawT = t; }
+      if (dd > out.dDist) { out.dDist = dd; out.dDistT = t; }
+      if (Math.abs(a.e - prev.e) > out.dEyeY) { out.dEyeY = Math.abs(a.e - prev.e); out.dEyeYT = t; }
+      out.minPitch = Math.min(out.minPitch, a.p); out.maxPitch = Math.max(out.maxPitch, a.p);
+      out.minYaw = Math.min(out.minYaw, a.y); out.maxYaw = Math.max(out.maxYaw, a.y); out.maxDist = Math.max(out.maxDist, a.d);
+      out.frames++;
+      prev = a;
+    }
+    for (const k of Object.keys(out) as Array<keyof typeof out>) out[k] = +out[k].toFixed(3);
+    this.draw();
+    return out;
   }
 
   debugStart(): void { this.onPlayerInput(); }

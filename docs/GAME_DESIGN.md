@@ -192,6 +192,13 @@ Visual only: the payout is computed exactly as before (once, when the top bun la
 - **Finish:** for tall towers, a crane tilt-up and a higher bun drop, then a wide shot with the chef for scale and a "N LAYERS!" readout (+0.5 s at most, total ≤ 5.3 s, skippable). Small burgers keep the classic finish plus the readout.
 - **Perf target:** run tris ≤ 0.65M, draw calls ≤ classic + 5. Shadow frustum growth needs a decision (it would reduce shadow texel density).
 
+### Camera presets [P] (user request 2026-12-05; experimental, tall mode only)
+- Switch `?cam=a|b|c|legacy` or Settings/Pause "Camera (experimental)"; default A; Old = the tall run camera above. Numbers: `src/config/camera.ts`.
+- Up to 3 u drawn height (≈ k ≤ 15–20) the classic framing; then a smooth saturating curve of the drawn height sets pitch, distance, look point and a slowly eased 3/4 side offset. Eye and look follow the plate with the same factor (steering never rotates the view); a loss lowers the camera at 1/s.
+- **A Base chase:** look point on the belt ahead of the plate; desktop pitch 32→45°, eye ≈ 15 u, offset 7.75 u; top crops above ≈ 10.5 u. **B High 3/4:** pitch → 52°, eye ≈ 22 u, offset 8.5 u, the whole tower in frame. **C Low hero:** eye ≈ 10 u, pitch 30°, the tower runs out of the top (≈ 40% cropped). Portrait: 58° / 60° / 54° (the narrow view cannot fit a large offset, so the eye clears the tower instead).
+- Guarantee: no belt point ≥ 10 u ahead hidden by the drawn tower, on any lane, for any plate x; the belt 24.3 u ahead (1.5 s at 16.2 u/s) in frame.
+- Finish: from the line to the bun landing a whole-burger shot (plate to the landing top bun, low 3/4) replaces the crane tilt-up; then the scale and pickup shots as before. Timeline unchanged.
+
 ## Kitchens [A][I]
 Implemented: pools, featured recipes, bun skin, menu multiplier and a palette swap (floor, walls, belt body, trims, counters, sky). Themed props are art follow-up.
 | # | Kitchen | Levels | Palette / props (art hints) | Unlocks | Menu × |

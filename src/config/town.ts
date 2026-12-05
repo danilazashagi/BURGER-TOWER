@@ -60,7 +60,8 @@ export const TOWN = {
   /**
    * Follow camera: fixed yaw, pitch, damped follow (critically damped spring time); `lead` aims this far north of the
    * player. The distance fits `viewWidth*` metres across the screen at the focus (phones see a narrower strip),
-   * clamped to [distMin, distMax].
+   * clamped to [distMin, distMax] and fixed per aspect (only resize changes it). The spring is stepped exactly (no
+   * dt clamp: a frame hitch never makes it lag and catch up). The look-ahead uses the eased player velocity.
    */
   camera: { pitch: 50, fovDesktop: 40, fovPortrait: 55, viewWidthDesktop: 32, viewWidthPortrait: 14.5, distMin: 18, distMax: 34, follow: 0.25, lookAhead: 0.35, lead: 2.5 },
   /** Queue: customers per owned business = min(stage, max) (+ one staff figure). */

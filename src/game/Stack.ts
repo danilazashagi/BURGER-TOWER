@@ -15,7 +15,7 @@ import { BALANCE, KITCHEN_STATIONS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR } from '../config/feel';
 import { TALL } from '../config/towerMode';
 import {
-  BBQ_HEIGHT, BBQ_VALUE, INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, isEndBun, isTopBun, variantFor,
+  INGREDIENTS, MELT_HEIGHT, MELT_VALUE, SAUCE_HEIGHT, SAUCE_VALUE, isEndBun, isTopBun, variantFor,
   type AnyVariant, type CookState, type Kind,
 } from '../config/ingredients';
 import { RECIPES, type RecipeDef } from '../config/recipes';
@@ -36,8 +36,6 @@ export interface Layer {
   cook: CookState;
   melt: boolean;
   sauce: boolean;
-  /** BBQ coating (v0.2 BBQ Smoker). */
-  bbq: boolean;
   spoiled: boolean;
   charred: boolean;
   rotY: number;
@@ -59,7 +57,6 @@ export interface Layer {
   /** Spread timers for melted cheese / sauce (negative = waiting in the sweep). */
   meltT: number;
   sauceT: number;
-  bbqT: number;
   // ---- display list (visual only)
   /** Drawn: part of the display list. */
   shown: boolean;
@@ -199,9 +196,8 @@ export class Stack {
   /** Visual height plus items in flight (camera framing). */
   pendingHeight = 0;
   valueMultiplier = 0; // from gates (additive %)
-  /** Ketchup passes (v0.1 "sauce"); shares the max-passes cap with BBQ passes. */
+  /** Ketchup passes (v0.1 "sauce"), capped at maxSaucePasses. */
   saucePasses = 0;
-  bbqPasses = 0;
   /** Toaster used this run (+value, once per run). */
   toasted = false;
   /** Start/finish bun kinds of the current kitchen. */
@@ -239,7 +235,6 @@ export class Stack {
     this.landT = 10; this.landAmp = 0;
     this.valueMultiplier = 0;
     this.saucePasses = 0;
-    this.bbqPasses = 0;
     this.toasted = false;
     this.frozen = false;
     this.drawLimit = Infinity;
@@ -249,11 +244,11 @@ export class Stack {
 
   private makeLayer(kind: Kind, cook: CookState): Layer {
     const l = this.pool.pop() ?? ({ flashColor: new THREE.Color() } as Layer);
-    l.kind = kind; l.cook = cook; l.melt = false; l.sauce = false; l.bbq = false; l.spoiled = false; l.charred = false;
+    l.kind = kind; l.cook = cook; l.melt = false; l.sauce = false; l.spoiled = false; l.charred = false;
     l.rotY = isEndBun(kind) ? 0 : Math.random() * Math.PI * 2;
     l.age = 10; l.flash = 0; l.y = 0; l.h = INGREDIENTS[kind].height;
     l.shownCook = cook; l.shownSpoiled = false; l.shownCharred = false;
-    l.fxT = 10; l.fxKind = Fx.None; l.meltT = 10; l.sauceT = 10; l.bbqT = 10;
+    l.fxT = 10; l.fxKind = Fx.None; l.meltT = 10; l.sauceT = 10;
     l.shown = true; l.vy = 0; l.di = 0; l.gap = 0; l.gapV = 0;
     return l;
   }
@@ -294,7 +289,7 @@ export class Stack {
   relayout(ev: SelEvent = Sel.Change): void {
     let y = 0;
     for (const l of this.layers) {
-      l.h = INGREDIENTS[l.kind].height + (l.melt ? MELT_HEIGHT : 0) + (l.sauce ? SAUCE_HEIGHT : 0) + (l.bbq ? BBQ_HEIGHT : 0);
+      l.h = INGREDIENTS[l.kind].height + (l.melt ? MELT_HEIGHT : 0) + (l.sauce ? SAUCE_HEIGHT : 0);
       l.y = y;
       y += l.h;
     }
@@ -367,7 +362,7 @@ export class Stack {
   private busy(l: Layer): boolean {
     const F = FEEL.fx;
     return l.age < FEEL.tower.protectAge || l.flash > 0 || (l.fxKind !== Fx.None && l.fxT < F.revealTime)
-      || l.meltT < F.spreadTime || l.sauceT < F.spreadTime || l.bbqT < F.spreadTime;
+      || l.meltT < F.spreadTime || l.sauceT < F.spreadTime;
   }
 
   /**
@@ -852,23 +847,7 @@ export class Stack {
         l.flashColor.set('#ff6a5a');
       }
     });
-    if (this.saucePasses + this.bbqPasses < BALANCE.stations.maxSaucePasses) this.saucePasses++;
-    this.setDensity(n);
-    if (n) this.relayout();
-    return n;
-  }
-
-  /** BBQ Smoker: BBQ coating on every patty-family layer; shares the sauce pass cap. Returns coated count. */
-  addBbq(): number {
-    let n = 0;
-    this.layers.forEach((l, i) => {
-      if (isCookable(l.kind) && !l.bbq && !l.spoiled) {
-        l.bbq = true; n++;
-        l.bbqT = -this.sweepDelay(i, true);
-        l.flashColor.set('#b0522a');
-      }
-    });
-    if (this.saucePasses + this.bbqPasses < BALANCE.stations.maxSaucePasses) this.bbqPasses++;
+    if (this.saucePasses < BALANCE.stations.maxSaucePasses) this.saucePasses++;
     this.setDensity(n);
     if (n) this.relayout();
     return n;
@@ -922,7 +901,6 @@ export class Stack {
     let val = Array.isArray(v) ? v[l.cook] : v;
     if (l.melt) val += MELT_VALUE;
     if (l.sauce) val += SAUCE_VALUE;
-    if (l.bbq) val += BBQ_VALUE;
     return val;
   }
 
@@ -935,8 +913,7 @@ export class Stack {
 
   multiplier(): number {
     const St = BALANCE.stations;
-    return Math.max(0.2, 1 + this.valueMultiplier + this.saucePasses * St.sauceMultiplier
-      + this.bbqPasses * KITCHEN_STATIONS.bbqMultiplier + (this.toasted ? KITCHEN_STATIONS.toasterValue : 0));
+    return Math.max(0.2, 1 + this.valueMultiplier + this.saucePasses * St.sauceMultiplier + (this.toasted ? KITCHEN_STATIONS.toasterValue : 0));
   }
 
   /** Cheese tokens (cheddar + swiss layers + melted toppings), as counted by the x2 cheese gate. */
@@ -960,7 +937,7 @@ export class Stack {
       if (ck !== undefined) { if (l.cook === 1) t[ck]++; }
       else { const p = SUPPLY_PLAIN[l.kind]; if (p !== undefined) t[p]++; }
       if (l.melt) t[S.cheddar]++;
-      if (l.bbq) t[S.bbq]++;
+      if (l.sauce) t[S.ketchup]++;
     }
     return t;
   }
@@ -1068,11 +1045,6 @@ export class Stack {
         const prev = l.sauceT;
         l.sauceT += dt;
         if (prev < 0 && l.sauceT >= 0) this.revealSpread(l, i, '#d9261a', '#ff6a5a');
-      }
-      if (l.bbqT < 10) {
-        const prev = l.bbqT;
-        l.bbqT += dt;
-        if (prev < 0 && l.bbqT >= 0) this.revealSpread(l, i, '#5a2412', '#c0683a');
       }
     }
     // display list: the tower above a just-hidden layer sinks into place (gentle, no snap)
@@ -1293,16 +1265,6 @@ export class Stack {
         tmpM.compose(tmpP, tmpQ, tmpS);
         r.push('sauce', tmpM, WHITE);
         top += SAUCE_HEIGHT * k;
-      }
-      if (l.bbq && l.bbqT >= 0) {
-        const k = clamp01(l.bbqT / fxT.spreadTime);
-        const spread = 0.2 + 0.8 * easeOutBack(k);
-        tmpP.y = baseY + yv + top * sy;
-        tmpQ.setFromEuler(tmpE.set(0, l.rotY * 2.3 + (1 - k) * 1.2, this.bendOut.tilt, 'ZYX'));
-        tmpS.set(sxz * spread, sy * (0.5 + 0.5 * k), sxz * spread);
-        tmpM.compose(tmpP, tmpQ, tmpS);
-        drawVariant(r, 'bbq', tmpM, WHITE);
-        top += BBQ_HEIGHT * k;
       }
       yv += top * sy;
     }

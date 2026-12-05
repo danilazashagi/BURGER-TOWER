@@ -237,37 +237,6 @@ export class PropsKitchen {
         out.parts.disc = disc;
         break;
       }
-      case 'bbq': {
-        const H = 4.4;
-        const dw = Math.min(w, 3.4);
-        const top = arch(out, g, m, w, z, {
-          color: '#5a2a1a', trim: '#24262b', h: H, key: 'bbq', light: '#ff8a3a', sleeve: '#24262b', board: false,
-          top: (k) => {
-            k.bar(0.92, dw, 0, H - 0.45, z, { c: '#1e1f22', ...F.steel }, 'x', 24);
-            for (const s of [-1, 1]) k.bar(0.97, 0.12, s * dw / 2, H - 0.45, z, { c: '#7a3218', ...F.gloss, ao: 0 }, 'x', 24);
-            k.bar(0.06, dw * 0.6, 0, H + 0.62, z + 0.5, { c: CHROME, ...F.chrome, ao: 0 }, 'x', 8);
-            k.cyl(0.24, 0.26, 1.25, -0.8, H + 0.1, z, { c: '#1e1f22', ...F.steel }, 12);
-            k.cyl(0.34, 0.34, 0.1, -0.8, H + 1.32, z, { c: '#1e1f22', ...F.steel }, 12);
-            k.cyl(0.2, 0.2, 0.1, 0.6, H + 0.15, z + 0.78, { c: '#f4f4f4', ...F.gloss, ao: 0 }, 12, PI / 2);
-            k.cone(0.22, 0.5, 0, H - 1.38, z, { c: '#3a3f48', ...F.steel }, 12, PI);
-            k.box(dw * 0.7, 0.04, 0.5, 0, H - 1.38, z, { c: '#ff5a1a', glow: true });
-          },
-        }, len);
-        const sg = signMesh(signTex('BBQ SMOKER', '🍖', '#7a3218', { sub: '+12% SAUCE' }), 2.9, 1.45);
-        sg.position.set(0, H - 0.45, z + 0.96);
-        top.add(sg);
-        const chimney = new THREE.Object3D();
-        chimney.position.set(-0.8, H + 1.3, z);
-        top.add(chimney);
-        out.parts.chimney = chimney;
-        const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 1, 10).translate(0, -0.5, 0), new THREE.MeshStandardMaterial({ color: '#5a2412', roughness: 0.2 }));
-        stream.scale.y = H - 2.6;
-        stream.position.set(0, H - 1.88, z);
-        stream.visible = false;
-        top.add(stream);
-        out.stream = stream;
-        break;
-      }
       default: break;
     }
     return out;

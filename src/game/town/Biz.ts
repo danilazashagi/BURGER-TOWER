@@ -3,7 +3,8 @@
 // file arrives, a procedural placeholder with the same growth language (stage 1 small, then awning / tables, an
 // upper floor, a giant product icon on top). Empty lots show a translucent ghost of stage 1. A purchase plays the
 // build moment: scaffold pop (0.3 s), then the stage rises with an easeOutBack squash and a bounce (0.6 s).
-// Customers (≤ 3 per owned business) queue at `queue_<id>_<k>` as instanced rigid figures with idle bobs.
+// No people at the businesses (2026-12-05 user request): GLB `_staff_` / `_customer_` nodes are dropped at load and the
+// placeholders have none.
 
 import * as THREE from 'three';
 import { BUSINESSES, type BusinessId, type BusinessSpec } from '../../config/economy';
@@ -176,19 +177,6 @@ function iconParts(icon: Icon, L: Look): G[] {
   return o;
 }
 
-/** Simple rigid figure (staff / customer), 1.7 m, faces +z. */
-function figureParts(shirt: string, x: number, z: number, yaw = 0, cap?: string): G[] {
-  const m = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, 0, z);
-  const o = [
-    P(new THREE.CylinderGeometry(0.17, 0.15, 0.75, 8).translate(0, 0.38, 0), '#2b3a67'),
-    P(new THREE.CylinderGeometry(0.26, 0.28, 0.62, 10).translate(0, 1.05, 0), shirt),
-    P(new THREE.SphereGeometry(0.24, 10, 8).translate(0, 1.55, 0), '#f1c9a5'),
-  ];
-  if (cap) o.push(P(new THREE.CylinderGeometry(0.25, 0.25, 0.12, 10).translate(0, 1.74, 0), cap));
-  for (const g of o) g.applyMatrix4(m);
-  return o;
-}
-
 function stripes(w: number, d: number, n: number, a: string, b: string, y: number, z: number, tilt: number): G[] {
   const o: G[] = [];
   for (let i = 0; i < n; i++) o.push(P(new THREE.BoxGeometry(w / n, 0.06, d).translate(-w / 2 + (i + 0.5) * (w / n), 0, 0).rotateX(tilt).translate(0, y, z), i % 2 ? b : a));
@@ -219,7 +207,6 @@ function placeholderPlans(spec: BusinessSpec): StagePlan[] {
     P(new THREE.BoxGeometry(2.6, 1.1, 1.6).translate(0, 0.55, 0), L.body),
     P(new THREE.BoxGeometry(2.7, 0.12, 1.7).translate(0, 1.16, 0), L.accent),
     P(new THREE.BoxGeometry(2.2, 0.08, 0.3).translate(0, 1.0, 0.85), '#ffffff'),
-    ...figureParts(L.roof, 0, -0.35, 0, L.accent),
     P(new THREE.BoxGeometry(0.1, 1.3, 0.1).translate(-1.2, 1.8, -0.6), '#9aa6b6'),
     P(new THREE.BoxGeometry(0.1, 1.3, 0.1).translate(1.2, 1.8, -0.6), '#9aa6b6'),
     P(new THREE.BoxGeometry(2.8, 0.14, 1.9).translate(0, 2.5, -0.2), L.roof),
@@ -244,8 +231,7 @@ function placeholderPlans(spec: BusinessSpec): StagePlan[] {
     const s1: G[] = [...body(),
       P(new THREE.BoxGeometry(1.1, 2.0, 0.08).translate(-W / 4, 1.0, front + 0.04), '#3a2a22'),
       P(new THREE.BoxGeometry(W * 0.4, 1.0, 0.06).translate(W / 6, 1.6, front + 0.04), '#9ad7ff'),
-      P(new THREE.BoxGeometry(W * 0.42, 0.12, 0.5).translate(W / 6, 1.05, front + 0.25), L.accent),
-      ...figureParts(L.accent, W / 6, front - 0.5, 0, L.roof)];
+      P(new THREE.BoxGeometry(W * 0.42, 0.12, 0.5).translate(W / 6, 1.05, front + 0.25), L.accent)];
     const s2: G[] = [...stripes(W, 1.6, 8, L.roof, '#ffffff', H - 0.4, front + 0.75, 0.42), ...table(-2.6, front + 2.4, L.accent), ...table(2.6, front + 2.4, L.roof),
       P(new THREE.BoxGeometry(W * 0.6, 0.9, 0.15).translate(0, H + 0.8, front - 0.1), L.accent)];
     const H2 = shape === 'tower' ? 4 : 2.4;
@@ -383,6 +369,10 @@ export class Businesses {
       const n = v.spec.stages.length;
       const clone = src.clone(true);
       clone.position.set(0, 0, 0);
+      // no people in the plaza: drop staff / customer figures before the stages are merged
+      const people: THREE.Object3D[] = [];
+      clone.traverse((o) => { if (/_(staff|customer)_/.test(o.name)) people.push(o); });
+      for (const o of people) o.removeFromParent();
       const stages: THREE.Object3D[] = [];
       for (let k = 1; k <= n; k++) { const s = clone.getObjectByName(`${v.id}_s${k}`); if (s) stages.push(s); }
       if (stages.length !== n) { console.info(`plaza: ${v.id} has ${stages.length}/${n} stage nodes, keeping the placeholder`); continue; }
@@ -545,92 +535,5 @@ export class Businesses {
       if (k >= 1 && this.scaffoldOwner === v) { this.scaffold.visible = false; this.scaffoldOwner = null; }
       if (after >= 0.45) { st.scale.setScalar(1); v.buildT = -1; }
     }
-  }
-}
-
-// ---------------------------------------------------------------- crowd (queues at owned businesses)
-
-const SHIRTS = ['#e5322b', '#2f8cff', '#43c35a', '#ffb000'];
-const tmpM = new THREE.Matrix4();
-const tmpQ = new THREE.Quaternion();
-const tmpS = new THREE.Vector3(1, 1, 1);
-const tmpP = new THREE.Vector3();
-const UP = new THREE.Vector3(0, 1, 0);
-
-interface Person { x: number; z: number; yaw: number; phase: number; hop: number; tpl: number }
-
-export class Crowd {
-  readonly group = new THREE.Group();
-  private meshes: THREE.InstancedMesh[] = [];
-  private people: Person[] = [];
-  private cap = 120;
-  private hopT = 0;
-
-  constructor() {
-    this.group.name = 'crowd';
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
-    for (const shirt of SHIRTS) this.addTemplate(merge(figureParts(shirt, 0, 0, 0)), mat);
-  }
-
-  private addTemplate(geo: G, mat: THREE.Material): void {
-    const im = new THREE.InstancedMesh(geo, mat, this.cap);
-    im.count = 0;
-    im.castShadow = true;
-    im.frustumCulled = false;
-    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.group.add(im);
-    this.meshes.push(im);
-  }
-
-  /** Uses plaza.glb `prop_customer_*` templates (first mesh of each). */
-  useTemplates(tpls: THREE.Object3D[]): void {
-    const pairs: Array<[G, THREE.Material]> = [];
-    for (const t of tpls) {
-      let mesh: THREE.Mesh | null = null;
-      t.traverse((o) => { if (!mesh && (o as THREE.Mesh).isMesh) mesh = o as THREE.Mesh; });
-      const m = mesh as THREE.Mesh | null;
-      if (m && !Array.isArray(m.material)) pairs.push([m.geometry, m.material]);
-    }
-    if (!pairs.length) return;
-    for (const im of this.meshes) im.removeFromParent();
-    this.meshes = [];
-    for (const [g, m] of pairs) this.addTemplate(g, m);
-    for (const p of this.people) p.tpl %= this.meshes.length;
-  }
-
-  /** Rebuilds the queues: min(stage, max) customers per owned business. */
-  set(views: readonly BizView[], queues: Map<BusinessId, Array<[number, number]>>): void {
-    this.people.length = 0;
-    let i = 0;
-    for (const v of views) {
-      if (v.shownStage <= 0) continue;
-      const q = queues.get(v.id);
-      if (!q) continue;
-      const n = Math.min(v.shownStage, TOWN.queue.max, q.length);
-      for (let k = 0; k < n; k++) {
-        this.people.push({ x: q[k][0], z: q[k][1], yaw: Math.PI + (k ? (Math.sin(i * 1.7) * 0.35) : 0), phase: i * 1.37, hop: 0, tpl: i % this.meshes.length });
-        i++;
-      }
-    }
-  }
-
-  /** Happy hop of every customer (passive income tick). */
-  cheer(): void { for (const p of this.people) p.hop = 0.001 + Math.random() * 0.25; }
-
-  /** `view` = world rect [x0, z0, x1, z1] the camera sees (+ margin): only those customers are drawn. */
-  update(dt: number, t: number, view?: readonly number[]): void {
-    for (const im of this.meshes) im.count = 0;
-    this.hopT += dt;
-    for (const p of this.people) {
-      if (view && (p.x < view[0] || p.x > view[2] || p.z < view[1] || p.z > view[3])) { if (p.hop > 0) p.hop = 0; continue; }
-      if (p.hop > 0) { p.hop += dt / 0.45; if (p.hop >= 1) p.hop = 0; }
-      const hop = p.hop > 0 ? Math.sin(Math.min(1, p.hop) * Math.PI) * 0.35 : 0;
-      const bob = Math.abs(Math.sin(t * 2.2 + p.phase)) * 0.03;
-      tmpQ.setFromAxisAngle(UP, p.yaw + Math.sin(t * 0.7 + p.phase) * 0.12);
-      tmpM.compose(tmpP.set(p.x, TOWN.lotY + bob + hop, p.z), tmpQ, tmpS); // queue spots stand on the lot plates
-      const im = this.meshes[p.tpl];
-      if (im.count < this.cap) im.setMatrixAt(im.count++, tmpM);
-    }
-    for (const im of this.meshes) if (im.count) im.instanceMatrix.needsUpdate = true;
   }
 }

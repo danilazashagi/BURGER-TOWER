@@ -9,7 +9,7 @@ export type GateEffect =
   | 'add5' | 'x2patty' | 'x2cheese' | 'quality' | 'valueUp'
   | 'lose' | 'valueDown' | 'burn';
 
-/** grill, hotgrill, cheese, sauce (v0.1) + dispenser, doubleGrill, toaster, slicer, bbq, megaDispenser, recipeDispenser. */
+/** grill, hotgrill, cheese, sauce (v0.1) + dispenser, doubleGrill, toaster, slicer, megaDispenser, recipeDispenser. */
 export type StationType = StationId;
 
 export type LaneHazard = 'knife' | 'hotplate' | 'press' | 'spoiled' | 'flambe' | 'laser';

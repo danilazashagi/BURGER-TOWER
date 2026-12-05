@@ -446,15 +446,6 @@ const BUILDERS: Record<string, Builder> = {
     g.add(b);
     return { el: 0.2 };
   },
-  st_bbq: (g, k) => {
-    const barrel = k.cyl(g, 0.7, 0.7, 1.8, k.m('#3a2a26', 0.45, 0.2), 0, 0, 0);
-    barrel.rotation.z = Math.PI / 2;
-    for (const x of [-0.6, 0.6]) k.tor(g, 0.71, 0.05, k.m(C.red, 0.4), x, 0, 0).rotation.y = Math.PI / 2;
-    k.cyl(g, 0.15, 0.15, 0.9, k.m('#2a2a2e', 0.4, 0.3), 0.55, 0.9, -0.2);
-    for (const [x, y, r] of [[0.6, 1.55, 0.24], [0.85, 1.85, 0.18], [0.5, 2.0, 0.14]] as Array<[number, number, number]>) k.sph(g, r, k.m('#e9edf3', 0.9), x, y, -0.2);
-    for (const x of [-0.6, 0.6]) k.cyl(g, 0.05, 0.05, 0.7, k.m('#2a2a2e', 0.4), x, -0.9, 0.3);
-    return { el: 0.3 };
-  },
   st_cheese: (g, k) => {
     const w = k.ext(g, polyShape([[-1, -0.55], [1, -0.55], [0.15, 0.75]]), 0.62, k.m(C.yellow, 0.38), 0, 0, 0, 0.1);
     w.rotation.x = -Math.PI / 2;
@@ -691,7 +682,7 @@ const BUILDERS: Record<string, Builder> = {
 
 /** Station / hazard / misc id → icon name (unlock popups, tips). */
 export const UI_ICON_FOR: Record<string, string> = {
-  grill: 'st_grill', hotgrill: 'st_hotgrill', doubleGrill: 'st_doubleGrill', sauce: 'st_sauce', bbq: 'st_bbq', cheese: 'st_cheese',
+  grill: 'st_grill', hotgrill: 'st_hotgrill', doubleGrill: 'st_doubleGrill', sauce: 'st_sauce', cheese: 'st_cheese',
   dispenser: 'st_dispenser', megaDispenser: 'st_megaDispenser', toaster: 'st_toaster', slicer: 'st_slicer', recipeDispenser: 'st_recipeDispenser',
   knife: 'hz_knife', spoiled: 'hz_spoiled', hotplate: 'hz_hotplate', press: 'hz_press', spatula: 'hz_spatula', hands: 'hz_hands',
   flambe: 'hz_flambe', claw: 'hz_claw', laser: 'hz_laser', gate: 'gate', fork: 'fork',

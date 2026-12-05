@@ -188,7 +188,6 @@ export class PlazaMap {
   /** Layout in use (procedural, overridden by plaza.glb empties). */
   readonly lots = new Map<BusinessId, LotSpec>();
   readonly pads = new Map<BusinessId, PadSpec>();
-  readonly queues = new Map<BusinessId, Array<[number, number]>>();
   readonly zoneBounds = new Map<ZoneId, Rect>();
   readonly zoneCamera = new Map<ZoneId, Rect>();
   /** Gate centre of each closed-able zone (tag anchor, opening wave centre). */
@@ -305,7 +304,6 @@ export class PlazaMap {
     for (const id of Object.keys(L.lots) as BusinessId[]) {
       this.lots.set(id, { ...L.lots[id] });
       this.pads.set(id, { ...L.pads[id] });
-      this.queues.set(id, L.queues[id].map((q) => [q[0], q[1]] as [number, number]));
     }
     for (const z of L.zones) {
       this.zoneBounds.set(z.id, [...z.bounds] as Rect);
@@ -426,8 +424,6 @@ export class PlazaMap {
         if (Number(u.w) > 0) s.w = Number(u.w);
         if (Number(u.d) > 0) s.d = Number(u.d);
       }
-      const q = this.queues.get(id)!;
-      for (let k = 0; k < 3; k++) { const e = found(`queue_${id}_${k}`); if (e) { const p = wp(e); q[k] = [p.x, p.z]; } }
     }
     const rectOf = (o: THREE.Object3D | null): Rect | null => {
       const u = o?.userData as { x0?: number; z0?: number; x1?: number; z1?: number } | undefined;

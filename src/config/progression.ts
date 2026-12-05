@@ -36,7 +36,7 @@ export type ExistingSegName =
  * flambe     { x?, w?, len?, period?, on?, phase? } lane burner (default w 3.2, len 3)
  * claw       { range?, speed?, phase? } rail claw crossing x in [-range, range]
  * laser      { x?, w?, h?, period?, on?, phase? } beam at height h above the plate (default full width, h 2.0)
- * New stations (doubleGrill, toaster, slicer, bbq) reuse the existing 'station' segment.
+ * New stations (doubleGrill, toaster, slicer) reuse the existing 'station' segment.
  * fork: leftHazard/rightHazard may also be 'flambe' or 'laser'; leftStation/rightStation any StationId.
  */
 export type NewSegName = 'dispenser' | 'dispensers' | 'spatula' | 'hands' | 'flambe' | 'claw' | 'laser';
@@ -129,7 +129,7 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'ck_double_vs_hot', role: 'cook', intent: 'Greedy Double Grill lane vs hot grill lane.', difficulty: 3, minLevel: 12, segs: [['fork', { left: ['@patty', '@patty', '@patty'], right: ['@patty', '@cheese', '@patty'], leftStation: 'doubleGrill', rightStation: 'hotgrill' }]] },
   { id: 'ck_toaster', role: 'cook', intent: 'Toppings then the toaster.', difficulty: 1, minLevel: 23, segs: [['line', { kinds: ['@cheese', '@veg', '@cheese'], x: 0 }], ['station', { station: 'toaster' }]] },
   { id: 'ck_slicer', role: 'cook', intent: 'Veg slalom then the slicer doubles it.', difficulty: 2, minLevel: 42, segs: [['zigzag', { kinds: ['@veg', '@veg', '@cheese'], n: 10 }], ['station', { station: 'slicer' }]] },
-  { id: 'ck_bbq', role: 'cook', intent: 'Bacon line into the BBQ smoker.', difficulty: 1, minLevel: 61, segs: [['line', { kinds: ['@extra', '@patty', '@extra'], x: 0 }], ['station', { station: 'bbq' }]] },
+  { id: 'ck_bacon_ketchup', role: 'cook', intent: 'Bacon line into the ketchup station (BBQ Smokehouse; was the BBQ smoker).', difficulty: 1, minLevel: 61, segs: [['line', { kinds: ['@extra', '@patty', '@extra'], x: 0 }], ['station', { station: 'sauce' }]] },
   { id: 'ck_mega', role: 'cook', intent: 'Mega dispenser + grill: factory volume.', difficulty: 2, minLevel: 69, segs: [['dispenser', { station: 'megaDispenser', kind: '@patty', n: 8, x: 0, w: 7.2 }], ['station', { station: 'grill' }]] },
   { id: 'ck_recipe_kit', role: 'cook', intent: 'Recipe kit on one lane, veg on the other.', difficulty: 2, minLevel: 85, segs: [['dispenser', { station: 'recipeDispenser', x: -1.8 }], ['line', { kinds: ['@veg', '@veg', '@cheese'], x: 1.8 }]] },
 
@@ -172,7 +172,7 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'teach_hands', role: 'teach', intent: 'One side slowly, then the other.', difficulty: 1, minLevel: 27, mirror: false, segs: [['line', { kinds: ['@extra', '@extra'], x: 0 }], ['hands', { side: -1, period: 2.8 }], ['gap', { len: 6 }], ['hands', { side: 1, period: 2.4, phase: 0.5 }]] },
   { id: 'teach_slicer', role: 'teach', intent: 'Three veg, slicer makes six.', difficulty: 1, minLevel: 42, mirror: false, segs: [['line', { kinds: ['@veg', '@veg', '@veg'], x: 0 }], ['station', { station: 'slicer' }]] },
   { id: 'teach_flambe', role: 'teach', intent: 'Side burner with a free lane, then a centre one.', difficulty: 1, minLevel: 43, mirror: false, segs: [['flambe', { x: -1.8, period: 2.6, on: 0.7 }], ['line', { kinds: ['@patty', '@cheese'], x: 1.8 }], ['gap', { len: 6 }], ['flambe', { x: 0, w: 3.4, period: 2.4, on: 0.8 }]] },
-  { id: 'teach_bbq', role: 'teach', intent: 'Bacon line into the smoker.', difficulty: 1, minLevel: 61, mirror: false, segs: [['line', { kinds: ['@extra', '@patty', '@extra'], x: 0 }], ['station', { station: 'bbq' }]] },
+  { id: 'teach_factory_ketchup', role: 'teach', intent: 'Factory opener: bacon line into the ketchup station (sets up BBQ Smokehouse).', difficulty: 1, minLevel: 61, mirror: false, segs: [['line', { kinds: ['@extra', '@patty', '@extra'], x: 0 }], ['station', { station: 'sauce' }]] },
   { id: 'teach_claw', role: 'teach', intent: 'Slow short rail, then full rail.', difficulty: 1, minLevel: 63, mirror: false, segs: [['claw', { range: 1.9, speed: 2.4 }], ['gap', { len: 6 }], ['claw', { range: 2.4, speed: 3.0, phase: 0.4 }]] },
   { id: 'teach_megaDispenser', role: 'teach', intent: 'Eight patties at once into a grill.', difficulty: 1, minLevel: 69, mirror: false, segs: [['dispenser', { station: 'megaDispenser', kind: '@patty', n: 8, x: 0, w: 7.2 }], ['station', { station: 'grill' }]] },
   { id: 'teach_laser', role: 'teach', intent: 'High slow beam over the left lane, then the normal one (same lane).', difficulty: 1, minLevel: 83, mirror: false, segs: [['laser', { x: -1.3, w: 4.4, h: 2.4, period: 2.6, on: 0.9 }], ['gap', { len: 6 }], ['laser', { x: -1.3, w: 4.4, h: 2.0, period: 2.2, on: 1.0, phase: 0.3 }]] },
@@ -183,7 +183,7 @@ export const CHUNKS: readonly ChunkDef[] = [
   { id: 'fin_sauce_gates', role: 'finale', intent: 'v0.1 L3 ending: sauce + two good gates.', difficulty: 1, minLevel: 3, segs: [['station', { station: 'sauce' }], ['gates', { gateL: 'valueUp', gateR: 'add5' }], ['line', { kinds: ['@cheese', '@veg', '@veg'], x: 0.5 }]] },
   { id: 'fin_melt_sauce', role: 'finale', intent: 'v0.1 L5 ending: melt + sauce + value gate.', difficulty: 2, minLevel: 5, segs: [['station', { station: 'cheese' }], ['station', { station: 'sauce' }], ['gate', { effect: 'valueUp', x: 0, w: 3.4 }], ['line', { kinds: ['@extra', '@cheese', '@veg', '@veg', '@cheese'], x: 0 }]] },
   { id: 'fin_toast_sauce', role: 'finale', intent: 'Toast + sauce finish.', difficulty: 1, minLevel: 23, segs: [['station', { station: 'toaster' }], ['station', { station: 'sauce' }], ['line', { kinds: ['@cheese', '@veg', '@extra'], x: 0 }]] },
-  { id: 'fin_bbq', role: 'finale', intent: 'BBQ + good gates finish.', difficulty: 1, minLevel: 61, segs: [['station', { station: 'bbq' }], ['gates', { gateL: 'valueUp', gateR: 'x2patty' }], ['line', { kinds: ['@extra', '@cheese', '@veg'], x: 0 }]] },
+  { id: 'fin_ketchup_gates', role: 'finale', intent: 'Ketchup + good gates finish (was the BBQ smoker).', difficulty: 1, minLevel: 61, segs: [['station', { station: 'sauce' }], ['gates', { gateL: 'valueUp', gateR: 'x2patty' }], ['line', { kinds: ['@extra', '@cheese', '@veg'], x: 0 }]] },
 
   // ---- kitchen flavour / combo debuts (forced once on their debut level, then normal pool)
   { id: 'dn_spatula_hands', role: 'hazard', intent: 'Spatula then hands: read two motions.', difficulty: 4, minLevel: 32, kitchens: ['diner'], segs: [['spatula', { side: -1 }], ['gap', { len: 6 }], ['hands', { side: 0, period: 2.4, phase: 0.3 }]] },
@@ -334,7 +334,7 @@ export const LEVEL_ARCS: readonly LevelStep[] = [
   { a: 'breather' },
   { a: 'boss' },
   // ---- Burger Factory 61-80
-  { a: 'teach', teach: 's:bbq', note: 'new kitchen, BBQ sauce, Burger Factory unlocks' },
+  { a: 'teach', teach: 's:sauce', note: 'new kitchen, Burger Factory unlocks; ketchup line for BBQ Smokehouse (BBQ smoker removed 2026-12-05)' },
   { a: 'cook', note: 'BBQ Smokehouse recipe' },
   { a: 'teach', teach: 'h:claw' },
   { a: 'standard' },
@@ -386,7 +386,7 @@ export const TEACH_CHUNKS: Readonly<Partial<Record<TeachRef, string>>> = {
   'h:hands': 'teach_hands',
   's:slicer': 'teach_slicer',
   'h:flambe': 'teach_flambe',
-  's:bbq': 'teach_bbq',
+  's:sauce': 'teach_factory_ketchup', // L61 only (L1-5 are authored)
   'h:claw': 'teach_claw',
   's:megaDispenser': 'teach_megaDispenser',
   'h:laser': 'teach_laser',
@@ -419,8 +419,8 @@ export const MILESTONES: readonly MilestoneDef[] = [
   { level: 40, name: 'Diner Showdown', boss: true, concept: 'Hands, spatulas and forks at Diner top speed.', source: 'chunks', chunks: ['op_cluster', 'ck_double_grill', 'dn_spatula_hands', 'col_offset_lines', 'ch_fork_press', 'dn_counter_rush', 'hz_alley', 'col_feast_pile', 'ch_dispensers', 'ck_grill_melt', 'hz_hands', 'fin_toast_sauce'] },
   { level: 50, name: "Chef's Table", boss: false, concept: 'Premium tasting menu: wagyu, mushrooms, slicer.', source: 'chunks', chunks: ['op_zigzag', 'ck_slicer', 'col_new_spotlight', 'hz_flambe_pair', 'ck_hot_or_safe', 'col_zigzag_wide', 'ch_fork_flambe', 'ck_grill_melt', 'ch_gates_quality', 'fin_melt_sauce'] },
   { level: 60, name: 'Michelin Night', boss: true, concept: 'Precision: flambe rhythms and risky premium forks.', source: 'chunks', chunks: ['op_line', 'pr_tasting_fork', 'hz_flambe_pair', 'col_offset_lines', 'pr_flambe_slicer', 'hz_spatula_pair', 'ch_fork_flambe', 'col_feast_pile', 'hz_hands', 'ck_grill_melt', 'ch_gates_good', 'fin_toast_sauce'] },
-  { level: 70, name: 'Assembly Line', boss: false, concept: 'Volume: mega dispensers, BBQ, Big Stack.', source: 'chunks', chunks: ['op_cluster', 'ck_mega', 'hz_claw', 'col_extra_line', 'ck_bbq', 'ch_fork_press', 'col_zigzag_wide', 'hz_press_center', 'ck_double_grill', 'fin_bbq'] },
-  { level: 80, name: 'Overdrive', boss: true, concept: 'Factory at full speed; claws over presses.', source: 'chunks', chunks: ['op_sides', 'fc_assembly', 'hz_press_claw', 'col_offset_lines', 'ck_double_vs_hot', 'fc_club_tower', 'hz_claw', 'ch_fork_knife', 'col_feast_pile', 'hz_flambe_pair', 'ck_mega', 'fin_bbq'] },
+  { level: 70, name: 'Assembly Line', boss: false, concept: 'Volume: mega dispensers, ketchup, Big Stack.', source: 'chunks', chunks: ['op_cluster', 'ck_mega', 'hz_claw', 'col_extra_line', 'ck_bacon_ketchup', 'ch_fork_press', 'col_zigzag_wide', 'hz_press_center', 'ck_double_grill', 'fin_ketchup_gates'] },
+  { level: 80, name: 'Overdrive', boss: true, concept: 'Factory at full speed; claws over presses.', source: 'chunks', chunks: ['op_sides', 'fc_assembly', 'hz_press_claw', 'col_offset_lines', 'ck_double_vs_hot', 'fc_club_tower', 'hz_claw', 'ch_fork_knife', 'col_feast_pile', 'hz_flambe_pair', 'ck_mega', 'fin_ketchup_gates'] },
   { level: 90, name: 'Orbit Diner', boss: false, concept: 'Future feast: recipe kits and plant patties.', source: 'chunks', chunks: ['op_zigzag', 'ck_recipe_kit', 'hz_laser', 'col_new_spotlight', 'ch_fork_laser', 'col_zigzag_wide', 'hz_claw', 'ck_slicer', 'col_offset_lines', 'fin_grill_veg'] },
   { level: 100, name: 'Burger Galaxy', boss: true, concept: 'Final: one signature chunk from every kitchen, then the tallest tower.', source: 'chunks', chunks: ['op_cluster', 'ck_double_grill', 'hz_spatula_pair', 'dn_counter_rush', 'pr_tasting_fork', 'hz_flambe_pair', 'fc_assembly', 'fc_club_tower', 'ft_grid', 'ft_recipe_race', 'col_feast_pile', 'fin_grill_veg'] },
 ];

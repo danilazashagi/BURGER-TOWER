@@ -392,28 +392,6 @@ export function glbStation(type: StationType, w: number, len: number, opt: { kin
       out.parts.disc = disc;
       break;
     }
-    case 'bbq': {
-      const H = 4.4;
-      const dw = Math.min(w, 3.4);
-      const top = arch(out, g, w, z, {
-        color: '#5a2a1a', trim: '#24262b', h: H, key: 'bbq', light: '#ff8a3a', sleeve: '#24262b', board: false,
-        top: (a) => { a.add('bbq_smoker', T(0, H, z, 0, 0, 0, dw / 3.4, 1, 1)); },
-      });
-      const sg = signMesh(signTex('BBQ SMOKER', '🍖', '#7a3218', { sub: '+12% SAUCE' }), 2.9, 1.45);
-      sg.position.set(0, H - 0.45, z + 0.96);
-      top.add(sg);
-      const chimney = new THREE.Object3D();
-      chimney.position.set(-0.8 * dw / 3.4, H + 1.3, z);
-      top.add(chimney);
-      out.parts.chimney = chimney;
-      const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 1, 10).translate(0, -0.5, 0), new THREE.MeshStandardMaterial({ color: '#5a2412', roughness: 0.2 }));
-      stream.scale.y = H - 2.6;
-      stream.position.set(0, H - 1.88, z);
-      stream.visible = false;
-      top.add(stream);
-      out.stream = stream;
-      break;
-    }
     case 'recipeDispenser': {
       const H = 4.4;
       arch(out, g, w, z, {

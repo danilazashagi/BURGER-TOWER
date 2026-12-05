@@ -232,55 +232,33 @@ export function openStation(type: StationType, w: number, len: number, opt: { ki
       signPylon(g, units, signTex('CHEESE', '🧀', '#f2a900'), '#f6b40e', zs, false);
       break;
     }
-    case 'sauce':
-    case 'bbq': {
-      const bbq = type === 'bbq';
+    case 'sauce': {
       const u = unit(g, units, 'machine');
       // arm pivot on the unit; the nozzle points down/inward at |x| = MAST - 0.75 (3.95), outside the belt
       const arm = new THREE.Group();
       const NX = -0.75;
-      if (!bbq) {
-        addGeo(u.o, geo(`opSauceBase|${len}`, (a) => { mast(a, z, '#e03222'); a.add('arch_pole', T(0, 2.4, z, 0, 0, 0, 1, 0.5, 1)); }));
-        arm.position.set(0, 2.9, z);
-        addGeo(arm, geo('opSauceArm', (a) => {
-          const k = 0.55, ang = -40 * PI / 180;
-          a.add('ketchup_bottle', T(NX, 0, 0, 0, 0, ang, k, k, k));
-          const dx = -Math.sin(ang), dy = Math.cos(ang);
-          rod(a, 'rod_dark', 0, 0, NX + dx * 0.47 * k * 1.0, dy * 0.47 * k, 0, 0.07);
-          a.add('arch_pole_top', T(0, 0.08, 0));
-        }));
-      } else {
-        // offset smoker on legs beside the belt (drum along z), sauce pipe up to a nozzle at the belt edge
-        addGeo(u.o, geo(`opBbqBase|${len}`, (a) => {
-          a.add('open_pedestal', T(0, 0, z));
-          for (const zz of [-0.55, 0.55]) a.add('rod_dark', T(0.1, 0.7, z + zz, 0, 0, PI / 2, 1.4, 0.08, 0.08));
-          a.add('bbq_smoker', T(0.15, 2.1, z, 0, PI / 2, 0, 0.62, 0.62, 0.62));
-        }));
-        arm.position.set(-0.3, 1.75, z);
-        addGeo(arm, geo('opBbqArm', (a) => {
-          rod(a, 'rod_dark', 0, 0, -0.3, 0.75, 0, 0.07);
-          rod(a, 'rod_dark', -0.3, 0.75, NX + 0.3, 0.95, 0, 0.07);
-          a.add('hopper_ring', T(NX + 0.3, 1.66, 0, 0, 0, 0.6, 0.45, 0.45, 0.45), { tint: '#7a3218' });
-        }));
-        const chimney = new THREE.Object3D();
-        chimney.position.set(0.15, 2.1 + 1.6 * 0.62, z + 0.8 * 0.62); // top of the stack (drum yawed: local -x -> +z)
-        u.o.add(chimney);
-        out.parts.chimney = chimney;
-      }
+      addGeo(u.o, geo(`opSauceBase|${len}`, (a) => { mast(a, z, '#e03222'); a.add('arch_pole', T(0, 2.4, z, 0, 0, 0, 1, 0.5, 1)); }));
+      arm.position.set(0, 2.9, z);
+      addGeo(arm, geo('opSauceArm', (a) => {
+        const k = 0.55, ang = -40 * PI / 180;
+        a.add('ketchup_bottle', T(NX, 0, 0, 0, 0, ang, k, k, k));
+        const dx = -Math.sin(ang), dy = Math.cos(ang);
+        rod(a, 'rod_dark', 0, 0, NX + dx * 0.47 * k * 1.0, dy * 0.47 * k, 0, 0.07);
+        a.add('arch_pole_top', T(0, 0.08, 0));
+      }));
       u.o.add(arm); // static (baked); the stream starts at parts.nozzle
       const nozzle = new THREE.Object3D();
-      nozzle.position.set(bbq ? NX + 0.05 : NX, bbq ? 0.95 : 0, 0);
+      nozzle.position.set(NX, 0, 0);
       arm.add(nozzle);
       out.parts.nozzle = nozzle;
       // stream: unit cylinder hanging from the nozzle (Game scales y; the TALL programmer aims it at the drawn top)
-      const stream = new THREE.Mesh(new THREE.CylinderGeometry(bbq ? 0.13 : 0.12, bbq ? 0.1 : 0.09, 1, 10).translate(0, -0.5, 0),
-        bbq ? new THREE.MeshStandardMaterial({ color: '#5a2412', roughness: 0.2 }) : mats.sauce ?? new THREE.MeshStandardMaterial({ color: '#d9261a', roughness: 0.2 }));
+      const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 1, 10).translate(0, -0.5, 0),
+        mats.sauce ?? new THREE.MeshStandardMaterial({ color: '#d9261a', roughness: 0.2 }));
       stream.scale.y = 1;
       stream.visible = false;
       nozzle.add(stream);
       out.stream = stream;
-      signPylon(g, units, bbq ? signTex('BBQ SMOKER', '🍖', '#7a3218', { sub: '+12% SAUCE' }) : signTex('KETCHUP', '🍅', '#e03222', { sub: '+12% VALUE' }),
-        bbq ? '#7a3218' : '#e03222', zs);
+      signPylon(g, units, signTex('KETCHUP', '🍅', '#e03222', { sub: '+12% VALUE' }), '#e03222', zs);
       break;
     }
     case 'dispenser':

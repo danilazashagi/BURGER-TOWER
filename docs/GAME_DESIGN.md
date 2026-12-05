@@ -10,8 +10,8 @@ The burger moves forward automatically. The player steers it, picks up food, pas
 - Runs last 30–60 s, and the transitions between levels stay fast. The pillar is that collecting and cooking food feels great; the game must not become a math-gate runner.
 - Controls [I][A]: free horizontal drag, or A/D and the arrow keys. Esc/P pauses. Space/Enter starts the next level.
 
-## Ingredients (20) [A][I]
-All 20 are in the game. Kinds without a model yet render as a tinted, height-scaled existing model until the artist adds them.
+## Ingredients (19) [A][I]
+All 19 are in the game (BBQ Sauce removed 2026-12-05 with the BBQ Smoker, user decision; its food.glb variant is unused). Kinds without a model yet render as a tinted, height-scaled existing model until the artist adds them.
 Patty family = raw / cooked / burnt. Grills, the Quality gate and the ×2-patties gate treat every patty the same way. Every cheese counts as "cheese". Each layer fills one recipe slot.
 
 | # | Ingredient | Kitchen / unlock | Value $ | Height | Rule |
@@ -22,7 +22,7 @@ Patty family = raw / cooked / burnt. Grills, the Quality gate and the ×2-pattie
 | 4 | Lettuce | L1 [I] | 2 | 0.10 | — |
 | 5 | Tomato | L1 [I] | 2 | 0.11 | — |
 | 6 | Pickles | L1 [I] | 2 | 0.07 | — |
-| 7 | Ketchup (coating) | L3 [I] | 2 | 0.025 | sauce station |
+| 7 | Ketchup (coating) | L3 [I] | 2 | 0.025 | sauce station; a coated patty is the ketchup slot of BBQ Smokehouse |
 | 8 | Bacon | L4 [I] | 5 | 0.10 | — |
 | 9 | Onion Rings | Classic L7 | 3 | 0.09 | — |
 | 10 | Crispy Chicken | Diner L21 | 2 / 8 / 1 | 0.24 | patty family |
@@ -32,10 +32,9 @@ Patty family = raw / cooked / burnt. Grills, the Quality gate and the ×2-pattie
 | 14 | Brioche Bun (skin) | Premium L41 | 3 / 6 | 0.36 / 0.66 | kitchen start/finish bun |
 | 15 | Wagyu Patty | Premium L45 | 4 / 14 / 1 | 0.27 | patty family |
 | 16 | Mushrooms | Premium L48 | 4 | 0.09 | — |
-| 17 | BBQ Sauce (coating) | Factory L61 | 3 | 0.03 | BBQ Smoker; shares the 3-pass sauce cap |
-| 18 | Club Bun | Factory L66 | 3 | 0.22 | middle bun; the toaster toasts it |
-| 19 | Plant Patty | Future L81 | 3 / 11 / 1 | 0.25 | patty family |
-| 20 | Charcoal Bun (skin) | Future L81 | 4 / 8 | 0.34 / 0.62 | kitchen start/finish bun |
+| 17 | Club Bun | Factory L66 | 3 | 0.22 | middle bun; the toaster toasts it |
+| 18 | Plant Patty | Future L81 | 3 / 11 / 1 | 0.25 | patty family |
+| 19 | Charcoal Bun (skin) | Future L81 | 4 / 8 | 0.34 / 0.62 | kitchen start/finish bun |
 
 The tower cap stays at 220 layers [I]. At the cap, items still fly in with their sounds and FX and are absorbed into the top [A][I] (2026-12-04 user request). They add no layer, but their value counts like a layer's: the value pill and payout, with the run multipliers applied. Recipes, the cooked bonus and the height bonus ignore them. There is no cap text. This applies to every arrival (pickups, Ingredient Multiplier doubles, stations, gates); only the finish top bun ignores the cap.
 
@@ -53,11 +52,12 @@ The rule is the v0.1 rule: recipes are order-free, and the game assigns the best
 | Spicy Chicken [I] | chicken + 2 jalapeño + cheese | 22 | L35 |
 | Wagyu Deluxe [I] | wagyu + 2 cheese + lettuce | 30 | L46 |
 | Mushroom Swiss [I] | patty + swiss + 2 mushroom | 26 | L49 |
-| BBQ Smokehouse [I] | patty + bacon + onion + BBQ | 30 | L62 |
+| BBQ Smokehouse [I] | patty + bacon + onion + ketchup (was BBQ until 2026-12-05) | 30 | L62 |
 | Big Stack [I] | 2 patty + club bun + cheese + lettuce | 34 | L67 |
 | Green Future [I] | plant + lettuce + tomato + onion | 32 | L82 |
 
 ## Stations [A]
+The BBQ Smoker was removed 2026-12-05 (user decision "replace with Ketchup"): every Factory/Future slot that used it is the Ketchup station (same +12% per pass, 3-pass cap); chunks `ck_bacon_ketchup`, `teach_factory_ketchup` (the L61 teach), `fin_ketchup_gates`.
 | Station | Unlock | Behaviour (one line, shown in the tip) |
 |---|---|---|
 | Grill [I] | L1 | cooks raw patties |
@@ -68,7 +68,6 @@ The rule is the v0.1 rule: recipes are order-free, and the game assigns the best
 | Double Grill [I] | L11 | cooks raw patties and adds +1 cooked patty per patty it cooked (max +4) |
 | Toaster [I] | L23 | toasts all buns: +15% value, once per run |
 | Auto Slicer [I] | L42 | each vegetable layer becomes 2 (max +6). Enclosed machine with a green sign, so it never reads as the knife |
-| BBQ Smoker [I] | L61 | like Ketchup, but BBQ; shares the 3-pass cap |
 | Mega Dispenser [I] | L69 | full-width, drops 8 |
 | Recipe Printer [I] | L85 | drops one cooked featured-recipe kit (max 5 items) |
 
@@ -207,7 +206,7 @@ Implemented: pools, featured recipes, bun skin, menu multiplier and a palette sw
 | 1 | Classic Burger Kitchen | 1–20 | the v0.1 look: cream tiles, ketchup red, mustard yellow | v0.1 set, onion, dispenser, double grill, spatula; Food Truck | ×1 |
 | 2 | American Diner | 21–40 | b/w checkerboard, teal + cherry red, chrome, neon, jukebox | chicken, egg, swiss, jalapeño, toaster, hands; Fast Food, Drive-Thru | ×1.6 |
 | 3 | Premium Restaurant | 41–60 | walnut, black/gold marble, brass, dim warm spots (keep the belt bright) | brioche, wagyu, mushrooms, slicer, flambé; Premium House | ×3.2 |
-| 4 | Burger Factory | 61–80 | steel, safety yellow/black, machine blue, robot orange | BBQ + smoker, club bun, mega dispenser, claw; Factory | ×5.6 |
+| 4 | Burger Factory | 61–80 | steel, safety yellow/black, machine blue, robot orange | club bun, mega dispenser, claw; Factory | ×5.6 |
 | 5 | Future Kitchen | 81–100 | navy gloss, cyan/magenta/lime neon, white panels | plant patty, charcoal bun, recipe printer, laser; Franchise | ×10 |
 
 Each kitchen has weighted ingredient pools (`content.ts`). The same chunk therefore yields different food in each kitchen.
@@ -248,7 +247,7 @@ Each kitchen has weighted ingredient pools (`content.ts`). The same chunk theref
 Fairness rules: forced lane changes are at least 1.0 s apart at level speed (target 1.25 s); the spatula counts as a side hazard here; at least 18 × 0.7 = 12.6 pickups per 100 authored u (÷ 1.2 per world u); timed hazards always have a telegraph and a safe window of at least 1.2 s; a press or a down spatula never passes the centre by more than 0.2 u and leaves ≥ 3.4 u free.
 
 **Unlock schedule** (something new every 1–3 levels through L20; in the second half of each kitchen a combo debut or milestone every 2–4 levels):
-L2 knife, spoiled, ×2 gates · L3 hot plate, forks, sauce, hot grill, Protection · L4 bacon, press, melter · L5 Mega Burger, Burger Plaza · L6 dispenser · L7 onion · L8 Food Truck · L9 Onion Crunch · L10 Lunch Rush · L11 Double Grill · L12 debut double-vs-hot · L13 spatula · L15 Spatula Alley · L17 dispenser pairs · L18 Hazard Alley · L20 boss · L21 Diner, chicken, Fast Food · L22 recipe · L23 toaster · L25 egg · L26 recipe · L27 hands · L29 swiss · L30 Rush Hour · L31 Drive-Thru · L32 debut · L33 jalapeño · L35 recipe · L36 debut · L40 boss · L41 Premium, brioche, Premium House · L42 slicer · L43 flambé · L44 debut · L45 wagyu · L46 recipe · L48 mushrooms · L49 recipe · L50 Chef's Table · L53, L56 debuts · L60 boss · L61 Factory, BBQ, Burger Factory · L62 recipe · L63 claw · L66 club bun · L67 recipe · L69 mega dispenser · L70 Assembly Line · L72, L73, L76 debuts · L80 boss · L81 Future, plant, charcoal bun, Franchise · L82 recipe · L83 laser · L84 debut · L85 recipe printer · L87 debut · L90 Orbit Diner · L93 debut · L100 Burger Galaxy → Endless.
+L2 knife, spoiled, ×2 gates · L3 hot plate, forks, sauce, hot grill, Protection · L4 bacon, press, melter · L5 Mega Burger, Burger Plaza · L6 dispenser · L7 onion · L8 Food Truck · L9 Onion Crunch · L10 Lunch Rush · L11 Double Grill · L12 debut double-vs-hot · L13 spatula · L15 Spatula Alley · L17 dispenser pairs · L18 Hazard Alley · L20 boss · L21 Diner, chicken, Fast Food · L22 recipe · L23 toaster · L25 egg · L26 recipe · L27 hands · L29 swiss · L30 Rush Hour · L31 Drive-Thru · L32 debut · L33 jalapeño · L35 recipe · L36 debut · L40 boss · L41 Premium, brioche, Premium House · L42 slicer · L43 flambé · L44 debut · L45 wagyu · L46 recipe · L48 mushrooms · L49 recipe · L50 Chef's Table · L53, L56 debuts · L60 boss · L61 Factory, Burger Factory (ketchup line teach) · L62 recipe · L63 claw · L66 club bun · L67 recipe · L69 mega dispenser · L70 Assembly Line · L72, L73, L76 debuts · L80 boss · L81 Future, plant, charcoal bun, Franchise · L82 recipe · L83 laser · L84 debut · L85 recipe printer · L87 debut · L90 Orbit Diner · L93 debut · L100 Burger Galaxy → Endless.
 
 ## Endless mode [A][I]
 Starts after L100. All content is unlocked. The visual kitchen rotates every 5 levels. Archetypes cycle (standard, feast, gauntlet, route, cook, standard, breather, feast, gauntlet). Every 10th endless level remixes a milestone or boss at endless speed. Speed starts at 14.4, adds 0.024 per level and caps at 16.2 (authored 12.0 + 0.02, cap 13.5, × 1.2 since 2026-12-04). Hazard density is 2.8. Payout uses ×10, plus 5% per 10 endless levels (at most ×2 extra).
@@ -277,7 +276,7 @@ Totals to max: v0.1 three ≈ $129k; Burger Value 16–25 ≈ $3.5M more ($39.5k
 - **Zones** (6, behind low toy walls, joined by bridges; zone 1 in the south with the arrival pier and the Play stop, zone 2 north of it, 3 / 4 east / west of zone 2, 5 and 6 further north; open free with their level; a closed zone stays visible in grey with a lock tag "Lv N" at its gate): 1 Burger Street L5 · 2 Diner Boulevard L21 · 3 Piazza L41 · 4 Harbour Market L61 · 5 Skyline L81 · 6 Grand Pier L101 (endless). First visit after an opening: a skippable moment (camera eases over, the gate wall sinks in a wave with dust and confetti, the floor tiles flip from grey to colour, banner "NEW ZONE! <name>"), once per zone (save bit = zone − 1).
 - **Roster** (36 = 16 big with 4 stages (Stand 5) + 20 mini with 3 stages; ★ = the 7 old businesses, numbers unchanged; S1 price in brackets): Z1 ★Stand (owned), Soda L5 ($200), Hot-Dog L7 ($800), ★Food Truck L8 ($3k), Popcorn L11 ($2k), Burger Joint L14 ($8k), Ice-Cream L17 ($5k) · Z2 Coffee L21 ($4k), ★Fast Food L21 ($8k), Milkshake L24 ($6k), Sunny Café L26 ($12k), Donut L29 ($9k), ★Drive-Thru L31 ($12k), Cotton Candy L35 ($14k) · Z3 Juice L41 ($20k), ★Premium House L41 ($25k), Pizza Forno L44 ($40k), Gelato L47 ($30k), Sweet Bakery L50 ($60k), Pretzel L55 ($45k) · Z4 Fries L61 ($70k), ★Factory L61 ($60k), Noodle Lantern L64 ($110k), Smoothie L67 ($90k), Taco Fiesta L70 ($150k), Churro L75 ($120k) · Z5 ★Franchise L81 ($130k), Bubble Tea L83 ($150k), Sky Lounge L86 ($250k), Robo Vending L89 ($170k), Froyo L95 ($200k) · Z6 Waffle L101 ($120k), Burger Pier L105 ($220k), Candy Apple L110 ($150k), Lemonade Boat L115 ($180k), Golden Burger Tower L125 ($280k). Total ≈ $19.3M of stages; a business is buyable at max(its level, its zone's level).
 - **Pads:** a rounded-rect pad in front of each lot (big 4.2 × 3.0 m, mini 3.0 × 2.3 m) with corner brackets, a business badge and a price plate (coin + amount). Stand on it: after a 0.4 s dwell the balance drains over T = clamp(0.5 + 0.25·log10(cost), 1, 2) s; 3D coins fly from the player into the pad (≈ 14/s), the coin sound rises in pitch (≤ 9/s), the plate counts down smoothly ("LEFT"), the frame fills clockwise, the pad squashes on entry. Step off = stop at once, the deposit is kept. Fully paid: scaffold pop, the stage rises with a squash / bounce, confetti, sound, the queue grows. A pad needs a step-off before it drains again. Locked pads: lock + "Level N", never drain. Empty lots show a translucent ghost of stage 1.
-- **Life:** no pedestrians or cars; each owned business has its staff and min(stage, 3) queueing customers that cheer on each passive-income tick (coin pop + `money_tick`).
+- **Life:** no people at all (2026-12-05 user request: no pedestrians, cars, staff or queueing customers; GLB `_staff_` / `_customer_` nodes are dropped at load). Each owned business in view pops a coin sparkle on each passive-income tick (`money_tick`).
 - **Business Income** unlocks when 3 **big** businesses are owned (minis do not count).
 - Level select [I]: tabs per kitchen + Endless; any level ≤ the highest reached can be replayed (payout as normal).
 - Unlock popups [I]: one popup per newly reached level lists its unlocks (bigger "NEW KITCHEN" variant); seen ids are saved.

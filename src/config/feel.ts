@@ -85,7 +85,7 @@ export const FEEL = {
     grillSparks: 10,       // upward ember fountain from the grill bed
     grillSteam: 4,         // steam burst at the tower base
     cheeseShine: 10,       // gold shine ring around the tower top
-    sauceSplat: 9,         // flat splat crumbs at the top (ketchup / BBQ)
+    sauceSplat: 9,         // flat splat crumbs at the top (ketchup)
     toastEmbers: 6,
     slicerChips: 8,        // veg chips flying from the slicer
     // UI (DOM; skipped under prefers-reduced-motion)

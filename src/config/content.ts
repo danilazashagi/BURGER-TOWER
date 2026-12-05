@@ -13,7 +13,7 @@ export type IngredientId =
   | 'bun' | 'patty' | 'cheese' | 'lettuce' | 'tomato' | 'pickle' | 'bacon' | 'ketchup' | 'onion'
   | 'chicken' | 'egg' | 'swiss' | 'jalapeno'
   | 'brioche' | 'wagyu' | 'mushroom'
-  | 'bbq' | 'clubBun'
+  | 'clubBun'
   | 'plant' | 'charcoalBun';
 
 export type IngredientCategory = 'bun' | 'patty' | 'cheese' | 'veg' | 'protein' | 'sauce';
@@ -29,7 +29,7 @@ export type IngredientForm = 'pickup' | 'bunSkin' | 'coating';
 export type RecipeToken =
   | 'cookedPatty' | 'cookedChicken' | 'cookedWagyu' | 'cookedPlant'
   | 'cheese' | 'swiss' | 'lettuce' | 'tomato' | 'pickle' | 'bacon' | 'onion'
-  | 'egg' | 'jalapeno' | 'mushroom' | 'clubBun' | 'bbq';
+  | 'egg' | 'jalapeno' | 'mushroom' | 'clubBun' | 'ketchup';
 
 export interface IngredientSpec {
   id: IngredientId;
@@ -68,7 +68,7 @@ export const INGREDIENTS_V2: readonly IngredientSpec[] = [
   { id: 'lettuce', name: 'Lettuce', category: 'veg', form: 'pickup', kitchen: 'classic', unlockLevel: 1, height: 0.1, value: 2, cookable: false, tokens: ['lettuce'], v01Kind: 'lettuce', rule: '', visual: 'v0.1.' },
   { id: 'tomato', name: 'Tomato', category: 'veg', form: 'pickup', kitchen: 'classic', unlockLevel: 1, height: 0.11, value: 2, cookable: false, tokens: ['tomato'], v01Kind: 'tomato', rule: '', visual: 'v0.1.' },
   { id: 'pickle', name: 'Pickles', category: 'veg', form: 'pickup', kitchen: 'classic', unlockLevel: 1, height: 0.07, value: 2, cookable: false, tokens: ['pickle'], v01Kind: 'pickle', rule: '', visual: 'v0.1.' },
-  { id: 'ketchup', name: 'Ketchup', category: 'sauce', form: 'coating', kitchen: 'classic', unlockLevel: 3, height: 0.025, value: 2, cookable: false, tokens: [], v01Kind: 'sauce', rule: 'Applied by the Sauce station (v0.1).', visual: 'v0.1 glossy red layer.' },
+  { id: 'ketchup', name: 'Ketchup', category: 'sauce', form: 'coating', kitchen: 'classic', unlockLevel: 3, height: 0.025, value: 2, cookable: false, tokens: ['ketchup'], v01Kind: 'sauce', rule: 'Applied by the Sauce station (v0.1). A coated patty counts as ketchup for BBQ Smokehouse.', visual: 'v0.1 glossy red layer.' },
   { id: 'bacon', name: 'Bacon', category: 'protein', form: 'pickup', kitchen: 'classic', unlockLevel: 4, height: 0.1, value: 5, cookable: false, tokens: ['bacon'], v01Kind: 'bacon', rule: '', visual: 'v0.1.' },
   { id: 'onion', name: 'Onion Rings', category: 'veg', form: 'pickup', kitchen: 'classic', unlockLevel: 7, height: 0.09, value: 3, cookable: false, tokens: ['onion'], rule: '', visual: 'Two stacked golden battered rings, crumb texture; reads as a ring from above.' },
   // ---- American Diner
@@ -80,8 +80,7 @@ export const INGREDIENTS_V2: readonly IngredientSpec[] = [
   { id: 'brioche', name: 'Brioche Bun', category: 'bun', form: 'bunSkin', kitchen: 'premium', unlockLevel: 41, height: 0.36, topHeight: 0.66, value: 3, topValue: 6, cookable: false, tokens: [], rule: 'Start/finish bun in Premium.', visual: 'Glossy deep-amber dome, no seeds, egg-wash shine.' },
   { id: 'wagyu', name: 'Wagyu Patty', category: 'patty', form: 'pickup', kitchen: 'premium', unlockLevel: 45, height: 0.27, value: 14, cookValues: [4, 14, 1], cookable: true, tokens: ['cookedPatty', 'cookedWagyu'], rule: 'Patty family. High value, so burning it hurts more.', visual: 'Thicker patty with white marbling; cooked deep brown with gloss; gold flecks optional.' },
   { id: 'mushroom', name: 'Mushrooms', category: 'veg', form: 'pickup', kitchen: 'premium', unlockLevel: 48, height: 0.09, value: 4, cookable: false, tokens: ['mushroom'], rule: '', visual: 'Sauteed brown slices with a light sheen.' },
-  // ---- Burger Factory
-  { id: 'bbq', name: 'BBQ Sauce', category: 'sauce', form: 'coating', kitchen: 'factory', unlockLevel: 61, height: 0.03, value: 3, cookable: false, tokens: ['bbq'], rule: 'Applied by the BBQ Smoker; shares the 3-pass sauce cap.', visual: 'Dark glossy brown-red drizzle, thicker than ketchup.' },
+  // ---- Burger Factory (the BBQ sauce + BBQ Smoker were removed 2026-12-05, user decision: Ketchup instead)
   { id: 'clubBun', name: 'Club Bun', category: 'bun', form: 'pickup', kitchen: 'factory', unlockLevel: 66, height: 0.22, value: 3, cookable: false, tokens: ['clubBun'], rule: 'Middle bun layer. The toaster toasts it.', visual: 'Flat bun slice, toasted faces on both sides.' },
   // ---- Future Kitchen
   { id: 'plant', name: 'Plant Patty', category: 'patty', form: 'pickup', kitchen: 'future', unlockLevel: 81, height: 0.25, value: 11, cookValues: [3, 11, 1], cookable: true, tokens: ['cookedPatty', 'cookedPlant'], rule: 'Patty family.', visual: 'Raw green-tinted, cooked brown with lime-neon grill marks, burnt black.' },
@@ -112,7 +111,7 @@ export const RECIPES_V2: readonly RecipeSpec[] = [
   { id: 'spicyChicken', name: 'Spicy Chicken', bonus: 22, needs: { cookedChicken: 1, jalapeno: 2, cheese: 1 }, unlockLevel: 35, kitchen: 'diner', color: '#43a047', v01: false },
   { id: 'wagyuDeluxe', name: 'Wagyu Deluxe', bonus: 30, needs: { cookedWagyu: 1, cheese: 2, lettuce: 1 }, unlockLevel: 46, kitchen: 'premium', color: '#c9a227', v01: false },
   { id: 'mushroomSwiss', name: 'Mushroom Swiss', bonus: 26, needs: { cookedPatty: 1, swiss: 1, mushroom: 2 }, unlockLevel: 49, kitchen: 'premium', color: '#8d6e63', v01: false },
-  { id: 'bbqSmokehouse', name: 'BBQ Smokehouse', bonus: 30, needs: { cookedPatty: 1, bacon: 1, onion: 1, bbq: 1 }, unlockLevel: 62, kitchen: 'factory', color: '#6d2f1e', v01: false },
+  { id: 'bbqSmokehouse', name: 'BBQ Smokehouse', bonus: 30, needs: { cookedPatty: 1, bacon: 1, onion: 1, ketchup: 1 }, unlockLevel: 62, kitchen: 'factory', color: '#6d2f1e', v01: false },
   { id: 'bigStack', name: 'Big Stack', bonus: 34, needs: { cookedPatty: 2, clubBun: 1, cheese: 1, lettuce: 1 }, unlockLevel: 67, kitchen: 'factory', color: '#ff7043', v01: false },
   { id: 'greenFuture', name: 'Green Future', bonus: 32, needs: { cookedPlant: 1, lettuce: 1, tomato: 1, onion: 1 }, unlockLevel: 82, kitchen: 'future', color: '#76ff03', v01: false },
 ];
@@ -125,7 +124,7 @@ export type GateId = 'add5' | 'x2patty' | 'x2cheese' | 'quality' | 'valueUp' | '
 
 export type StationId =
   | 'grill' | 'hotgrill' | 'cheese' | 'sauce'
-  | 'dispenser' | 'doubleGrill' | 'toaster' | 'slicer' | 'bbq' | 'megaDispenser' | 'recipeDispenser';
+  | 'dispenser' | 'doubleGrill' | 'toaster' | 'slicer' | 'megaDispenser' | 'recipeDispenser';
 
 export interface StationSpec {
   id: StationId;
@@ -149,7 +148,6 @@ export const STATIONS_V2: readonly StationSpec[] = [
   { id: 'doubleGrill', name: 'Double Grill', kitchen: 'classic', unlockLevel: 11, v01: false, behavior: 'Cooks raw patties and adds 1 extra cooked patty per patty it cooked (max +4).', params: { cookRaw: true, bonusPerCooked: 1, maxBonus: 4 }, sign: { icon: '🔥', word: 'x2 GRILL', color: '#ff9800' }, visual: 'Clamshell grill: lower plate + hinged upper plate that closes as you pass; two-tone orange sign.' },
   { id: 'toaster', name: 'Toaster', kitchen: 'diner', unlockLevel: 23, v01: false, behavior: 'Toasts all buns (bottom, club, finish top): +15% value, once per run.', params: { valueMult: 0.15, oncePerRun: true }, sign: { icon: '🍞', word: 'TOAST', color: '#f9a825' }, visual: 'Chrome diner conveyor toaster with glowing red coils; buns turn golden-brown.' },
   { id: 'slicer', name: 'Auto Slicer', kitchen: 'premium', unlockLevel: 42, v01: false, behavior: 'Slices every vegetable layer in two (max +6 layers).', params: { extraPerVeg: 1, maxExtra: 6, vegCategory: 'veg' }, sign: { icon: '🥬', word: 'SLICE x2', color: '#2e7d32' }, visual: 'Enclosed steel machine with a glass window showing a spinning disc; GREEN sign and no exposed blade, so it never reads as the red knife hazard.' },
-  { id: 'bbq', name: 'BBQ Smoker', kitchen: 'factory', unlockLevel: 61, v01: false, behavior: 'Like the sauce station, but BBQ: +12% per pass, shares the 3-pass cap.', params: { multPerPass: 0.12, sharesSauceCap: true, coating: 'bbq' }, sign: { icon: '🍖', word: 'BBQ', color: '#6d2f1e' }, visual: 'Black smoker drum with chimney smoke puffs and a brown nozzle.' },
   { id: 'megaDispenser', name: 'Mega Dispenser', kitchen: 'factory', unlockLevel: 69, v01: false, behavior: 'Full-width: drops 8 of the shown food onto your burger.', params: { count: 8, staggerSec: 0.05, defaultWidth: 7.2 }, sign: { icon: '(kind icon)', word: 'x8', color: '#1e88e5' }, visual: 'Full-width industrial hopper on rails, blue with yellow stripes.' },
   { id: 'recipeDispenser', name: 'Recipe Printer', kitchen: 'future', unlockLevel: 85, v01: false, behavior: 'Drops a ready kit of one featured recipe (cooked, max 5 items).', params: { maxItems: 5, cooked: true }, sign: { icon: '(recipe chip)', word: 'KIT', color: '#00e5ff' }, visual: 'Holographic arch that "prints" the kit with a cyan scan line.' },
 ];
@@ -249,7 +247,7 @@ export const KITCHENS: readonly KitchenSpec[] = [
   },
   {
     id: 'factory', name: 'Burger Factory', levels: [61, 80], bun: 'bun',
-    unlocks: { ingredients: ['bbq', 'clubBun'], stations: ['bbq', 'megaDispenser'], hazards: ['claw'], recipes: ['bbqSmokehouse', 'bigStack'], business: 'factory' },
+    unlocks: { ingredients: ['clubBun'], stations: ['megaDispenser'], hazards: ['claw'], recipes: ['bbqSmokehouse', 'bigStack'], business: 'factory' },
     featuredRecipes: ['bbqSmokehouse', 'bigStack', 'double', 'breakfast'],
     pools: { patty: [['patty', 3], ['chicken', 1], ['wagyu', 1]], cheese: [['cheese', 2], ['swiss', 1]], veg: [['lettuce', 2], ['tomato', 2], ['onion', 2], ['pickle', 1], ['jalapeno', 1]], extra: [['bacon', 3], ['clubBun', 2], ['egg', 1]] },
     palette: { floor: 'grey steel plates, yellow/black safety stripes at belt edges', walls: 'blue-grey corrugated metal', accents: '#ffc400 safety yellow, #1e88e5 machine blue, #ff6d00 robot orange', light: 'cool white industrial + orange warning beacons', props: 'overhead rails, pipes, hoppers, gauges, crates, idle robot arms (decor stays outside the track)', mood: 'mass-production line' },

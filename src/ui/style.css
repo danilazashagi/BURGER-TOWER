@@ -125,6 +125,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 
 /* ===================================================================== HUD */
 .hud-top { position: absolute; top: var(--top); left: var(--left); right: var(--right); display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+/* FPS readout (dev, DEBUG_UI.fps): under the pause button / plaza zone strip; text changes ≤ 4×/s, contained so it never re-lays out the HUD */
+.fps { position: absolute; left: var(--left); top: calc(var(--top) + 62px); z-index: 6; width: 66px; height: 22px; contain: strict; pointer-events: none;
+  border-radius: 8px; background: rgba(18, 24, 44, 0.55); color: #9dff7a; font: 900 12px/22px var(--font); font-variant-numeric: tabular-nums; text-align: center; letter-spacing: 0.3px; }
+.fps.fps-mid { color: #ffd84a; }
+.fps.fps-lo { color: #ff6a5a; }
 .hud-center { position: absolute; left: 50%; top: var(--top); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 7px; }
 
 .lvl-pill { height: 36px; padding: 0 14px 0 3px; gap: 4px; font-size: 17px; color: #fff; letter-spacing: 0.4px; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.22);
@@ -549,6 +554,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
   :root { --edge: 18px; }
   /* big screens: scale cards/panels (not #ui: floats and coin flights use HUD rects) */
   .panel, .ready-bar, .town-strip, .town-play { zoom: 1.2; }
+  .fps { top: calc(var(--top) + 74px); }
   .menu-btn { width: 74px; height: 78px; font-size: 13px; }
   .menu-btn img { width: 62px; height: 62px; margin-left: -31px; }
 }

@@ -15,7 +15,7 @@ import type { BusinessInfo } from '../meta/Empire';
 import { loadFinishAssets, type GltfLite } from '../render/Assets';
 import { warmGpu } from '../render/geo';
 import { Particles } from '../render/Particles';
-import { Businesses, Crowd } from './town/Biz';
+import { Businesses } from './town/Biz';
 import { Controls } from './town/Controls';
 import { Grid } from './town/Grid';
 import { PadCoins, PadDecals } from './town/PadDecals';
@@ -124,7 +124,6 @@ export class TownScene {
   private host: TownHost;
   readonly map: PlazaMap;
   private biz: Businesses;
-  private crowd: Crowd;
   private decals: PadDecals;
   private coins: PadCoins;
   private particles: Particles;
@@ -147,8 +146,6 @@ export class TownScene {
   private camBounds: Rect = [-20, -20, 20, 17];
   /** Ground rect the camera sees, relative to the focus (recomputed when the camera pose changes). */
   private viewRel = [-20, -30, 20, 12];
-  /** World rect the crowd is drawn in (view window + margin), reused every frame. */
-  private crowdView = [0, 0, 0, 0];
   private viewDirty = true;
   private rt: THREE.WebGLRenderTarget | null = null;
   private applyT = 0;
@@ -180,8 +177,6 @@ export class TownScene {
     this.biz = new Businesses(this.map.lots);
     this.biz.onRise = (v) => this.riseFx(v.id);
     this.scene.add(this.biz.group);
-    this.crowd = new Crowd();
-    this.scene.add(this.crowd.group);
     this.scene.add(this.player.root);
     BUSINESSES.forEach((b, i) => {
       const s = this.map.pads.get(b.id)!;
@@ -235,8 +230,6 @@ export class TownScene {
         if (T.has('prop_pad_big') || T.has('prop_pad_mini')) this.decals.useFrames(T.get('prop_pad_big') ?? null, T.get('prop_pad_mini') ?? null, this.scene);
         const coin = T.get('prop_coin'); if (coin) this.coins.useTemplate(coin);
         const sc = T.get('prop_scaffold'); if (sc) this.biz.setScaffold(sc);
-        const peds = [...T.keys()].filter((k) => /^prop_customer_/.test(k)).sort().map((k) => T.get(k)!);
-        if (peds.length) this.crowd.useTemplates(peds);
       }
     }
     for (const f of ['mini.glb', 'biz_1.glb', 'biz_2.glb', 'biz_3.glb', 'biz_4.glb', 'biz_5.glb', 'biz_6.glb']) {
@@ -305,7 +298,6 @@ export class TownScene {
   syncState(): void {
     this.biz.setStages((id) => this.host.info(id).stage);
     this.map.setZones((z) => this.zoneOpen(z) && !(this.moment && !this.moment.started && this.moment.ids.includes(z)));
-    this.crowd.set(this.biz.views, this.map.queues);
     this.composeGrid();
     this.refreshPads();
   }
@@ -414,9 +406,8 @@ export class TownScene {
     if (any) this.host.write();
   }
 
-  /** Passive income tick: customers cheer, a coin sparkle over each owned business in view, `money_tick`. */
+  /** Passive income tick: a coin sparkle over each owned business in view, `money_tick`. */
   coinTick(): void {
-    this.crowd.cheer();
     const v = this.viewRel, fx = this.focus.x, fz = this.focus.z;
     for (const b of this.biz.views) {
       if (b.shownStage <= 0) continue;
@@ -460,7 +451,6 @@ export class TownScene {
     this.particles.ring(x, 0.5, z, '#ffffff', 30, 9, 0.12);
     this.host.sfx('build');
     this.player.cheer();
-    this.crowd.set(this.biz.views, this.map.queues);
   }
 
   // ------------------------------------------------------------ frame
@@ -523,11 +513,8 @@ export class TownScene {
     }
     this.map.update(dt, this.time);
 
-    // ---- businesses, crowd, particles, camera
+    // ---- businesses, particles, camera
     this.biz.update(dt, this.time);
-    { const v = this.viewRel, fx = this.focus.x, fz = this.focus.z, c = this.crowdView;
-      c[0] = fx + v[0] - 3; c[1] = fz + v[1] - 3; c[2] = fx + v[2] + 3; c[3] = fz + v[3] + 4; }
-    this.crowd.update(dt, this.time, this.crowdView);
     this.coins.update(dt);
     this.decals.update(dt, this.time);
     this.particles.update(dt);
@@ -714,7 +701,7 @@ export class TownScene {
   debugInfo(): Record<string, unknown> {
     return {
       pos: [+this.pos.x.toFixed(2), +this.pos.z.toFixed(2)], speed: +this.speed.toFixed(2), moment: this.moment ? this.moment.ids : null,
-      models: [...this.applied], map: this.map.source, player: this.player.source, zone: this.currentZone(),
+      models: [...this.applied], map: this.map.source, player: this.player.source, anim: this.player.animInfo(), zone: this.currentZone(),
       biz: this.biz.views.filter((v) => v.source === 'glb').length,
       pads: this.pads.map((p) => ({ id: p.id, state: p.state, inside: p.inside, draining: p.draining, dwell: +p.dwell.toFixed(2), deposit: p.info.deposit, remaining: p.info.remaining, stage: p.info.stage })),
     };

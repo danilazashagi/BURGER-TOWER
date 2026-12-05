@@ -1,6 +1,10 @@
-// Burger Town player character. Model priority: player.glb (the dedicated rigged character, clips idle / walk /
-// run / cheer / wave / pay) → people.glb `customer_a` scaled to 1.75 m (stand-in, clips idle / walk / cheer / pay)
-// → a procedural rigid figure with a bob. Locomotion is done by the controller; this only animates.
+// Burger Town player character. Model priority: player.glb (the bellhop, clips idle / walk / run / cheer, authored
+// at 1.70 m and used at its own scale) → people.glb `customer_a` scaled to 1.75 m (stand-in, clips idle / walk /
+// cheer / pay) → a procedural rigid figure with a bob. Locomotion is done by the controller; this only animates.
+// player.glb locomotion = one blend (`Loco`): idle / walk / run weights eased toward targets from the ground speed
+// (time constant TOWN.player.anim.blendTau ≈ 0.2 s crossfade), walk ↔ run blended around TOWN.player.anim.runAt
+// with ONE shared stride phase, advanced by distance / blended stride length, so a pure walk or run plays at exactly
+// speed / clip speed (no foot sliding at any speed) and the walk↔run blend never mixes opposite feet.
 
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
@@ -19,10 +23,118 @@ function plainTracks(clips: THREE.AnimationClip[]): void {
   }
 }
 
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/**
+ * player.glb locomotion: idle / walk / run actions always playing, weights eased (exponential, frame-rate
+ * independent) toward targets from the ground speed; walk and run share one normalized stride phase (both clips
+ * start at the same foot contact) that advances by distance / blended stride length. Their `time` is set from that
+ * phase each frame (timeScale 0), so at a pure walk or run the clip runs at exactly speed / clip speed. A one-shot
+ * (cheer) fades in over the blend and back out at its end. Allocation-free per frame.
+ */
+class Loco {
+  readonly mixer: THREE.AnimationMixer;
+  private idle: THREE.AnimationAction;
+  private walk: THREE.AnimationAction;
+  private run: THREE.AnimationAction | null;
+  private shot: THREE.AnimationAction | null = null;
+  private wIdle = 1;
+  private wWalk = 0;
+  private wRun = 0;
+  private wShot = 0;
+  private shotLeft = 0;
+  private phase = 0;
+  /** Metres covered by one walk / run cycle (clip duration × clip speed). */
+  private walkStride: number;
+  private runStride: number;
+  private actions = new Map<string, THREE.AnimationAction>();
+
+  constructor(root: THREE.Object3D, clips: THREE.AnimationClip[], walkRef: number, runRef: number) {
+    this.mixer = new THREE.AnimationMixer(root);
+    for (const c of clips) this.actions.set(c.name.includes('|') ? c.name.slice(c.name.lastIndexOf('|') + 1) : c.name, this.mixer.clipAction(c));
+    const loop = (name: string) => {
+      const a = this.actions.get(name);
+      if (!a) return null;
+      a.setLoop(THREE.LoopRepeat, Infinity);
+      a.play();
+      a.setEffectiveWeight(0);
+      return a;
+    };
+    this.idle = loop('idle')!;
+    this.walk = loop('walk') ?? this.idle;
+    this.run = loop('run');
+    this.idle.setEffectiveWeight(1);
+    this.walk.timeScale = 0;
+    if (this.run) this.run.timeScale = 0;
+    this.walkStride = Math.max(0.1, this.walk.getClip().duration * walkRef);
+    this.runStride = this.run ? Math.max(0.1, this.run.getClip().duration * runRef) : this.walkStride;
+  }
+
+  static usable(clips: THREE.AnimationClip[]): boolean {
+    const n = new Set(clips.map((c) => c.name));
+    return n.has('idle') && n.has('walk');
+  }
+
+  has(name: string): boolean { return this.actions.has(name); }
+
+  /** One-shot over the locomotion (cheer). Returns its length (0 if missing). */
+  oneShot(name: string): number {
+    const a = this.actions.get(name);
+    if (!a || a === this.idle || a === this.walk || a === this.run) return 0;
+    if (this.shot && this.shot !== a) this.shot.stop();
+    this.shot = a;
+    a.reset();
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+    a.play();
+    this.shotLeft = a.getClip().duration;
+    return this.shotLeft;
+  }
+
+  cancelShot(): void { this.shotLeft = 0; }
+
+  update(dt: number, ground: number): void {
+    const A = TOWN.player.anim;
+    // a collision push-out or teleport can read as a one-frame speed spike: never let it jump the stride phase
+    const speed = Math.min(ground, TOWN.player.speed * 1.1);
+    const moving = smooth(A.idleBelow, A.walkAbove, speed);
+    const r = this.run ? smooth(A.runFrom, A.runTo, speed) : 0;
+    const k = 1 - Math.exp(-dt / A.blendTau);
+    this.wIdle += ((1 - moving) - this.wIdle) * k;
+    this.wWalk += (moving * (1 - r) - this.wWalk) * k;
+    this.wRun += (moving * r - this.wRun) * k;
+    // shared stride phase: distance / stride length blended by the run weight actually shown
+    const wr = this.wWalk + this.wRun > 1e-4 ? this.wRun / (this.wWalk + this.wRun) : r;
+    const stride = this.walkStride + (this.runStride - this.walkStride) * wr;
+    this.phase = (this.phase + (speed * dt) / stride) % 1;
+    this.walk.time = this.phase * this.walk.getClip().duration;
+    if (this.run) this.run.time = this.phase * this.run.getClip().duration;
+    // one-shot: fade in, hold, fade out over its last blend time
+    if (this.shot) {
+      this.shotLeft -= dt;
+      const want = this.shotLeft > A.shotFade ? 1 : Math.max(0, this.shotLeft / A.shotFade);
+      this.wShot += (want - this.wShot) * (want > this.wShot ? 1 - Math.exp(-dt / (A.shotFade * 0.35)) : 1);
+      if (this.shotLeft <= 0 && this.wShot <= 1e-3) { this.shot.stop(); this.shot = null; this.wShot = 0; }
+    }
+    const base = 1 - this.wShot;
+    this.idle.setEffectiveWeight(this.wIdle * base);
+    if (this.walk !== this.idle) this.walk.setEffectiveWeight(this.wWalk * base);
+    this.run?.setEffectiveWeight(this.wRun * base);
+    this.shot?.setEffectiveWeight(this.wShot);
+    this.mixer.update(dt);
+  }
+
+  /** Dev: current blend state. */
+  info(): { idle: number; walk: number; run: number; shot: number; phase: number } {
+    return { idle: +this.wIdle.toFixed(3), walk: +this.wWalk.toFixed(3), run: +this.wRun.toFixed(3), shot: +this.wShot.toFixed(3), phase: +this.phase.toFixed(3) };
+  }
+}
+
 export class Player {
   readonly root = new THREE.Group();
   source: PlayerSource = 'placeholder';
   private actor: Actor | null = null;
+  private loco: Loco | null = null;
   private body: THREE.Object3D | null = null;
   /** m/s the walk / run clips cover at timeScale 1. */
   private walkRef = 1.3;
@@ -53,13 +165,15 @@ export class Player {
     this.setBody(m, null, 'placeholder');
   }
 
-  private setBody(obj: THREE.Object3D, actor: Actor | null, src: PlayerSource): void {
+  private setBody(obj: THREE.Object3D, actor: Actor | null, src: PlayerSource, loco: Loco | null = null): void {
     if (this.body) this.root.remove(this.body);
     this.body = obj;
     this.actor = actor;
+    this.loco = loco;
     this.source = src;
     this.root.add(obj);
     this.mode = 'idle';
+    this.cheerT = 0;
     actor?.play('idle', false, 0);
   }
 
@@ -70,12 +184,21 @@ export class Player {
       if (src) {
         plainTracks(player.animations);
         const obj = this.cloneRig(src, player.animations);
-        const s = this.fitScale(obj, 1);
+        const ud = player.scene.userData as { walkSpeed?: number; runSpeed?: number; heightM?: number };
+        // the bellhop is authored to scale (1 u = 1 m, heightM); older files without it are fitted to the height
+        const s = Number(ud.heightM) > 0 ? 1 : this.fitScale(obj, 1);
         obj.scale.multiplyScalar(s);
-        const a = new Actor(obj, player.animations, true);
-        const ud = player.scene.userData as { walkSpeed?: number; runSpeed?: number };
         this.walkRef = (Number(ud.walkSpeed) > 0 ? Number(ud.walkSpeed) : 1.4) * s;
         this.runRef = (Number(ud.runSpeed) > 0 ? Number(ud.runSpeed) : 4.6) * s;
+        if (Loco.usable(player.animations)) {
+          const loco = new Loco(obj, player.animations, this.walkRef, this.runRef);
+          this.hasRun = loco.has('run');
+          this.hasWave = false;
+          this.hasPay = false;
+          this.setBody(obj, null, 'player', loco);
+          return true;
+        }
+        const a = new Actor(obj, player.animations, true);
         this.hasRun = a.has('run');
         this.hasWave = a.has('wave');
         this.hasPay = a.has('pay');
@@ -130,6 +253,7 @@ export class Player {
 
   /** A short cheer (purchase). */
   cheer(): void {
+    if (this.loco) { this.cheerT = Math.max(0.6, this.loco.oneShot('cheer') || 0.8); this.mode = 'cheer'; return; }
     this.cheerT = this.actor?.has('cheer') ? Math.max(0.6, this.actor.duration('cheer')) : 0.8;
     this.mode = 'cheer';
     this.actor?.play('cheer', true, 0.1);
@@ -144,7 +268,12 @@ export class Player {
     this.bobT += dt * (3 + speed * 1.6);
     if (this.cheerT > 0) {
       this.cheerT -= dt;
-      if (speed > 0.6) this.cheerT = 0;
+      if (speed > 0.6) { this.cheerT = 0; this.loco?.cancelShot(); }
+    }
+    if (this.loco) {
+      this.loco.update(dt, speed);
+      this.mode = this.cheerT > 0 ? 'cheer' : speed > TOWN.player.anim.runFrom ? 'run' : speed > TOWN.player.anim.idleBelow ? 'walk' : 'idle';
+      return;
     }
     if (this.cheerT <= 0) {
       const want = speed > 3.4 ? 'run' : speed > 0.25 ? 'walk' : paying && this.hasPay ? 'pay' : waving && this.hasWave ? 'wave' : 'idle';
@@ -167,5 +296,10 @@ export class Player {
       this.body.position.y = moving ? Math.abs(Math.sin(this.bobT)) * 0.12 : this.cheerT > 0 ? Math.abs(Math.sin(this.cheerT * 12)) * 0.25 : 0;
       this.body.rotation.z = moving ? Math.sin(this.bobT) * 0.06 : 0;
     }
+  }
+
+  /** Dev: animation state (`__game.debugTownInfo`). */
+  animInfo(): object {
+    return { source: this.source, mode: this.mode, blend: this.loco?.info() ?? null, walkRef: this.walkRef, runRef: this.runRef };
   }
 }

@@ -8,7 +8,7 @@ _Updated: 2026-12-05_
   - Blender-made GLB food and empire models
   - game-feel pass
   - CC0 file audio
-  - 20 ingredients, 12 recipes, 11 stations, 9 obstacles
+  - 19 ingredients, 12 recipes, 10 stations, 9 obstacles (BBQ sauce + smoker removed 2026-12-05)
   - 100 levels in 5 kitchens, plus Endless
   - 5 upgrades, the 3D Restaurant Empire (7 businesses)
   - passive and offline income
@@ -38,6 +38,11 @@ _Updated: 2026-12-05_
 - 2026-12-05 **Tall tower experiment** (user request, NOT approved, waits for the user's playtest). Switch: `?tower=tall|classic` or Settings/Pause "Tall tower (experimental)" (saved, reloads; default tall). Classic = the a335960 look. Tall: drawn tower up to 12.5 u (2.24×, shown cap 110), run camera rises with a 3/4 side offset above 6.12 u, open-top stations/gates/finish pillars (side units only, `StationsOpen.ts`), hazards follow the drawn top, finish crane tilt-up + "N LAYERS!" readout + scale shot + tearing tape (finish ≤ 5.3 s). Gameplay identical (sim parity both modes). Spec: GAME_DESIGN "Tall tower experiment [P]".
 - 2026-12-05 **Camera presets, centred** (user request + user feedback the same day, NOT approved, waits for the playtest; tall mode only). `?cam=a|b|c|legacy` or Settings/Pause "Camera (experimental)" (saved, reloads; default A; Old = the previous tall camera). All params in `src/config/camera.ts`. No side offset, no yaw; the plate low in the frame; taller towers raise the pitch and pull back (capped). A "Centered balanced" (desktop 32→50°, distance 11 u), B "Centered + forward look" (look 12–13 u ahead, plate lower), C "Centered + adaptive zoom" (pull-back 12 u + level-speed term, ≤ 13.5 u). The earlier 3/4 offset presets were replaced. Finish: presets replace the crane with a whole-burger shot. Plaza camera: exact spring step. Spec: GAME_DESIGN "Camera presets [P]".
 - 2026-12-05 **Burger Plaza = Empire v2** (user-approved concept; implemented, waits for the playtest). 6 walled zones on water (open L5/21/41/61/81/101), 36 businesses (16 big + 20 mini; the 7 old ones unchanged), Hero-Mart-style pads (own design) with 3D coins, smooth countdown and saved deposits, build bounce + confetti, zone opening moment (gate wall sinks, tiles flip, "NEW ZONE!" banner). Business Income unlocks at 3 big businesses owned. Save v4 (lossless from v3/v2/v1). Models `plaza.glb`, `mini.glb`, `biz_1..6.glb` (lazy; procedural placeholder of the same layout until they arrive). Spec: GAME_DESIGN "Burger Plaza".
+- 2026-12-05 **Polish, game-programmer part** (user requests, implemented, waits for the playtest):
+  - **BBQ Smoker removed → Ketchup** (user decision): every BBQ slot is the Ketchup station (+12%/pass, 3-pass cap); BBQ sauce ingredient gone; BBQ Smokehouse needs ketchup (bonus/unlock unchanged); L61 teaches a ketchup line. Sim 110 levels: bot total +0.16%, idle +0.63%; Factory bot avg +1.3% (6551 → 6638), Future +0.1%, Endless −1.1%, L1–60 identical, L1–5 reference unchanged.
+  - **Plaza people removed:** no queue customers, no staff (GLB `_staff_` / `_customer_` nodes dropped at load, placeholders without figures, `Crowd` deleted). Income ticks keep the coin sparkle per business.
+  - **FPS readout** under the pause button / plaza strip (`DEBUG_UI.fps` in `src/config/debugUi.ts`, default on; `?fps=0`). Turn off for release.
+  - **Bellhop player integrated** (`town/Player.ts`): used at its authored 1.70 m; idle / walk / run blend (≈ 0.2 s) with one shared stride phase, cheer one-shot on purchase.
 - Specs: GAME_DESIGN (content, economy, finish), ARCHITECTURE (code, perf numbers), ART_DIRECTION (art, assets, licenses), AUDIO_LICENSES.
 - `main` holds only the initial commit.
 
@@ -73,6 +78,7 @@ _Updated: 2026-12-05_
   - Flyers land in arrival order.
   - The per-level growth curve (`reachAt` 0.86).
 - **Hungry Hands / claw readability without floor zones:** the white gloves read weakly against light counters on phones; the claw's shadow is faint. Fixing this means model or material changes (no floor marks); needs the playtest and approval.
+- **Plaza run speed vs run cadence:** the controller runs at 7 m/s; the bellhop run clip covers 4.61 m/s, so the run plays at 1.52× (≈ 6.5 steps/s, no sliding but a sprinter's cadence). Options: plaza speed ≈ 5–5.5 m/s, or a longer-stride run clip (TA). Not changed (feel/mechanic).
 - **220-layer gameplay cap** kept. Raising it would change the economy.
 - **Food texture resolution:** atlas tiles are 341 px (33 variants); a second atlas would restore 512 px at about +20 MB GPU.
 - **Optional perf ideas that would cost visual quality** (not applied):
@@ -96,6 +102,7 @@ _Updated: 2026-12-05_
 - Camera presets, centred (2026-12-05, headless SwiftShader): build OK, tests 44/44. `__game.debugCam` L21 at 1280×720 / 375×812, debugStack 10–1000 (drawn up to 12.2 u), plate x −2.85/0/2.85: own-lane hidden strip A 12.25 / 9.75 u (desktop / portrait at 220), B 10.75 / 8, C 12.5 / 9.75 (L100: 9.25 / 7.5); neighbour lanes (|dx| ≥ 2.4) 0 u everywhere; plate 0.80 / 0.67 (A), 0.85 / 0.75 (B), 0.79 / 0.68 (C) from the top; plate x 0.43–0.57; top crop 0%; far belt 24.3 u 3/3 in frame; yaw 0; distance ≤ 11.1 (A, B) / 13.4 u (C, L100). `debugCamTrace` 40 s bot run L40 with growth + forced knife: max per frame pitch ≤ 0.34°, yaw ≤ 0.01°, eye height ≤ 0.23 u (Old 0.34° / 0.5° / 0.31 u). Finish whole-burger check 10/50/110/220: all samples in frame, all presets, both sizes. Sim payouts L3/5/21/45/63/86 bot+idle + L40 maxed identical (tall C vs before). Sheets `screenshots/cam_compare_{desktop,mobile}.png`, `cam_hazard_ahead.png` (local, gitignored). Not tested: real devices, real-time feel.
 - Tall tower (2026-12-05): build OK, tests 43/43; 220-run sim identical in tall/classic ($762,252, L1–5 ref OK); `debugFinishCheck` 10/50/220 pass both modes at 1280×720 and 375×812; framing probe k = 10–1000 both sizes (tall 220: top 42.5% desktop / 50.5% portrait; belt hidden ≤ 14 u any lane); perf: run calls ≤ classic, finish +8…+15, tris run ≤ 0.48M / finish ≤ 0.41M. Sheets `screenshots/tall_vs_classic_{desktop,mobile}.png`. Not tested: real devices, real-time feel, audio.
 
+- GP polish (2026-12-05, headless SwiftShader; FPS not valid): build + tests 44/44 on a snapshot of exactly the committed files; validator 0 warnings / 110 levels; `tools/sim.mjs` 220 runs, 0 exceptions, L1–5 reference OK (before/after table above). Plaza at L30 with every business at max (1280×720, 375×812): 0 people nodes in the scene, screenshots clean. FPS readout: updates in run + plaza, below the pause button (y 72 vs pause bottom 62) and the zone strip (bottom 67), `?fps=0` hides it. Player probe (`debugTownMove`, 60 Hz steps): blend weights correct at 0.5–7 m/s (walk ≤ 1.6, 50/50 at 2.1, run ≥ 2.6); planted-toe drift ≈ 6–8% of ground speed at walk and ≈ 10% at run (from the clips; the shared phase adds none), cheer fades in/out over 0.2 s; per-frame bone deltas in transitions never exceed the clips' own motion (collision speed spikes clamped). Not tested: real devices, real-time feel, real FPS.
 ## Not tested yet
 - Full QA regression of this task (postponed by the user): all hazards/stations with the new models in every kitchen, the plaza on many devices.
 - Burger Plaza on real devices: walking and pad feel, the countdown and coin sound by ear, the zone moment in real time (the DOM banner runs on wall-clock time and was only seen half faded in stepped shots).
@@ -108,7 +115,7 @@ _Updated: 2026-12-05_
 
 ## Known issues / tech debt
 - Decor GLB is not used on the first level of a session if it is in a non-Classic kitchen (loads lazily; the next build swaps it).
-- Plaza: passive income credited while standing on a pad is not drained until you step off and back. `?procedural` disables the plaza GLBs and the station GLB. BBQ barrel end reads dark.
+- Plaza: passive income credited while standing on a pad is not drained until you step off and back. `?procedural` disables the plaza GLBs and the station GLB.
 - Plaza business icons are rendered from the GLBs in idle slices after the models apply; until an icon is ready the badge shows the generic plaza icon. On a phone this is ≈ 36 small offscreen renders right after the models arrive (normally during the results screen).
 - The 3D pay coins can still briefly cross a neighbour in the queue. The desktop serve frame shows a lot of back wall above the queue (acceptable).
 - At 812×375 the "NEW KITCHEN" popup's button is cut off when many unlocks are listed.

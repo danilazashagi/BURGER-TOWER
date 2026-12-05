@@ -117,7 +117,6 @@ export const KITCHEN_STATIONS = {
   toasterValue: num(st('toaster').valueMult, 0.15),
   slicerExtraPerVeg: num(st('slicer').extraPerVeg, 1),
   slicerMaxExtra: num(st('slicer').maxExtra, 6),
-  bbqMultiplier: num(st('bbq').multPerPass, 0.12),
   recipeKitMaxItems: num(st('recipeDispenser').maxItems, 5),
 } as const;
 

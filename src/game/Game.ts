@@ -64,7 +64,7 @@ const TIPS: Record<string, string> = {
 };
 // v0.2 tips come from the designer data (content.ts behaviour lines)
 const TIP_ICON: Record<string, string> = {
-  dispenser: '📦', doubleGrill: '🔥', toaster: '🍞', slicer: '🥬', bbq: '🍖', megaDispenser: '📦', recipeDispenser: '🧾',
+  dispenser: '📦', doubleGrill: '🔥', toaster: '🍞', slicer: '🥬', megaDispenser: '📦', recipeDispenser: '🧾',
   spatula: '🍳', hands: '🙌', flambe: '🔥', claw: '🦾', laser: '⚡',
 };
 for (const st of STATIONS_V2) if (!st.v01) TIPS[st.id] = `${TIP_ICON[st.id] ?? '⭐'} ${st.name}: ${st.behavior}`;
@@ -1112,7 +1112,7 @@ export class Game {
     P.steam(this.x, 0.5, -this.d, FEEL.juice.grillSteam, 0.24, 0.9);
   }
 
-  /** Juice: a flat splat ring of sauce drops at the top of the tower (ketchup / BBQ). */
+  /** Juice: a flat splat ring of sauce drops at the top of the tower (ketchup). */
   private sauceSplat(top: THREE.Vector3, color: string): void {
     if (this.simulating) return;
     this.particles.crumbs(top.x, top.y + 0.05, top.z, color, FEEL.juice.sauceSplat, 2.8, 0.06);
@@ -1186,7 +1186,7 @@ export class Game {
     this.valueDirty = true;
   }
 
-  /** v0.2 stations (dispensers, double grill, toaster, slicer, BBQ smoker, recipe printer). */
+  /** v0.2 stations (dispensers, double grill, toaster, slicer, recipe printer). */
   private triggerKitchenStation(s: Station): void {
     const top = this.stack.topWorld(tmpV);
     const lift = s.props.lift?.position.y ?? 0;
@@ -1256,16 +1256,6 @@ export class Game {
         this.particles.sparkle(top.x, top.y, top.z, '#9cff6a', 16, 3);
         if (n && !this.simulating) this.particles.burst(top.x, top.y * 0.6, top.z, '#8fe35a', FEEL.juice.slicerChips, 2.6, 0.06);
         this.stackFloat(n ? `SLICED +${n}!` : 'NO VEGGIES', n ? '#9cff6a' : '#ffffff', 28);
-        break;
-      }
-      case 'bbq': {
-        this.stack.addBbq();
-        this.audio.play('sauce');
-        const stream = s.props.stream;
-        if (stream) stream.scale.y = Math.max(0.2, (TALL ? partWorld(stream, tmpV3).y : 2.6 + lift) - top.y);
-        for (let i = 0; i < 16; i++) this.particles.solid.emit({ x: top.x + (Math.random() - 0.5) * 0.8, y: top.y + 0.1, z: top.z + (Math.random() - 0.5) * 0.8, vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, size: 0.07, color: '#5a2412', life: 0.6, gravity: 14 });
-        this.sauceSplat(top, '#5a2412');
-        this.stackFloat(`BBQ +${Math.round(KS.bbqMultiplier * 100)}%`, '#e08a5a');
         break;
       }
       default: break;

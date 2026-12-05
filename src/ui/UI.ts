@@ -17,6 +17,7 @@ import { allUnlocks, type UnlockEntry } from '../meta/Unlocks';
 import type { SfxId } from '../audio/Audio';
 import { UI_ICON_FOR, UiIcons } from '../render/UiIcons';
 import { G } from './glyphs';
+import { FpsMeter } from './FpsMeter';
 
 export type Icons = Record<string, string>;
 
@@ -265,6 +266,7 @@ export class UI {
     this.readyBar.append(this.readyGoal, play);
 
     this.root.append(this.vignette, this.shieldFx, top, center, this.valueBox, this.toasts, this.feed, this.hint, this.menu, this.readyBar);
+    new FpsMeter(this.root); // dev readout under the pause button (DEBUG_UI.fps / ?fps=0)
     this.hudEls = [center, this.valueBox, pause, this.toasts, this.feed]; // toasts + recipe feed too: a tip fired just before the line must not sit over the hero shot
     for (let i = 0; i < 24; i++) {
       const f = el('div', 'float');

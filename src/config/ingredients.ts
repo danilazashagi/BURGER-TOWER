@@ -63,7 +63,6 @@ export type ExtVariant =
   | 'briocheBottom' | 'briocheTop'
   | 'wagyuRaw' | 'wagyuCooked' | 'wagyuBurnt'
   | 'mushroom'
-  | 'bbq'
   | 'clubBun'
   | 'plantRaw' | 'plantCooked' | 'plantBurnt'
   | 'charcoalBottom' | 'charcoalTop';
@@ -72,7 +71,7 @@ export type AnyVariant = Variant | ExtVariant;
 
 export const EXT_VARIANTS: ExtVariant[] = [
   'onion', 'chickenRaw', 'chickenCooked', 'chickenBurnt', 'egg', 'swiss', 'jalapeno',
-  'briocheBottom', 'briocheTop', 'wagyuRaw', 'wagyuCooked', 'wagyuBurnt', 'mushroom', 'bbq', 'clubBun',
+  'briocheBottom', 'briocheTop', 'wagyuRaw', 'wagyuCooked', 'wagyuBurnt', 'mushroom', 'clubBun',
   'plantRaw', 'plantCooked', 'plantBurnt', 'charcoalBottom', 'charcoalTop',
 ];
 
@@ -170,11 +169,9 @@ export function isTopBun(kind: Kind): boolean {
 /** Extra layer thickness added by decorations. */
 export const MELT_HEIGHT = 0.035;
 export const SAUCE_HEIGHT = 0.025;
-export const BBQ_HEIGHT = spec('bbq').height;
 /** Value added by decorations, per layer. */
 export const MELT_VALUE = 4;
 export const SAUCE_VALUE = 2;
-export const BBQ_VALUE = spec('bbq').value;
 
 /** Shared radius of the burger (bun). Patties overhang slightly. */
 export const BURGER_RADIUS = 0.78;
@@ -215,7 +212,6 @@ export const FALLBACK_VARIANT: Readonly<Record<ExtVariant, FallbackLook>> = {
   wagyuCooked: fb('pattyCooked', '#c88a6a', H('wagyu'), H('patty'), 1.04),
   wagyuBurnt: fb('pattyBurnt', '#ffffff', H('wagyu'), H('patty'), 1.04),
   mushroom: fb('bacon', '#c9a07a', H('mushroom'), H('bacon'), 0.9),
-  bbq: fb('sauce', '#7a3a22', BBQ_HEIGHT, SAUCE_HEIGHT),
   clubBun: fb('bunBottom', '#ffe0a8', H('clubBun'), H('bunBottom'), 0.98),
   plantRaw: fb('pattyRaw', '#b8ff9a', H('plant'), H('patty')),
   plantCooked: fb('pattyCooked', '#c8ffb0', H('plant'), H('patty')),

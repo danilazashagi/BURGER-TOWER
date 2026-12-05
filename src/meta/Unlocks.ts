@@ -35,7 +35,7 @@ export const BUSINESS_EMOJI: Record<string, string> = {
 };
 const STATION_EMOJI: Record<string, string> = {
   grill: '🔥', hotgrill: '🔥', sauce: '🍅', cheese: '🧀', dispenser: '📦', doubleGrill: '🔥', toaster: '🍞', slicer: '🥬',
-  bbq: '🍖', megaDispenser: '📦', recipeDispenser: '🧾',
+  megaDispenser: '📦', recipeDispenser: '🧾',
 };
 const HAZARD_EMOJI: Record<string, string> = {
   knife: '🔪', spoiled: '🤢', hotplate: '♨️', press: '⚙️', spatula: '🍳', hands: '🙌', flambe: '🔥', claw: '🦾', laser: '⚡',
@@ -48,7 +48,6 @@ function ingredientVariant(id: IngredientId): string | undefined {
   const skin = BUN_SKINS[id];
   if (skin) return skin.top;
   if (id === 'ketchup') return 'sauce';
-  if (id === 'bbq') return 'bbq';
   return undefined;
 }
 

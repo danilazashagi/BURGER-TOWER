@@ -43,7 +43,15 @@ export const LOCKED_TINT = '#d5d8df';
 
 export const TOWN = {
   /** Kinematic controller. */
-  player: { speed: 7, accelTime: 0.12, radius: 0.4, height: 1.75 },
+  player: {
+    speed: 7, accelTime: 0.12, radius: 0.4, height: 1.75,
+    /**
+     * player.glb locomotion blend (m/s, s): idle → walk between idleBelow and walkAbove, walk → run between runFrom
+     * and runTo (≈ 2 m/s centre); weights ease with time constant blendTau (95% in ≈ 3τ ≈ 0.2 s); one-shot (cheer)
+     * fades over shotFade.
+     */
+    anim: { idleBelow: 0.08, walkAbove: 0.35, runFrom: 1.6, runTo: 2.6, blendTau: 0.07, shotFade: 0.2 },
+  },
   /**
    * Pads: dwell before draining, full-price fill time T(c) = clamp(a + b·log10(c), min, max) s, coins/s flying from
    * the player into the pad, trigger = pad rect + margin. Sizes: big 4.2 × 3.0, mini 3.0 × 2.3 (plaza TA layout).
@@ -64,8 +72,6 @@ export const TOWN = {
    * dt clamp: a frame hitch never makes it lag and catch up). The look-ahead uses the eased player velocity.
    */
   camera: { pitch: 50, fovDesktop: 40, fovPortrait: 55, viewWidthDesktop: 32, viewWidthPortrait: 14.5, distMin: 18, distMax: 34, follow: 0.25, lookAhead: 0.35, lead: 2.5 },
-  /** Queue: customers per owned business = min(stage, max) (+ one staff figure). */
-  queue: { max: 3 },
   wall: { h: 0.8, t: 1.3, block: 2.4 },
   /** Lot plate height (the businesses stand on it). */
   lotY: 0.16,

@@ -68,7 +68,6 @@ const C_SMOKE_HOT = col('#8a817b');
 const C_SPOIL = col('#9ccc3a');
 const C_FLAME = col('#ff8a1a');
 const C_FLAME_HOT = col('#ffd060');
-const C_BBQ_SMOKE = col('#5b4d46');
 const C_CYAN = col('#7ff6ff');
 const C_LASER = col('#ff6bff');
 const frac = (x: number) => ((x % 1) + 1) % 1;
@@ -513,13 +512,6 @@ export class World {
         break;
       case 'slicer':
         if (P.disc) P.disc.rotation.z += dt * (a > 0 ? 40 : 10);
-        break;
-      case 'bbq':
-        if (P.chimney && dist < 45 && Math.random() < dt * 7) {
-          // TALL: smoke from the chimney handle itself (open-top models move it), classic: the arch header
-          const y = TALL ? partY(P.chimney, s.props.group.position.y) : (s.props.lift?.position.y ?? 0) + 5.7;
-          pr.smoke.emitRaw(s.x - 0.8 + (Math.random() - 0.5) * 0.2, y, -(s.d + s.len / 2), 0.3, 1.2, 0, 0.3, C_BBQ_SMOKE, 1.6, -0.2, 1, 2.2, 1);
-        }
         break;
       default: break;
     }

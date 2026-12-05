@@ -296,15 +296,24 @@ def orange_half(p, x, y, z, s=1.0, R=None, fruit='#ff9a1f', flesh='#ffb43a'):
 
 
 def pretzel(p, x, y, z, s=1.0, col='#c9742e', salt=True):
-    """Classic pretzel knot standing upright, facing +z; bottom at y."""
+    """Classic pretzel knot standing upright, facing +z; bottom at y (belly, two top lobes, twisted crossing,
+    tails folded onto the belly)."""
+    C = [(-0.3, 0.14, 0.0), (-0.1, 0.42, 0.05), (0.08, 0.6, 0.09), (0.3, 0.86, 0.03), (0.56, 0.86, 0.0),
+         (0.7, 0.6, 0.0), (0.62, 0.3, 0.0), (0.36, 0.08, 0.0), (0.0, 0.02, 0.0), (-0.36, 0.08, 0.0), (-0.62, 0.3, 0.0),
+         (-0.7, 0.6, 0.0), (-0.56, 0.86, 0.0), (-0.3, 0.86, 0.03), (-0.08, 0.6, -0.09), (0.1, 0.42, -0.05),
+         (0.3, 0.14, 0.0)]
+    C = [Vector(c) for c in C]
+    sub = 2 if LO else 3
     pts = []
-    N = 20 if LO else 28
-    for i in range(N + 1):
-        t = -math.pi + TAU * i / N
-        px = 0.62 * math.sin(t) * (1 + 0.15 * math.cos(t))
-        py = 0.5 - 0.42 * math.cos(t) + 0.18 * math.cos(2 * t)
-        pz = 0.06 * math.sin(2 * t)
-        pts.append(Vector((x + px * s, y + (py + 0.0) * s + 0.12 * s, z + pz * s)))
+    for i in range(len(C) - 1):
+        p0, p1, p2, p3 = C[max(i - 1, 0)], C[i], C[i + 1], C[min(i + 2, len(C) - 1)]
+        for j in range(sub):
+            t = j / sub
+            q = 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t +
+                       (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t)
+            pts.append(q)
+    pts.append(C[-1])
+    pts = [Vector((x + q.x * s, y + (q.y + 0.11) * s, z + q.z * s)) for q in pts]
     tube(p, pts, 0.11 * s, col, seg=S(8), cell='gloss')
     if salt and not LO:
         rng = random.Random(5)

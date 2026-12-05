@@ -212,16 +212,18 @@ export interface ArchetypeSpec {
 }
 
 export const ARCHETYPES: Readonly<Record<Archetype, ArchetypeSpec>> = {
-  teach: { slots: ['opener', 'collect', 'teach', 'collect', 'cook', 'collect', 'choice', 'finale'], speedOffset: -0.5, lengthSec: [36, 42], hazardMult: 0.6, intent: 'Introduce one new thing safely, repeat it twice.' },
-  standard: { slots: ['opener', 'collect', 'cook', 'hazard', 'collect', 'choice', 'hazard', 'collect', 'cook', 'finale'], speedOffset: 0, lengthSec: [40, 48], hazardMult: 1.0, intent: 'Balanced mix.' },
-  feast: { slots: ['opener', 'collect', 'collect', 'cook', 'choice', 'collect', 'hazard', 'collect', 'cook', 'finale'], speedOffset: 0.3, lengthSec: [42, 50], hazardMult: 0.7, intent: 'Huge tower, power fantasy.' },
-  gauntlet: { slots: ['opener', 'hazard', 'collect', 'hazard', 'hazard', 'collect', 'hazard', 'cook', 'finale'], speedOffset: -0.3, lengthSec: [34, 42], hazardMult: 1.4, intent: 'Skill test; protection and dodging pay off.' },
-  cook: { slots: ['opener', 'collect', 'cook', 'collect', 'cook', 'hazard', 'cook', 'collect', 'cook', 'finale'], speedOffset: -0.2, lengthSec: [40, 48], hazardMult: 0.8, intent: 'Station chains and recipes; the cooking pillar.' },
-  route: { slots: ['opener', 'choice', 'collect', 'choice', 'hazard', 'choice', 'collect', 'finale'], speedOffset: 0, lengthSec: [38, 46], hazardMult: 1.0, intent: 'Forks and greedy-vs-safe decisions.' },
-  breather: { slots: ['opener', 'collect', 'cook', 'collect', 'choice', 'finale'], speedOffset: -0.4, lengthSec: [30, 36], hazardMult: 0.5, intent: 'Short, generous, fast payout after a hard level.' },
-  // v0.2 balance: min length 48 -> 44 (milestone) and 52 -> 46 (boss) = less padding, flatter payout spikes.
-  milestone: { slots: [], speedOffset: 0.2, lengthSec: [44, 52], hazardMult: 1.1, intent: 'Hand-authored big order (x0 levels).' },
-  boss: { slots: [], speedOffset: 0.3, lengthSec: [46, 56], hazardMult: 1.2, intent: 'Kitchen finale: everything taught in the kitchen, ends with a giant tower.' },
+  // v0.3 (Food Empire Rush): runs 25-45 s. Every range is ~0.78x the v0.2 one; max + lengthToleranceSec (3) <= 45.
+  // Slot lists unchanged: the composer only pads to the min / trims collect chunks above max + tolerance.
+  teach: { slots: ['opener', 'collect', 'teach', 'collect', 'cook', 'collect', 'choice', 'finale'], speedOffset: -0.5, lengthSec: [28, 34], hazardMult: 0.6, intent: 'Introduce one new thing safely, repeat it twice.' },
+  standard: { slots: ['opener', 'collect', 'cook', 'hazard', 'collect', 'choice', 'hazard', 'collect', 'cook', 'finale'], speedOffset: 0, lengthSec: [32, 38], hazardMult: 1.0, intent: 'Balanced mix.' },
+  feast: { slots: ['opener', 'collect', 'collect', 'cook', 'choice', 'collect', 'hazard', 'collect', 'cook', 'finale'], speedOffset: 0.3, lengthSec: [34, 40], hazardMult: 0.7, intent: 'Huge tower, power fantasy.' },
+  gauntlet: { slots: ['opener', 'hazard', 'collect', 'hazard', 'hazard', 'collect', 'hazard', 'cook', 'finale'], speedOffset: -0.3, lengthSec: [28, 34], hazardMult: 1.4, intent: 'Skill test; protection and dodging pay off.' },
+  cook: { slots: ['opener', 'collect', 'cook', 'collect', 'cook', 'hazard', 'cook', 'collect', 'cook', 'finale'], speedOffset: -0.2, lengthSec: [32, 38], hazardMult: 0.8, intent: 'Station chains and recipes; the cooking pillar.' },
+  route: { slots: ['opener', 'choice', 'collect', 'choice', 'hazard', 'choice', 'collect', 'finale'], speedOffset: 0, lengthSec: [30, 36], hazardMult: 1.0, intent: 'Forks and greedy-vs-safe decisions.' },
+  breather: { slots: ['opener', 'collect', 'cook', 'collect', 'choice', 'finale'], speedOffset: -0.4, lengthSec: [25, 30], hazardMult: 0.5, intent: 'Short, generous, fast payout after a hard level.' },
+  // Milestones/bosses are fixed lists: only padded up to the min, never trimmed (their authored length wins).
+  milestone: { slots: [], speedOffset: 0.2, lengthSec: [35, 40], hazardMult: 1.1, intent: 'Hand-authored big order (x0 levels).' },
+  boss: { slots: [], speedOffset: 0.3, lengthSec: [38, 42], hazardMult: 1.2, intent: 'Kitchen finale: everything taught in the kitchen, ends with a giant tower.' },
 };
 
 // ---------------------------------------------------------------- difficulty curve

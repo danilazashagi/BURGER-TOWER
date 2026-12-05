@@ -761,21 +761,62 @@ export class UiIcons {
   warm(names: string[], size = 192, first = false): void {
     size = UiIcons.bucket(size);
     const todo = names.filter((n) => !this.cache.has(`${n}@${size}`));
-    if (first) this.queue.unshift(...todo); else this.queue.push(...todo);
+    if (first) { this.queue.unshift(...todo); this.front += todo.length; } else this.queue.push(...todo);
     if (this.warming) return;
     this.warming = true;
-    const step = () => {
-      // never during gameplay: a render + readback + PNG encode would land between two game frames
-      if (this.busy()) { setTimeout(step, 250); return; }
-      const t0 = performance.now();
-      while (this.queue.length && performance.now() - t0 < 6) this.get(this.queue.shift()!, size);
-      if (this.queue.length) setTimeout(step, 60);
+    // One icon per step, fully asynchronous: the GPU readback goes through a pixel buffer + fence (no pipeline stall
+    // on the main thread) and the PNG is encoded off-thread (toBlob -> blob: URL). The old warm-up did a synchronous
+    // readPixels + toDataURL per icon every ~60 ms for the first seconds after boot (15-65 ms tasks, the ready-screen
+    // hitches). A sync get() of the same icon meanwhile simply renders it once more.
+    const step = async (): Promise<void> => {
+      // during gameplay only this level's tip icons (`first`), one per 150 ms: the async path has no GPU stall, and
+      // a tip shown mid-run would otherwise render its icon synchronously (readback + encode in a game frame)
+      const busy = this.busy();
+      if (busy && this.front <= 0) { setTimeout(() => void step(), 250); return; }
+      const name = this.queue.shift();
+      if (this.front > 0) this.front--;
+      if (name !== undefined && !this.cache.has(`${name}@${size}`)) {
+        const b = this.extra.get(name) ?? BUILDERS[name];
+        let url = '';
+        if (b) { try { url = await this.renderAsync(b, size); } catch (e) { console.warn('UiIcons', name, e); } }
+        // a define() during the await replaced the builder: drop this render (the new one is queued by its caller)
+        if (b === (this.extra.get(name) ?? BUILDERS[name]) && !this.cache.has(`${name}@${size}`)) this.cache.set(`${name}@${size}`, url);
+      }
+      if (this.queue.length) setTimeout(() => void step(), busy ? 150 : 16);
       else this.warming = false;
     };
-    setTimeout(step, 30);
+    setTimeout(() => void step(), 30);
+  }
+
+  /** Icons queued with `first` (the current level's tip icons) not rendered yet. */
+  private front = 0;
+
+  /** Renders the queued `first` icons synchronously now (boot, behind the loading screen: a run started at once would
+   *  otherwise render its tip icons mid-run, each a GPU readback + PNG encode, the in-run hitches seen at boot). */
+  renderFront(size = 192): void {
+    while (this.front > 0 && this.queue.length) { this.front--; this.get(this.queue.shift()!, size); }
+    this.front = 0;
   }
 
   private render(build: Builder, size: number): string {
+    const { rt, opt } = this.draw(build, size);
+    const px = new Uint8Array(size * size * 4);
+    this.renderer.readRenderTargetPixels(rt, 0, 0, size, size, px);
+    rt.dispose();
+    return this.finish(px, size, opt).toDataURL('image/png');
+  }
+
+  private async renderAsync(build: Builder, size: number): Promise<string> {
+    const { rt, opt } = this.draw(build, size);
+    const px = new Uint8Array(size * size * 4);
+    try { await this.renderer.readRenderTargetPixelsAsync(rt, 0, 0, size, size, px); } finally { rt.dispose(); }
+    const out = this.finish(px, size, opt);
+    const blob = await new Promise<Blob | null>((res) => out.toBlob(res, 'image/png'));
+    return blob ? URL.createObjectURL(blob) : '';
+  }
+
+  /** Renders the icon scene into a fresh MSAA target (left for the caller to read back and dispose). */
+  private draw(build: Builder, size: number): { rt: THREE.WebGLRenderTarget; opt: BuildResult } {
     const r = this.renderer;
     const g = new THREE.Group();
     const opt = build(g, this.kit) ?? {};
@@ -826,13 +867,15 @@ export class UiIcons {
     r.setRenderTarget(rt);
     r.clear();
     r.render(this.scene, this.cam);
-    const px = new Uint8Array(size * size * 4);
-    r.readRenderTargetPixels(rt, 0, 0, size, size, px);
     r.setRenderTarget(prevTarget);
     r.setClearColor(prevColor, prevAlpha);
-    rt.dispose();
     this.scene.remove(g);
     this.kit.dispose();
+    return { rt, opt };
+  }
+
+  /** Read-back pixels -> the finished sticker icon (shared canvas `out`, valid until the next icon). */
+  private finish(px: Uint8Array, size: number, opt: BuildResult): HTMLCanvasElement {
 
     // flip + un-premultiply the MSAA edge pixels (clean, fringe-free anti-aliasing)
     const cv = this.cv;
@@ -903,7 +946,7 @@ export class UiIcons {
       o.fillStyle = '#ffffff';
       o.fillText(opt.badge.text, bx + bw / 2, by + bh / 2 + bh * 0.04);
     }
-    return out.toDataURL('image/png');
+    return out;
   }
 
   private pill(o: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {

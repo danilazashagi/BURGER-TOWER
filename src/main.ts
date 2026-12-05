@@ -19,7 +19,7 @@ async function boot() {
   ]);
   const canvas = document.getElementById('game') as HTMLCanvasElement;
   const game = new Game(canvas, platform);
-  game.start();
+  await game.start();
   platform.loadingStop();
   document.getElementById('boot')?.classList.add('hide');
   if (import.meta.env.DEV) {

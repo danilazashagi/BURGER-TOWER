@@ -30,7 +30,7 @@ import { Particles, col } from '../render/Particles';
 import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
 import { setSignFood } from '../render/SignIcons';
-import { loadEmpireAssets, loadFinishAssets } from '../render/Assets';
+import { loadFinishAssets } from '../render/Assets';
 import { FinishProps } from '../render/FinishProps';
 import { UI, fmt, type ResultRow, type VolumeSetting } from '../ui/UI';
 import { TownUI } from '../ui/TownUI';
@@ -112,6 +112,19 @@ const tmpV3 = new THREE.Vector3();
 const tmpV4 = new THREE.Vector3();
 const tmpSpout2 = new THREE.Vector3();
 const FOG_NEAR = 55, FOG_FAR = 170;
+/** Run sun: fixed direction (offset 8, 25, 10 = the old height-driven sun at a mid-run drawn height of 3 u; it used
+ *  to swing from 8, 22, 10 at an empty plate to 8, 27.6, 10 at the plateau) and its light-space basis (texel
+ *  snapping; matches the shadow camera's lookAt basis with up = +y). */
+const SUN_DIR = new THREE.Vector3(8, 25, 10).normalize();
+const SUN_DIST = Math.hypot(8, 22, 10);
+/** Fixed extra light distance (covers the drawn tower; the shadow reads <= ~6.4 u in both modes) and depth range. */
+const SUN_BACK = 7;
+const SUN_FAR = 80 + 3 * SUN_BACK;
+/** Shadow-only warm-up camera: on a layer nothing uses, so a warm render runs the shadow pass only. */
+const WARM_CAM = new THREE.PerspectiveCamera();
+WARM_CAM.layers.set(31);
+const SUN_X = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
+const SUN_Y = new THREE.Vector3().crossVectors(SUN_DIR, SUN_X);
 const UP_COLORS = ['#ffe066', '#fff3a0', '#ffffff'];
 /** Juice: kinds that drip + glint when they land (FEEL.juice.wetDrips). */
 const WET_KINDS: ReadonlySet<Kind> = new Set<Kind>(['tomato', 'cheese', 'swiss', 'egg', 'pickle', 'jalapeno']);
@@ -122,6 +135,19 @@ const idle = (fn: () => void): void => {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 1500 });
   else setTimeout(fn, 300);
 };
+/** Resolves when the GPU has finished every command issued so far (fence polled from timers: no main-thread stall). */
+const gpuIdle = (r: THREE.WebGLRenderer): Promise<void> => new Promise((done) => {
+  const gl = r.getContext() as WebGL2RenderingContext;
+  const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!sync) { done(); return; }
+  gl.flush();
+  const poll = (): void => {
+    if (gl.clientWaitSync(sync, 0, 0) === gl.TIMEOUT_EXPIRED) { setTimeout(poll, 8); return; }
+    gl.deleteSync(sync);
+    done();
+  };
+  poll();
+});
 const smoothstep = (k: number) => { const u = Math.min(1, Math.max(0, k)); return u * u * (3 - 2 * u); };
 /** World y of a prop handle part (stream nozzle, hopper), with its parents' matrices brought up to date. */
 const partWorld = (o: THREE.Object3D, out: THREE.Vector3) => { o.updateWorldMatrix(true, false); return out.setFromMatrixPosition(o.matrixWorld); };
@@ -164,6 +190,7 @@ export class Game {
   private finishGlbPending = false;
   /** One-time shadow-pass warm-up of the skinned people (renderer.compile skips depth programs). */
   private finishWarm = false;
+  private finishWarmKitchen: KitchenId | null = null;
 
   state: State = 'ready';
   private pausedFrom: State = 'running';
@@ -263,7 +290,9 @@ export class Game {
     this.sun = new THREE.DirectionalLight('#ffeacc', 2.6);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
-    this.sun.shadow.bias = -0.0004;
+    // fixed light distance + depth range (see updateCamera); bias = the old -0.0004 over the old mid range (~85 u)
+    this.sun.shadow.bias = -0.0004 * 85 / SUN_FAR;
+    this.sun.shadow.camera.far = SUN_FAR;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
 
@@ -318,8 +347,9 @@ export class Game {
     }
   }
 
-  /** Builds icons/UI (needs a live renderer) and loads the saved level. */
-  start(): void {
+  /** Builds icons/UI (needs a live renderer) and loads the saved level. Resolves once the first frame is drawn
+   *  (the boot screen stays up until then). */
+  start(): Promise<void> {
     const icons = renderIcons(this.renderer, this.ing);
     setSignFood(icons); // station / gate signs draw our food icons (render/SignIcons.ts)
     this.uiIcons = new UiIcons(this.renderer, {
@@ -357,11 +387,11 @@ export class Game {
     seedSeenUnlocks(this.save);
     this.offerOffline(this.passive.start(!document.hidden));
     this.showPendingUnlocks();
-    // Empire models are optional and not needed for boot: fetch them in the background
+    // Burger Plaza models (lazy): fetched once the plaza is open; each arrival is applied in idle slices on the
+    // ready / results screens and the scene is compiled in the background, so the first open is instant.
+    // (empire.glb is no longer fetched: nothing uses it since the Plaza replaced the Empire screen.)
     setTimeout(() => {
-      void loadEmpireAssets();
-      // Burger Town models (lazy): fetched early only once the town is open; applied at the next town prepare / open
-      if (this.save.data.maxLevelReached >= TOWN_OPEN_LEVEL) prefetchTownModels();
+      if (this.save.data.maxLevelReached >= TOWN_OPEN_LEVEL) prefetchTownModels(() => this.prepareTown());
     }, 2500);
     // finish counter + people models (optional): fetched right after boot so even a first run that starts at once
     // ends at the real counter; swapped in on an idle screen, early in a run (counter far ahead) or at a level load
@@ -372,7 +402,23 @@ export class Game {
         this.applyFinishGlb();
       });
     }, 300);
-    requestAnimationFrame(this.frame);
+    // Boot warm-up behind the loader: wait until every program has linked (KHR_parallel_shader_compile: the links run
+    // on driver threads instead of stalling the first frames one program at a time), then draw the first frame here
+    // too (shadow-depth programs, first-use texture binds). Capped so a slow driver never blocks the boot.
+    // The GPU's share of that first frame (driver-side shader work, shadow map, uploads) is awaited with a fence too,
+    // so it is not paid by the first visible frame either.
+    // The plaza scene (placeholder build, ~0.1-0.3 s of CPU) is constructed while the GPU works on that frame.
+    const ready = this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined).then(() => {
+      this.draw();
+      this.uiIcons.renderFront(); // this level's tip icons (a run started at once must not render them mid-run)
+      const gpu = gpuIdle(this.renderer);
+      if (this.save.data.maxLevelReached >= TOWN_OPEN_LEVEL) this.ensureTown();
+      return gpu;
+    });
+    return Promise.race([ready, new Promise<void>((r) => setTimeout(r, 4000))]).then(() => {
+      this.last = performance.now();
+      requestAnimationFrame(this.frame);
+    });
   }
 
   // ------------------------------------------------------------ meta: passive income, unlocks, empire
@@ -480,9 +526,18 @@ export class Game {
 
   /** Results idle time: build the town, fetch its models and compile its programs before the first open. */
   private prepareTown(): void {
-    if (this.save.data.maxLevelReached < TOWN_OPEN_LEVEL || (this.state !== 'results' && this.state !== 'ready')) return;
-    this.ensureTown().prepare();
+    if (this.plazaPrep || this.save.data.maxLevelReached < TOWN_OPEN_LEVEL) return;
+    this.plazaPrep = true;
+    // one slice per idle callback (scene build, one model file, async compile, final warm-up); stops outside the
+    // ready / results screens (the next results screen or model arrival resumes it)
+    const step = (): void => {
+      if (this.state !== 'results' && this.state !== 'ready') { this.plazaPrep = false; return; }
+      const more = this.town ? this.town.prepareStep() : (this.ensureTown(), true);
+      if (more) idle(step); else this.plazaPrep = false;
+    };
+    idle(step);
   }
+  private plazaPrep = false;
 
   /** Opens Burger Town from the ready or results screen. `spawn`: a business (BUILD shortcut), 'saved' or 'home'. */
   openTown(spawn: BusinessId | 'saved' | 'home' = 'saved'): boolean {
@@ -643,26 +698,70 @@ export class Game {
   private warmGpu(): void {
     if (this.simulating || !this.ui) return;
     warmGpu(this.renderer, this.scene, this.camera);
-    if (!this.finishWarm) {
-      // renderer.compile() builds no shadow-depth programs: draw the zone once with culling off so the skinned
-      // people's depth (shadow) program exists before they first enter the sun's shadow frustum
+    // plain (non-instanced, non-skinned) shadow casters whose material has not been through a shadow pass yet
+    // (e.g. a level's finish pillars): a proxy mesh with the same geometry + material links the same depth program
+    const proxies: THREE.Mesh[] = [];
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.castShadow || (m as THREE.InstancedMesh).isInstancedMesh || (m as THREE.SkinnedMesh).isSkinnedMesh) return;
+      if (Array.isArray(m.material) || this.depthWarmed.has(m.material) || m.geometry.morphAttributes.position) return;
+      this.depthWarmed.add(m.material);
+      const p = new THREE.Mesh(m.geometry, m.material);
+      p.castShadow = true; p.frustumCulled = false; p.position.copy(this.finale.origin); p.customDepthMaterial = m.customDepthMaterial;
+      proxies.push(p);
+    });
+    if (!this.finishWarm || this.finishWarmKitchen !== this.kitchen || proxies.length) {
+      // renderer.compile() builds no shadow-depth programs: draw the zone once (culling off) so the skinned people's
+      // depth (shadow) program exists before they first enter the sun's shadow frustum. Drawn alone in a scratch
+      // scene with the same light rig, fog and environment (same program keys) into a tiny target: the old warm-up
+      // re-rendered the whole level with a 2048 shadow pass (a ~0.4 s GPU hitch when finish.glb arrived after boot).
       this.finishWarm = true;
+      this.finishWarmKitchen = this.kitchen; // each kitchen's counter has its own materials (e.g. the Future deck glow)
       const list: THREE.Object3D[] = [];
       this.finishZone.allMeshes(list);
       const keep = list.map((o) => [o.frustumCulled, o.visible] as const);
-      const cast = this.sun.shadow.camera;
-      const save = this.sun.position.clone(), saveT = this.sun.target.position.clone();
+      const grp = this.finishZone.group, parent = grp.parent, gVis = grp.visible;
+      const vis: THREE.Object3D[] = [];
+      grp.traverse((o) => { if (!o.visible) { vis.push(o); o.visible = true; } });
       for (const o of list) { o.frustumCulled = false; o.visible = true; }
-      this.finishZone.group.traverse((o) => { o.visible = true; });
-      this.sun.target.position.copy(this.finale.origin);
-      this.sun.position.copy(this.finale.origin).add(tmpV.set(8, 22, 10));
-      void cast;
-      this.renderer.render(this.scene, this.camera);
-      this.sun.position.copy(save); this.sun.target.position.copy(saveT);
+      const tmp = new THREE.Scene();
+      tmp.fog = this.scene.fog; tmp.environment = this.scene.environment; tmp.environmentIntensity = this.scene.environmentIntensity;
+      const hemi = this.scene.children.find((o) => (o as THREE.HemisphereLight).isHemisphereLight) as THREE.HemisphereLight | undefined;
+      const sun = new THREE.DirectionalLight(0xffffff, 1);
+      sun.castShadow = true;
+      // lights are layer-tested: both stay visible to WARM_CAM (light counts are in every program key, depth included;
+      // the sun runs the shadow pass); the extra shadow-camera layer makes the shadow pass test layer 0, not WARM_CAM's
+      sun.layers.enable(31);
+      sun.shadow.camera.layers.enable(1);
+      sun.shadow.mapSize.set(16, 16);
+      sun.target.position.copy(this.finale.origin);
+      sun.position.copy(this.finale.origin).add(tmpV.set(8, 22, 10));
+      const sc = sun.shadow.camera; sc.left = sc.bottom = -20; sc.right = sc.top = 20; sc.far = 120;
+      const hemi2 = new THREE.HemisphereLight(hemi?.color ?? 0xffffff, hemi?.groundColor ?? 0xffffff, 1);
+      hemi2.layers.enable(31);
+      tmp.add(hemi2, sun, sun.target, grp, ...proxies);
+      this.warmRt ??= new THREE.WebGLRenderTarget(16, 16);
+      const prev = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(this.warmRt);
+      // the main pass draws nothing (camera on an unused layer: an off-screen main pass would only link
+      // NoToneMapping variants nobody uses); the shadow pass draws every caster
+      WARM_CAM.position.copy(this.camera.position); WARM_CAM.quaternion.copy(this.camera.quaternion);
+      // compile first: three runs the shadow pass before it sets up the lights of a scene's render state, so a first
+      // render of a fresh scene would link depth programs keyed for zero lights (not the ones the game uses); compile()
+      // sets that light state up (its main-pass programs are the scene's, already linked: lookups only)
+      this.renderer.compile(tmp, WARM_CAM);
+      this.renderer.render(tmp, WARM_CAM);
+      this.renderer.setRenderTarget(prev);
+      sun.shadow.dispose();
+      parent?.add(grp);
+      grp.visible = gVis;
+      for (const o of vis) o.visible = false;
       list.forEach((o, i) => { o.frustumCulled = keep[i][0]; o.visible = keep[i][1]; });
       this.finale.reset();
     }
   }
+  private warmRt: THREE.WebGLRenderTarget | null = null;
+  private depthWarmed = new WeakSet<THREE.Material>();
 
   /** Swaps finish.glb / people.glb in (between runs only) and compiles their programs. */
   private applyFinishGlb(rebuild = true): void {
@@ -677,7 +776,8 @@ export class Game {
       if (rebuild) {
         this.finishZone.build(this.kitchen);
         if (this.state === 'ready' || this.state === 'running') this.finale.reset();
-        this.warmGpu();
+        // link the new programs in the background (KHR_parallel_shader_compile), then the cheap warm-up
+        this.renderer.compileAsync(this.finishZone.group, this.camera, this.scene).catch(() => undefined).then(() => this.warmGpu());
       }
     });
   }
@@ -2007,12 +2107,20 @@ export class Game {
     const ext = 10 + H * 0.6;
     const sc = this.sun.shadow.camera;
     if (Math.abs(sc.right - ext) > 0.5) {
-      sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.far = 80 + H * 2;
+      sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext;
       sc.updateProjectionMatrix();
     }
-    const fz = -this.d - 6;
-    this.sun.position.set(this.x + 8, 22 + H, fz + 10);
-    this.sun.target.position.set(this.x, 0, fz);
+    // Constant sun: it used to sit at y 22 + H (and far = 80 + 2H), so every landing / loss turned the light, shifted
+    // the shading of the whole scene and moved the shadow depth range / bias (the "lighting flicker" when ingredients
+    // appear). Now the direction, distance and depth range are fixed (backed off once for the tallest drawn tower),
+    // and the frustum centre snaps to whole shadow texels in light space so shadow edges don't crawl while the burger moves.
+    const texel = (2 * sc.right) / this.sun.shadow.mapSize.x;
+    const tx = this.x, tz = -this.d - 6;
+    const a = Math.round((tx * SUN_X.x + tz * SUN_X.z) / texel) * texel;
+    const b = Math.round((tx * SUN_Y.x + tz * SUN_Y.z) / texel) * texel;
+    const c = tx * SUN_DIR.x + tz * SUN_DIR.z;
+    const t = this.sun.target.position.set(0, 0, 0).addScaledVector(SUN_X, a).addScaledVector(SUN_Y, b).addScaledVector(SUN_DIR, c);
+    this.sun.position.copy(t).addScaledVector(SUN_DIR, SUN_DIST + SUN_BACK);
   }
 
   private resize(): void {

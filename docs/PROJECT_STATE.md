@@ -43,6 +43,7 @@ _Updated: 2026-12-05_
   - **Plaza people removed:** no queue customers, no staff (GLB `_staff_` / `_customer_` nodes dropped at load, placeholders without figures, `Crowd` deleted). Income ticks keep the coin sparkle per business.
   - **FPS readout** under the pause button / plaza strip (`DEBUG_UI.fps` in `src/config/debugUi.ts`, default on; `?fps=0`). Turn off for release.
   - **Bellhop player integrated** (`town/Player.ts`): used at its authored 1.70 m; idle / walk / run blend (≈ 0.2 s) with one shared stride phase, cheer one-shot on purchase.
+- 2026-12-05 **Hitch / flicker pass** (lead's polish brief §5, implemented, not checked on real devices): no shader links or sync icon readbacks after the loader hides, finish.glb compiles async, dead `empire.glb` load removed, the run sun keeps a fixed direction and depth range with texel snapping (the shadow flicker on landings), the plaza is built, compiled and warmed in idle time on ready/results so opening it is ≈ 5 ms. Numbers: ARCHITECTURE "Performance practices".
 - Specs: GAME_DESIGN (content, economy, finish), ARCHITECTURE (code, perf numbers), ART_DIRECTION (art, assets, licenses), AUDIO_LICENSES.
 - `main` holds only the initial commit.
 
@@ -103,6 +104,8 @@ _Updated: 2026-12-05_
 - Tall tower (2026-12-05): build OK, tests 43/43; 220-run sim identical in tall/classic ($762,252, L1–5 ref OK); `debugFinishCheck` 10/50/220 pass both modes at 1280×720 and 375×812; framing probe k = 10–1000 both sizes (tall 220: top 42.5% desktop / 50.5% portrait; belt hidden ≤ 14 u any lane); perf: run calls ≤ classic, finish +8…+15, tris run ≤ 0.48M / finish ≤ 0.41M. Sheets `screenshots/tall_vs_classic_{desktop,mobile}.png`. Not tested: real devices, real-time feel, audio.
 
 - GP polish (2026-12-05, headless SwiftShader; FPS not valid): build + tests 44/44 on a snapshot of exactly the committed files; validator 0 warnings / 110 levels; `tools/sim.mjs` 220 runs, 0 exceptions, L1–5 reference OK (before/after table above). Plaza at L30 with every business at max (1280×720, 375×812): 0 people nodes in the scene, screenshots clean. FPS readout: updates in run + plaza, below the pause button (y 72 vs pause bottom 62) and the zone strip (bottom 67), `?fps=0` hides it. Player probe (`debugTownMove`, 60 Hz steps): blend weights correct at 0.5–7 m/s (walk ≤ 1.6, 50/50 at 2.1, run ≥ 2.6); planted-toe drift ≈ 6–8% of ground speed at walk and ≈ 10% at run (from the clips; the shared phase adds none), cheer fades in/out over 0.2 s; per-frame bone deltas in transitions never exceed the clips' own motion (collision speed spikes clamped). Not tested: real devices, real-time feel, real FPS.
+- Hitch pass (2026-12-05, headless SwiftShader 320×180, CPU side; FPS not valid): build OK, tests 44/44; cold start, cold start + immediate run, plaza open at 1 s / 20 s + re-open + 10× switching, maxed L100 bot run with a 220 burst (0 programs mid-run), base ba08171 vs after. Not tested: real GPUs/devices, real-time feel, the sun look by eye.
+
 ## Not tested yet
 - Full QA regression of this task (postponed by the user): all hazards/stations with the new models in every kitchen, the plaza on many devices.
 - Burger Plaza on real devices: walking and pad feel, the countdown and coin sound by ear, the zone moment in real time (the DOM banner runs on wall-clock time and was only seen half faded in stepped shots).
@@ -124,7 +127,10 @@ _Updated: 2026-12-05_
 - 32 of 110 levels hit the 220 cap only with maxed upgrades (items are absorbed and credited).
 - If a run starts before the icon warm-up finishes, one icon renders on demand (a small spike).
 - Unused config keys: `hitCooldown`, `baseSpeed`, `startDelay`, `grillCookValueBonus`.
-- JS is one 1.14 MB chunk (323 KB gzip).
+- JS is one 1.29 MB chunk (373 KB gzip).
+- Run sun direction is now fixed at (8, 25, 10) (= the old sun at a 3 u drawn height; it used to rise to ≈ 65° elevation on tall towers): a small look change, check by eye.
+- A tip icon that is not cached yet when its toast shows still renders synchronously (a 10–60 ms frame in SwiftShader); normally the level's tip icons are warmed before the run starts.
+- The first plaza frame still costs the GPU one full draw of every plaza buffer (≈ 0.6 s compositor wait in SwiftShader; real GPUs unmeasured).
 
 ## Next stage: proposed (needs approval)
 1. User playtest on PC and phone: control feel, camera, finish, FPS.

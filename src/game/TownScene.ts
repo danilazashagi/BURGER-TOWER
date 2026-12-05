@@ -94,6 +94,8 @@ const tmpMove = { x: 0, z: 0 };
 const GOT = new Map<string, GltfLite>();
 let gotPeople: GltfLite | null = null;
 let prefetching = false;
+/** Every plaza file of the prefetch has arrived or failed. */
+let prefetchSettled = false;
 /** Starts the lazy plaza model loads one after another (idempotent). `openZones` = zones open now (order). */
 export function prefetchTownModels(done?: () => void, openZones = 1): void {
   void loadPlayerFile().then((g) => { if (g) { GOT.set('player.glb', g); done?.(); } });
@@ -102,7 +104,7 @@ export function prefetchTownModels(done?: () => void, openZones = 1): void {
   prefetching = true;
   const order = plazaFileOrder(openZones);
   const next = (i: number): void => {
-    if (i >= order.length) return;
+    if (i >= order.length) { prefetchSettled = true; done?.(); return; }
     void loadPlazaFile(order[i]).then((g) => { if (g) { GOT.set(order[i], g); done?.(); } next(i + 1); });
   };
   next(0);
@@ -250,7 +252,7 @@ export class TownScene {
     const pl = GOT.get('player.glb');
     if (pl && !this.applied.has('player.glb') && this.player.applyGlb(pl, null)) { this.applied.add('player.glb'); changed = true; }
     if (gotPeople && !this.applied.has('player.glb') && !this.applied.has('people') && this.player.applyGlb(null, gotPeople)) { this.applied.add('people'); changed = true; }
-    if (changed) { this.syncState(); this.warmed = false; }
+    if (changed) { this.syncState(); this.warmed = false; this.compiled = false; }
   }
 
   // ------------------------------------------------------------ layout / state
@@ -316,6 +318,32 @@ export class TownScene {
 
   // ------------------------------------------------------------ lifecycle
 
+  /**
+   * One slice of the background preparation (idle screens, before the first open): applies at most one arrived model
+   * file, else starts the async program compile (KHR_parallel_shader_compile, no main-thread link stalls), else runs
+   * the remaining warm-up (textures + shadow-depth render). Returns true while there is more to do. Never while open.
+   */
+  prepareStep(): boolean {
+    if (this.active) return false;
+    this.loadModels();
+    if (this.pendingModels()) { this.applyPending(false); return true; }
+    if (this.warmed || !prefetchSettled) return false; // compile once, after the last file (each arrival re-schedules)
+    if (this.compiling) return true;
+    if (!this.compiled) {
+      this.compiling = true;
+      this.syncState();
+      this.placeCamera(true);
+      this.scene.updateMatrixWorld();
+      const r = this.host.renderer;
+      r.compileAsync(this.scene, this.camera).catch(() => undefined).then(() => { this.compiling = false; this.compiled = true; });
+      return true;
+    }
+    this.prepare();
+    return false;
+  }
+  private compiling = false;
+  private compiled = false;
+
   /** Builds GPU state ahead of the first open (results idle): programs incl. shadow depth + textures. */
   prepare(): void {
     this.loadModels();
@@ -325,15 +353,40 @@ export class TownScene {
     this.placeCamera(true);
     this.scene.updateMatrixWorld();
     warmGpu(this.host.renderer, this.scene, this.camera);
-    // renderer.compile() builds no shadow-depth programs: render once into a tiny target with everything visible
+    // renderer.compile() builds no shadow-depth programs: render the shadow pass once with everything visible into a
+    // tiny target. The main pass draws nothing (camera on an unused layer): off-screen it would only link
+    // NoToneMapping variants of every material that the on-screen frames never use.
     const r = this.host.renderer;
     this.rt ??= new THREE.WebGLRenderTarget(16, 16);
+    // One caster per depth-program variant (material x skinned / instanced), unculled: the sun's shadow camera is
+    // fitted to the spawn view, so culled far-zone casters used to link their depth programs at the first open.
     const hidden: THREE.Object3D[] = [];
     this.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    const seen = new Set<string>();
+    const meshes: Array<[THREE.Mesh, boolean, boolean]> = [];
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const key = `${mats.map((x) => x.id).join(',')}|${(m as THREE.SkinnedMesh).isSkinnedMesh ? 1 : 0}${(m as THREE.InstancedMesh).isInstancedMesh ? 1 : 0}`;
+      meshes.push([m, m.visible, m.frustumCulled]);
+      const first = !seen.has(key);
+      seen.add(key);
+      m.visible = first; m.frustumCulled = !first;
+    });
     const prev = r.getRenderTarget();
     r.setRenderTarget(this.rt);
-    r.render(this.scene, this.camera);
+    const cam = this.camera.clone();
+    cam.layers.set(31);
+    // lights are layer-tested too: every light stays visible (the light counts are part of every program key, depth
+    // programs included, and the sun must be there to run the shadow pass)
+    const lights: THREE.Light[] = [];
+    this.scene.traverse((o) => { if ((o as THREE.Light).isLight) lights.push(o as THREE.Light); });
+    for (const l of lights) l.layers.enable(31);
+    r.render(this.scene, cam);
+    for (const l of lights) l.layers.disable(31);
     r.setRenderTarget(prev);
+    for (const [m, v, f] of meshes) { m.visible = v; m.frustumCulled = f; }
     for (const o of hidden) o.visible = false;
     this.syncState();
     this.warmed = true;

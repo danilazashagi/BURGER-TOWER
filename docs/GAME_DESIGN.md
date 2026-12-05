@@ -1,13 +1,35 @@
-# Game Design (v0.2 spec)
+# Game Design (v0.3 "Food Empire Rush" spec)
 
 Legend: **[I]** implemented · **[A]** approved (user-confirmed or user-requested scope) · **[P]** proposed, needs approval.
-v0.1 rules are **[I][A]** and stay. v0.2 items were requested by the user (2026-12-03) and are **[A]**; those marked **[I]** are implemented.
-Exact numbers live in `src/config/`. v0.1: `balance.ts`, `ingredients.ts`, `recipes.ts`, `segments.ts`, `levels.ts`. v0.2: `content.ts`, `economy.ts`, `progression.ts`. All money and time figures in the v0.2 sections are **estimates**. The economy tables are the measured v0.2 campaign sim scaled by hand to the stage-7 knobs. They have not been re-simulated yet.
+Working title Food Empire Rush (the project is not renamed). v0.3 = the user's new direction of 2026-12-05 (Coin Run as a reference, not copied): the empire is the main game, the run is how products are made. The v0.2 game is tagged `burger-tower-v0.2` (= 89f77e9). Run rules below (ingredients, stations, gates, hazards, visual stack, levels) are v0.1/v0.2 and still apply unless v0.3 changes them.
+Exact numbers live in `src/config/`: run `balance.ts`, `content.ts`, `levels.ts`, `progression.ts`, `feel.ts`; empire `empire.ts` (economy), `district1.json` (layout, shared with Blender), `empireSim.ts`, `empireScene.ts`.
 
-## Core loop [I][A]
-The burger moves forward automatically. The player steers it, picks up food, passes stations, chooses gates and dodges hazards. At the finish the burger is closed and served at a pickup counter: the customers take their portions and pay. The money buys upgrades and businesses, then the next level starts.
+## Food Empire Rush v0.3 [A][I] (user request 2026-12-05)
+**Loop.** Run (collect, the huge swaying tower) → finish: the top bun drops, the burger becomes N boxed burgers ("+N Burgers") → the boxes go to the empire **warehouse** (a run gives no money) → the player (red bellhop) walks the district: the warehouse pickup zone loads boxes into his arms (stacked in front of him), the stock zone next to a business flies them onto free **vitrine** slots (every item visible) → customers walk in, buy one item, pay (coins to the money pill) → money buys businesses and upgrades on floor **pads** → workers automate delivery, auto-production makes old businesses passive. Empty vitrine = no sales; full vitrine = the rest stays in the arms.
+- **Run [I]:** minimal track (clean conveyor, sky + ground, no kitchen decor), ingredients, stations, gates, hazards, tall tower with sway/bend, centred camera (TALL mode + preset A tuned forward). Runs 25–45 s (all 110 levels measured in range); L1 is a 14.5 s tutorial (no hazards). Recipe toasts and the money pill are gone from the run; the in-run pill shows the products so far. Run upgrades (Starting Ingredients, Burger Value, Multiplier, Protection) are not offered in v0.3 (code kept).
+- **Yield [I]:** products = clamp(round(run value / `RUN_YIELD.valuePerItem` 30), min 5, max 99); the first run of a save ≥ 10. Run value = the v0.1 payout total without the kitchen multiplier (stations, cooking, gates still matter). Bot reference L1–5: 267/558/424/488/741 → 9/19/14/16/25 burgers.
+- **Finish [I]:** ≈ 2.2 s, skippable after 0.3 s: glide, top bun, the burger pops into ≤ 16 instanced boxes (`prod_burger`), pile, whoosh away; "+N Burgers" count-up; products credited exactly once. Results: "+N Burgers", warehouse bar, **Next Run** / **My Empire** (My Empire primary with a hand until the empire tutorial is done).
+- **Boot [I]:** a clean save starts on the track ("Drag to Move", run starts on the first drag; no menu, no popups); a returning player boots into the empire.
+
+**District 1 "Burger Street" [I]** (`district1.json`; models `district.glb`, `products.glb`): open plaza 30 × 27 m with low walls, the main south gate with the RUN gate/pad, a gap per business for its customers, no roads/cars/pedestrians/clutter. Fictional brands only.
+| Business | Kind | Product / supply | Price | Notes |
+|---|---|---|---|---|
+| Burger Stand "Bun Bros" | big | burger, warehouse → carried to the vitrine | owned | vitrine 5 → 8 → 12, price $10 → 15 → 25, worker, Auto Grill |
+| Lemonade Stand "Sunny Squeeze" | mini | lemonade, own machine fills its vitrine | $80 (pad after $50 earned) | passive; price / speed upgrades |
+| Donut Stand "Holey Moly" | mini | donut, own machine | $250 | passive; price / speed upgrades |
+| French Fries Shop "Golden Crunch" | big | fries, warehouse (its fryer feeds it now; a future fries run plugs in via `ProductId`) | $1,500 | the next big goal (≈ minute 13–15) |
+Global pads near the warehouse: Bigger Warehouse (40 → 60 → 100 per product), Stronger Arms (carry 5 → 8 → 12).
+- **Pads [I]:** rounded floor pad with icon, name and price; standing on it drains money in small portions (coins fly in, the plate counts down), stepping off stops, partial deposits are saved, a full payment pops the building/upgrade in. One pad per pad slot shows the next level of the first eligible track; pads appear progressively (`showAfter`) so the first visit shows one upgrade.
+- **Automation [I]:** Hire Worker (boxes per trip; the worker carries warehouse → vitrine), Auto Grill / Fryer (s per item into the warehouse, paused at capacity). Runs ≈ 4× automation at minute 15 (sim). Runs never lose products: the warehouse may exceed its capacity (shown red); only auto-production stops there.
+- **Customers [I]:** only functional: they enter through their business's wall gap, queue at up to 3 spots, buy one item per sale interval while stock lasts, then leave. They may wait at an empty counter (no sale without stock). On the first visit one customer already waits.
+- **Offline [I]:** the online simulation earns online (no separate passive accrual, so no double credit); offline = 20% of the automated sustainable $/min (minis always; big businesses only with worker + auto-production), capped at 4 h, claimed once via the existing token.
+- **First minute [I]** (clean save, scripted bot, no hesitation): finish 15.5 s · results 17.6 · empire 19.6 · first pickup 21.2 · first restock 23 · first sale 25 · first purchase 37 s. Hints: Drag to Move → Collect Food → My Empire hand → Pick up burgers → Stock Your Shop → Earn Money → Upgrade Your Business → Make more burgers! (DOM arrow, ghost joystick / WASD on the first visit).
+- **First 15 min (sim, bot policy, `debugEmpireSim(15)`) [I]:** $8.3k earned, 17 runs, every gap between purchases ≤ 94 s; Showcase 0:37, Lemonade 1:25, worker 4:31, Donut 7:03, Auto Grill 8:59, Fries Shop 14:26 (0.8 × bot skill: no Fries by 15 min). Estimates for humans; the playtest decides.
+
+## Core loop (run) [I][A]
+The burger moves forward automatically. The player steers it, picks up food, passes stations, chooses gates and dodges hazards. At the finish the burger becomes boxed products for the empire (v0.3).
 - Errors cost layers or value. They never end a run.
-- Runs last 30–60 s, and the transitions between levels stay fast. The pillar is that collecting and cooking food feels great; the game must not become a math-gate runner.
+- Runs last 25–45 s (v0.3). The pillar is that collecting and cooking food feels great; the game must not become a math-gate runner.
 - Controls [I][A]: free horizontal drag, or A/D and the arrow keys. Esc/P pauses. Space/Enter starts the next level.
 
 ## Ingredients (19) [A][I]
@@ -152,28 +174,9 @@ Up to k = 15 nothing changes, so the v0.1 framing and the feel of L1–5 stay. M
 - **Desktop vs portrait:** desktop keeps FOV 52°. Portrait keeps FOV 66° and ×1.12 distance; the full 7.2 u belt must stay in view at the plate.
 - The tall-tower keys (`tallSightAhead`, `tallMaxDistance`, `heroFit*`, `maxZoomHeight`), the fog push-back and the hanging-lamp sight culling were removed (lead decision): with a bounded tower they never trigger.
 
-**Finish: order pickup [I] (user request 2026-12-04, replaces the box flight and the run kiosk)**
-Visual only: the payout is computed exactly as before (once, when the top bun lands) and only handed out here. Knobs: `FEEL.finish`.
-- **Place:** the belt ends 9–15 u after the finish line (snapped to a conveyor module end) at a themed pickup counter (`finish.glb`, one per kitchen) with a worker beside the belt end and 8 customers already queueing in single file on the service side, facing the belt.
-- **Timeline** (measured with `debugFinish`, s after the line): the finish arch rises out of frame from the line (`archRise`) · the burger glides to the belt end (0.8–1.1 s) · top bun drops at 0.45, lands ≈ 0.85 · hop onto the hand-off pad 1.1–1.4 · anticipation squash, then the first portion pops at ≈ 1.62 and one more every clamp(1.0/N, 0.15, 0.4) s: each section of the drawn tower becomes a wrapped portion that pops with spin and sparkles, hops onto the serving tray (0.18 s), then arcs into a customer's hands (worker `w_present`, then `w_serve`) · after the last portion the empty plate swells and pops with a puff · each customer receives (0.28), cheers (0.5), pays (coin 0.12 into `pay`): two 3D coins fly out of the hand toward the camera (clear of the face) and a coin burst arcs from the hand into the HUD counter · results 0.35 s after the last coin. Total: 3.63 s (N = 1), 4.33 s (N = 3), 4.5 s (N = 5), 4.55 s (N = 6), 4.8 s (N = 8); hard cap 6.5 s. Served customers then leave up the queue in single file (≥ 1.3 u apart) behind the results.
-- **Customers served:** N = clamp(1, 8, round(1 + layers/16 + 0.75·min(recipes, 3) + (burger multiplier ≥ 1.2 ? 1 : 0))). 10 layers → 1–3, 50 → 4–6, 120+ → 8. The payout is split into integer shares that sum exactly to the total.
-- **Camera:** phase 1 is the hero orbit on the drawn tower (low 3/4, unchanged knobs `FEEL.hero`) during the glide and bun drop; from the bun landing it blends (0.9 s) to the pickup "money shot" (`FEEL.finish.cam`): a low 3/4 view from the belt side (desktop 24° down; portrait 26° down and yawed 0.5 rad so the queue recedes into depth instead of running off the right edge), an exact frustum fit over the burger column and the front 5 (desktop) / 6 (portrait) queue slots, never closer than 7 / 6.5 u to the pad, spare height above the content; while serving the fill grows 8% (push-in) with a slow yaw drift. The heat lamps and signs stay above the queue heads (checked in all 5 kitchens at 10/50/220 layers).
-- **Skip:** tap, click, Space or Enter from 0.3 s after the line: everything lands at once, the payout is credited once and the results open. Rapid taps, a skip mid-flight of the HUD coins and a tab hide/show mid-finish never credit twice (dev check `__game.debugFinishCheck()`).
-- **Sound:** `finish_bun`, `serve`, `cheer`, `pay`, `coin_burst`, `serve_done` (manifest events; existing SFX as fallbacks).
+**Finish [I] (v0.3):** see "Food Empire Rush v0.3" above (box finish). The v0.2 order-pickup finish (counter, worker, customers, coins) was removed from the run; its code/models are unused.
 
-**Readability [A][I]**
-- The value pill and results rows use the real stack and are unchanged. Results already list the real count ("Layers N"), and loss texts show the real number (e.g. "−200").
-- [P] An informational "N layers" counter in the value pill once k > 15. It has no gameplay effect.
-
-**Risks**
-- **Knife on a plateau tower:** every shown layer above 3.0 (about 18) flies off, capped at 16 debris pieces plus crumbs. The tower visibly drops from 5.5 to about 2.7 u while the text shows the real loss. QA must check a cut at 220 and at a dev 1000 for hitches.
-- **×2 patties or a Mega Dispenser at the plateau:** many landings in a row each hide one layer, which can shimmer. A burst of busy layers can briefly spike the drawn tower (up to ≈ 6.4 u measured) until the trim catches it.
-- **Felt growth:** near the end of a run the burger hardly grows. Patty-heavy towers sit near the floor (≈ 85–90% of the max) from about 20 layers. Squash, ripple, combo pops and the value pill must carry the feeling of growth; the playtest decides. The "Tower height" payout row is count-based, so it is unaffected.
-- **Dev 500/1000 stacks:** value and RecipeSolver still run over every real layer, so check the frame time. Shipping builds stay at 220.
-- **h̄ is an estimate:** measure height per layer with `debugInfo()` on L20/L60/L100, then retune D or the ceiling.
-- **Test matrix:** k = 10/30/50/100/500/1000 at 1280×720 and 375×812. Cover running framing, a knife cut, the press and the hero shot.
-
-## Tall tower experiment [P] (user request 2026-12-04; experimental, not approved)
+## Tall tower [A][I] (user request 2026-12-04; the v0.3 default: the user asked for the huge tower and a centred camera)
 - **Status:** experimental. It is gated by `TOWER_MODE` (`src/config/towerMode.ts`, `?tower=tall|classic`), and `classic` = the spec above. The user decides after a playtest. Full numbers are in the lead's tall-mode spec; nothing here is applied unless `TALL`.
 - **Scope:** visual only. The real stack, the 220 cap, hazard rules, flight times, payout, customers served and sims are identical in both modes.
 - **Visual height:**
@@ -252,91 +255,8 @@ L2 knife, spoiled, ×2 gates · L3 hot plate, forks, sauce, hot grill, Protectio
 ## Endless mode [A][I]
 Starts after L100. All content is unlocked. The visual kitchen rotates every 5 levels. Archetypes cycle (standard, feast, gauntlet, route, cook, standard, breather, feast, gauntlet). Every 10th endless level remixes a milestone or boss at endless speed. Speed starts at 14.4, adds 0.024 per level and caps at 16.2 (authored 12.0 + 0.02, cap 13.5, × 1.2 since 2026-12-04). Hazard density is 2.8. Payout uses ×10, plus 5% per 10 endless levels (at most ×2 extra).
 
-## Economy [A]
-**Payout** [I] = v0.1 payout × kitchen menu multiplier (1 / 1.6 / 3.2 / 5.6 / 10).
-- **Pickup density** [A][I] (2026-12-04 user request): track pickups −30% on every level (`BALANCE.track.pickupDensity` 0.7). Each line keeps an even pick respaced over the same span, and clusters keep an even scatter. Stations, gates and start items are unchanged; layouts and lengths are identical.
-- **Compensation:** `PAYOUT.densityPayoutComp` 1.29 scales the four value rows (layers, recipes, cooked, height) before the multipliers.
-- **Measured** (110-level sim, 0 upgrades):
-  - Bot total is +0.0% vs before; idle −8%, reckless −2%; kitchens within ±7%.
-  - L1–5 bot: 451/698/588/526/1115 (was 475/716/676/441/1129).
-  - `debugCampaign(110)` cumulative at runs 10/30/50/100: 14.0k / 101k / 353k / 3.11M (was 14.1k / 100k / 347k / 2.95M). First buys are unchanged (Franchise run 81 vs 82). Stage-7 balance pass: menu was 1/2/4/7/12 plus milestone ×1.25; the 110-run sim ran 40–50% ahead of plan.
-
-**Upgrades** (cost = base × growth^level, rounded to $5 — the v0.1 formula)
-| Upgrade | Max | Base | Growth | Per level | Unlock | Visible effect |
-|---|---|---|---|---|---|---|
-| Starting Ingredients [I] | 12 | 120 | 1.42 | +1 item | L1 | layers fly in at start |
-| Burger Value [I] | 25 | 150 | 1.45 | +15% | L1 | HUD multiplier |
-| Ingredient Multiplier [I] | 10 | 200 | 1.5 | +10% chance ×2 | L1 | "x2" pops |
-| Obstacle Protection [I] | 8 | 300 | 1.6 | −5% of the layers lost to hazards (max −40%, always ≥ 1 lost; red gates unaffected) | L3 | shield flash, "Saved N!" |
-| Business Income [I] | 12 | 2000 | 1.5 | +7% of all passive income | own 3 big businesses | $/min counter |
-
-Totals to max: v0.1 three ≈ $129k; Burger Value 16–25 ≈ $3.5M more ($39.5k → $1.12M per level: the late/endless sink); Protection ≈ $21k; Business Income ≈ $515k.
-
-**Burger Plaza [A][I]** (Empire v2, user-approved 2026-12-05; replaces the Burger Town map). An island plaza on calm water (`src/config/town.ts`, layout `plazaLayout.ts`, numbers `economy.ts`). Kept from Burger Town: walking (WASD / arrows, mouse hold; floating joystick on touch), the fixed-yaw follow camera (~50° down; the distance fits ≈ 32 m across on desktop, ≈ 14.5 m on phones), pads as the only way to buy, saved partial deposits, the Play button / stop, Space / Enter / Esc back to the runs. The 5 upgrades stay on the results screen.
-- **Zones** (6, behind low toy walls, joined by bridges; zone 1 in the south with the arrival pier and the Play stop, zone 2 north of it, 3 / 4 east / west of zone 2, 5 and 6 further north; open free with their level; a closed zone stays visible in grey with a lock tag "Lv N" at its gate): 1 Burger Street L5 · 2 Diner Boulevard L21 · 3 Piazza L41 · 4 Harbour Market L61 · 5 Skyline L81 · 6 Grand Pier L101 (endless). First visit after an opening: a skippable moment (camera eases over, the gate wall sinks in a wave with dust and confetti, the floor tiles flip from grey to colour, banner "NEW ZONE! <name>"), once per zone (save bit = zone − 1).
-- **Roster** (36 = 16 big with 4 stages (Stand 5) + 20 mini with 3 stages; ★ = the 7 old businesses, numbers unchanged; S1 price in brackets): Z1 ★Stand (owned), Soda L5 ($200), Hot-Dog L7 ($800), ★Food Truck L8 ($3k), Popcorn L11 ($2k), Burger Joint L14 ($8k), Ice-Cream L17 ($5k) · Z2 Coffee L21 ($4k), ★Fast Food L21 ($8k), Milkshake L24 ($6k), Sunny Café L26 ($12k), Donut L29 ($9k), ★Drive-Thru L31 ($12k), Cotton Candy L35 ($14k) · Z3 Juice L41 ($20k), ★Premium House L41 ($25k), Pizza Forno L44 ($40k), Gelato L47 ($30k), Sweet Bakery L50 ($60k), Pretzel L55 ($45k) · Z4 Fries L61 ($70k), ★Factory L61 ($60k), Noodle Lantern L64 ($110k), Smoothie L67 ($90k), Taco Fiesta L70 ($150k), Churro L75 ($120k) · Z5 ★Franchise L81 ($130k), Bubble Tea L83 ($150k), Sky Lounge L86 ($250k), Robo Vending L89 ($170k), Froyo L95 ($200k) · Z6 Waffle L101 ($120k), Burger Pier L105 ($220k), Candy Apple L110 ($150k), Lemonade Boat L115 ($180k), Golden Burger Tower L125 ($280k). Total ≈ $19.3M of stages; a business is buyable at max(its level, its zone's level).
-- **Pads:** a rounded-rect pad in front of each lot (big 4.2 × 3.0 m, mini 3.0 × 2.3 m) with corner brackets, a business badge and a price plate (coin + amount). Stand on it: after a 0.4 s dwell the balance drains over T = clamp(0.5 + 0.25·log10(cost), 1, 2) s; 3D coins fly from the player into the pad (≈ 14/s), the coin sound rises in pitch (≤ 9/s), the plate counts down smoothly ("LEFT"), the frame fills clockwise, the pad squashes on entry. Step off = stop at once, the deposit is kept. Fully paid: scaffold pop, the stage rises with a squash / bounce, confetti, sound, the queue grows. A pad needs a step-off before it drains again. Locked pads: lock + "Level N", never drain. Empty lots show a translucent ghost of stage 1.
-- **Life:** no people at all (2026-12-05 user request: no pedestrians, cars, staff or queueing customers; GLB `_staff_` / `_customer_` nodes are dropped at load). Each owned business in view pops a coin sparkle on each passive-income tick (`money_tick`).
-- **Business Income** unlocks when 3 **big** businesses are owned (minis do not count).
-- Level select [I]: tabs per kitchen + Endless; any level ≤ the highest reached can be replayed (payout as normal).
-- Unlock popups [I]: one popup per newly reached level lists its unlocks (bigger "NEW KITCHEN" variant); seen ids are saved.
-
-Pricing rule: S1 ≈ 1–2 runs of payout at its unlock level; no stage above $900k, so no purchase gap exceeds 10 min. Late incomes are small on purpose (active stays ≥ 3× passive). Completion target ≈ 5 h (L100 ≈ 2 h plus endless funded by zone 6 and the late stages). Measured 2026-12-05 (`debugCampaign(300)`, 0.8 × bot, 1.1 min/run, buy-cheapest, walking time not counted): all 124 stage buys done at run 248 (≈ 4.55 h; + walking ≈ 5 h); longest gap between business buys 9 runs (9.9 min, at run 244), between any buys 6 runs; cumulative $14.5k / 98k / 347k / 2.92M / 23.0M at runs 10 / 30 / 50 / 100 / 250.
-
-**Passive and offline income [I]**
-- Rate = Σ owned stage $/min × (1 + 7% × Business Income level).
-- Online income accrues on a monotonic clock while the tab is visible, in every state including runs. Each step is clamped to 2 s. The game credits it automatically every 5 s.
-- Offline income = 20% of the online rate, capped at **4 h**. An absence of 2 min or more opens a claim window that shows the time away and the amount. Absences under 30 s pay nothing.
-- Anti-exploit:
-  - `lastSeenWallMs` is saved every 10 s and on hide/pagehide.
-  - The offline delta is measured from max(lastSeen, highWater), where highWater is the largest Date.now() ever saved.
-  - Negative deltas (clock rolled back by more than 2 min) pay 0, and highWater does not move back. Setting the clock forward, claiming and setting it back therefore gains nothing more.
-  - Deltas are clamped to the 4 h cap.
-  - The offline amount is saved as a pending claim token `{seq, amount}` in the same write that advances lastSeen. The claim credits only if seq > lastClaimedSeq, so there is no double credit, and a closed tab keeps the claim.
-  - A localStorage session lock (stale after 20 s) stops two tabs from accruing at once.
-  - Corrupted or non-finite saves fall back to a backup key written every 10 saves, then to defaults. Money is capped at 1e15.
-- Safety cap knob (off by default): passive income can never exceed 30% of the player's recent active $/min.
-
-**Active vs passive** (stage-7 estimates: the measured 110-run campaign — 0.8 × bot, 1.1 min per run, cheapest item bought after every run — scaled by the new knobs; 9-run band averages; the lead re-runs the sim to verify)
-| Level | Payout/run | Active $/min | Passive $/min | Ratio | 4 h offline ≈ runs |
-|---|---|---|---|---|---|
-| 10 | 2.0k | 1.8k | 70 | 26× | 1.7 |
-| 20 | 3.9k | 3.55k | 190 | 19× | 2.3 |
-| 30 | 6.1k | 5.55k | 500 | 11× | 3.9 |
-| 40 | 10.2k | 9.3k | 1.1k | 8.5× | 5.2 |
-| 50 | 20k | 18.2k | 2.2k | 8.3× | 5.3 |
-| 60 | 24.6k | 22.4k | 2.7k | 8.3× | 5.3 |
-| 70 | 31.1k | 28.3k | 5.2k | 5.4× | 8.0 |
-| 80 | 32.5k | 29.5k | 5.8k | 5.1× | 8.6 |
-| 90 | 47.8k | 43.5k | 10.7k | 4.1× | 10.7 |
-| 100 | 61k | 55.4k | 12.3k | 4.5× | 9.7 |
-
-Worst case (every unlocked stage bought, Business Income maxed): about 3.4× at L60, 3.6× at L80, 3.7× at L100 and 3.3× at the start of endless. At L40 it would be 2.5×, but that state is out of reach there (Business Income max alone costs $515k; about $175k has been earned by L40).
-
-**Pacing (cheapest-first campaign, both columns measured)**
-| Metric | Before | Stage-7 re-sim |
-|---|---|---|
-| Cumulative $ at run 10 / 30 / 50 / 100 | 16.6k / 122k / 464k / 3.12M | 15.3k / 99.5k / 346k / 2.87M |
-| First buy: Truck / Fast Food / Drive-Thru / Premium / Factory / Franchise | run 16 / 34 / 42 / 54 / 69 / 86 | 20 / 32 / 40 / 49 / 66 / 82 |
-| L61–100: runs with no purchase (longest streak) / unspent at L100 | 30 (6) / $396k | 22 (3) / $45.7k |
-| Active ÷ passive per min at L20 / L50 / L100 | 20× / 16× / 4.8× | 27× / 11× / 10× |
-
-The re-sim ran before the L10/L90/L100 finale swaps and the one-lane lasers. Those are not re-simulated yet.
-
-L1–9 are unchanged: the first upgrade is affordable after run 1 even after a careless run, and runs 1–16 each buy at least one item. Money at run 10 stays above the old hand plan ($11k) because v0.1 upgrade costs and L1–5 are locked.
-
-## Retention timeline (estimates, about 65 s per level)
-| Time | Level | What lands |
-|---|---|---|
-| 0–30 s | L1 | first pickups at about 1.5 s, the grill tip, cooked patties, the tower grows |
-| 30–60 s | L1 end | customers take their portions and pay, coins, first 1–2 upgrades bought |
-| 5 min | L4–5 | 4 hazards learned, Bacon recipe, about 10 upgrade levels, Burger Plaza opens, Soda / Stand S2, Mega Burger |
-| 10 min | L9 | dispenser, onion, Food Truck card, Onion Crunch, Lunch Rush next |
-| 30 min | L27 | Diner since about 22 min: new look, ×1.6 prices, chicken, toaster, egg, hands; Fast Food card (≈ 2 runs if saved) |
-| 1 h | L50 | Fast Food and Drive-Thru owned, Diner boss, Premium kitchen, slicer, flambé, wagyu, Premium House bought |
-| Day 2 | L25–60 | offline claim (4 h ≈ 3–6 runs of payout at that stage), the next-goal strip, the next kitchen within 5–15 levels |
-
-**Next-goal rule [A][I]:** the results screen always shows one strip with the nearest goal: the next unlock (level N), the next business or stage (with "≈ k runs"), or the next kitchen.
+## Economy
+The v0.2 economy (money payout per run, kitchen payout multiplier, results-screen upgrades, Burger Plaza with 36 businesses, $/min passive) is superseded by the v0.3 product economy above (tag `burger-tower-v0.2` keeps it).
 
 ## Variety after 20–30 runs
 - L1–20 add a new unlock or combo every 1–3 levels. L21 changes the kitchen look, prices and 4 ingredients.
@@ -353,5 +273,7 @@ L1–9 are unchanged: the first upgrade is affordable after run 1 even after a c
 
 ## Proposed [P] — needs approval
 - 1–3 stars per level (tower height or recipe goal) to give skill a target.
+- v0.3: a fries run (potatoes, slicing, frying) feeding `fries` into the warehouse; run upgrades as empire pads ("Kitchen": bigger start, x2 pickups); district 2.
+- v0.3 designer proposals: a machine-speed track for minis; earlier Fries Shop (move its price or the late Burger pads).
 - Daily bonus level; burger and box skins.
 - Rewarded-ad "×2 offline claim" or "×2 results" (only once the SDK is requested).

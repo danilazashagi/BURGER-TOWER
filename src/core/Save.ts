@@ -1,14 +1,16 @@
-// Persistent player save (schema v4). Never throws: every field is validated on load,
+// Persistent player save (schema v5). Never throws: every field is validated on load,
 // corrupted saves fall back to a backup key, then to a per-field salvage, then to defaults.
-// v4 (Burger Plaza, 2026-12-05) = v3 + 29 new business ids (stage 0, deposit 0) + zone bit 5; v3 saves
-// (`burgerTower.save.v3`, Burger Town) migrate losslessly: stages / deposits 1:1, district bits 0..4 = zones 1..5,
-// the town position resets (new map), new businesses below the reached level are marked as announced.
-// v2 saves (`burgerTower.save.v2`, Empire era) migrate losslessly (adds `town`); v1 saves
-// (`burgerTower.save.v1`) are migrated once. Older keys are left untouched.
+// v5 (Food Empire Rush v0.3, 2026-12-05) is a NEW GAME: `empire` (district 1: warehouse, carried stack, businesses,
+// upgrade levels, pad deposits) starts fresh (money 0, Burger Stand owned, empty warehouse). From an older save
+// (v4 → v1 keys) only the settings carry over (sound / music toggles and volumes); nothing economic, no level.
+// Old keys are left untouched (rollback). The v0.2 fields (upgrades, businesses, town) stay in the schema at
+// their defaults so the v0.2 meta code keeps working; nothing in v0.3 earns into them.
 
 import type { Platform } from '../platform/Platform';
 import { BUSINESSES, PASSIVE, UPGRADES_V2, type BusinessId, type UpgradeIdV2 } from '../config/economy';
 import { ZONES } from '../config/town';
+import { defaultEmpire, readEmpire, type EmpireState } from '../meta/EmpireState';
+import { OFFLINE } from '../config/empire';
 
 /** Offline income waiting for the player to press "Claim". */
 export interface PendingOffline {
@@ -48,7 +50,7 @@ export interface TownState {
 }
 
 export interface SaveData {
-  version: 4;
+  version: 5;
   /** 0-based index of the next level to play (unbounded; > 99 = endless). */
   level: number;
   /** 1-based highest level the player has reached. Kept >= level + 1 on every write. */
@@ -69,9 +71,12 @@ export interface SaveData {
   tips: string[];
   stats: { runs: number; bestTower: number; bestPayout: number; recent: RecentRun[] };
   town: TownState;
+  /** v0.3 empire (district 1). */
+  empire: EmpireState;
 }
 
-export type SaveSource = 'main' | 'backup' | 'salvage' | 'v3' | 'v2' | 'v1' | 'defaults';
+/** 'legacy' = no v5 save yet: settings taken from the newest older save (v4 → v1), everything else fresh. */
+export type SaveSource = 'main' | 'backup' | 'salvage' | 'legacy' | 'defaults';
 
 type Storage = Pick<Platform, 'getItem' | 'setItem'>;
 
@@ -83,8 +88,10 @@ const WALL_MAX = 8.64e15; // max valid JS Date
 const LIST_MAX = 500;
 
 export const SAVE_KEYS = {
-  main: 'burgerTower.save.v4',
-  backup: 'burgerTower.save.v4.bak',
+  main: 'burgerTower.save.v5',
+  backup: 'burgerTower.save.v5.bak',
+  v4: 'burgerTower.save.v4',
+  v4backup: 'burgerTower.save.v4.bak',
   v3: 'burgerTower.save.v3',
   v3backup: 'burgerTower.save.v3.bak',
   v2: 'burgerTower.save.v2',
@@ -114,7 +121,7 @@ export function defaultSave(): SaveData {
   const upgrades = {} as Record<UpgradeIdV2, number>;
   for (const id of UPGRADE_IDS) upgrades[id] = 0;
   return {
-    version: 4,
+    version: 5,
     level: 0,
     maxLevelReached: 1,
     money: 0,
@@ -129,6 +136,7 @@ export function defaultSave(): SaveData {
     tips: [],
     stats: { runs: 0, bestTower: 0, bestPayout: 0, recent: [] },
     town: { deposits: zeroBusinesses(), districtsSeen: 0, firstVisitDone: false, pos: null },
+    empire: defaultEmpire(),
   };
 }
 
@@ -199,8 +207,8 @@ function readCommon(r: Reader, o: Record<string, unknown>, d: SaveData): void {
   d.music = r.bool(o.music, true);
 }
 
-/** Parses a v3 save, or a v2 save (no `town` yet: defaults, i.e. the lossless v2 -> v3 migration). */
-function parseV2(o: Record<string, unknown>): { data: SaveData; corrupt: boolean } {
+/** Parses a v5 save (v2–v4 shaped objects under the v5 key parse too: a missing `empire` = fresh). */
+function parseV5(o: Record<string, unknown>): { data: SaveData; corrupt: boolean } {
   const r = new Reader();
   const d = defaultSave();
   readCommon(r, o, d);
@@ -226,7 +234,7 @@ function parseV2(o: Record<string, unknown>): { data: SaveData; corrupt: boolean
       if (pe) {
         const seq = r.num(pe.seq, 0, Number.MAX_SAFE_INTEGER, true);
         const amount = Math.floor(r.num(pe.amount, 0, MONEY_MAX));
-        const awayMs = r.num(pe.awayMs, 0, PASSIVE.offline.offlineCapHours * 3600_000);
+        const awayMs = r.num(pe.awayMs, 0, Math.max(PASSIVE.offline.offlineCapHours, OFFLINE.capHours) * 3600_000);
         // A token that is already claimed (or from the future) is dropped.
         if (seq > ps.lastClaimedSeq && seq <= ps.seq) ps.pending = { seq, amount, awayMs };
       }
@@ -259,45 +267,28 @@ function parseV2(o: Record<string, unknown>): { data: SaveData; corrupt: boolean
     } else if (t.pos !== undefined && t.pos !== null) r.corrupt = true;
   }
   clampDeposits(d); // over-range deposits (stage changed, bad edit) clamp; that is not corruption
+  d.empire = readEmpire(r, o.empire);
   return { data: d, corrupt: r.corrupt };
 }
 
-/** Accepted schema versions in a save object. */
-const isV23 = (v: Record<string, unknown> | null | 'bad'): v is Record<string, unknown> => !!v && v !== 'bad' && (v.version === 4 || v.version === 3 || v.version === 2);
+/** Accepted schema versions in a save object under the v5 keys. */
+const isSave = (v: Record<string, unknown> | null | 'bad'): v is Record<string, unknown> => !!v && v !== 'bad' && typeof v.version === 'number' && v.version >= 2 && v.version <= 5;
 
-/** Ids that existed before v4 (Burger Town): everything else is new in the Plaza roster. */
-const V3_IDS = new Set(['stand', 'truck', 'fastFood', 'driveThru', 'premiumHouse', 'factory', 'franchise']);
+/** Older keys, newest first: a v0.3 save takes only their settings. */
+const LEGACY_KEYS = [SAVE_KEYS.v4, SAVE_KEYS.v4backup, SAVE_KEYS.v3, SAVE_KEYS.v3backup, SAVE_KEYS.v2, SAVE_KEYS.v2backup, SAVE_KEYS.v1] as const;
 
-/**
- * v3 / v2 / v1 -> v4: the town position was on the old map (reset to the spawn); new businesses unlocked below the
- * reached level are marked as announced, so an old save gets no popup flood (the reached level itself still pops).
- */
-function migrateToV4(d: SaveData): void {
-  d.town.pos = null;
-  for (const b of BUSINESSES) {
-    if (V3_IDS.has(b.id) || b.unlockLevel >= d.maxLevelReached) continue;
-    const id = `b:${b.id}`;
-    if (!d.seenUnlocks.includes(id) && d.seenUnlocks.length < LIST_MAX) d.seenUnlocks.push(id);
+/** Copies sound / music toggles and volumes from an older save object into fresh defaults (invalid values skipped). */
+function settingsFrom(o: Record<string, unknown>, d: SaveData): void {
+  if (typeof o.sound === 'boolean') d.sound = o.sound;
+  if (typeof o.music === 'boolean') d.music = o.music;
+  const st = o.settings;
+  if (st && typeof st === 'object' && !Array.isArray(st)) {
+    const v = st as Record<string, unknown>;
+    for (const k of ['sfxVolume', 'musicVolume'] as const) {
+      const x = v[k];
+      if (typeof x === 'number' && Number.isFinite(x)) d.settings[k] = Math.max(0, Math.min(1, x));
+    }
   }
-}
-
-/** v2 -> v3: districts that are already open count as seen (no opening moments replayed for old progress). */
-function seedTownFromV2(d: SaveData): void {
-  let mask = 0;
-  ZONES.forEach((ds, i) => { if (d.maxLevelReached >= ds.openLevel) mask |= 1 << i; });
-  d.town.districtsSeen = mask;
-}
-
-/** v1 -> v2. Kiosk tier (from total upgrade levels) becomes Burger Stand stage = tier + 1. */
-function migrateV1(o: Record<string, unknown>): SaveData {
-  const r = new Reader();
-  const d = defaultSave();
-  readCommon(r, o, d);
-  const u = d.upgrades;
-  d.businesses.stand = Math.min(BUSINESSES[0].stages.length, v1KioskTier(u.startIngredients + u.burgerValue + u.multiplier) + 1);
-  d.maxLevelReached = d.level + 1;
-  d.stats.runs = d.level; // every v1 level advance was one finished run
-  return d;
 }
 
 function parseJson(raw: string | null): Record<string, unknown> | null | 'bad' {
@@ -331,24 +322,13 @@ export class Save {
     let mustWrite = false;
     try {
       const main = parseJson(this.storage.getItem(SAVE_KEYS.main));
-      const mainRes = isV23(main) ? parseV2(main) : null;
+      const mainRes = isSave(main) ? parseV5(main) : null;
       if (mainRes && !mainRes.corrupt) {
         this.data = mainRes.data;
         this.loadedFrom = 'main';
       } else {
         const bak = parseJson(this.storage.getItem(SAVE_KEYS.backup));
-        const bakRes = isV23(bak) ? parseV2(bak) : null;
-        // no v4 save yet: the v3 save (Burger Town) migrates losslessly, then v2 (Empire era), then v1
-        const v3 = main === null && !bakRes ? parseJson(this.storage.getItem(SAVE_KEYS.v3)) : null;
-        const v3Res = isV23(v3) ? parseV2(v3) : null;
-        const v3bak = main === null && !bakRes && (!v3Res || v3Res.corrupt) ? parseJson(this.storage.getItem(SAVE_KEYS.v3backup)) : null;
-        const v3bakRes = isV23(v3bak) ? parseV2(v3bak) : null;
-        const noV3 = !v3Res && !v3bakRes;
-        const v2 = main === null && !bakRes && noV3 ? parseJson(this.storage.getItem(SAVE_KEYS.v2)) : null;
-        const v2Res = isV23(v2) ? parseV2(v2) : null;
-        const v2bak = main === null && !bakRes && (!v2Res || v2Res.corrupt) ? parseJson(this.storage.getItem(SAVE_KEYS.v2backup)) : null;
-        const v2bakRes = isV23(v2bak) ? parseV2(v2bak) : null;
-        const v1 = main === null && noV3 && v2 === null ? parseJson(this.storage.getItem(SAVE_KEYS.v1)) : null;
+        const bakRes = isSave(bak) ? parseV5(bak) : null;
         if (bakRes && !bakRes.corrupt) {
           this.data = bakRes.data;
           this.loadedFrom = 'backup';
@@ -358,33 +338,20 @@ export class Save {
         } else if (bakRes) {
           this.data = bakRes.data;
           this.loadedFrom = 'salvage';
-        } else if (v3Res && !v3Res.corrupt) {
-          this.data = v3Res.data;
-          this.loadedFrom = 'v3';
-        } else if (v3bakRes && !v3bakRes.corrupt) {
-          this.data = v3bakRes.data;
-          this.loadedFrom = 'v3';
-        } else if (v3Res) {
-          this.data = v3Res.data;
-          this.loadedFrom = 'v3';
-        } else if (v2Res && !v2Res.corrupt) {
-          this.data = v2Res.data;
-          this.loadedFrom = 'v2';
-        } else if (v2bakRes && !v2bakRes.corrupt) {
-          this.data = v2bakRes.data;
-          this.loadedFrom = 'v2';
-        } else if (v2Res) {
-          this.data = v2Res.data;
-          this.loadedFrom = 'v2';
-        } else if (v1 && v1 !== 'bad') {
-          this.data = migrateV1(v1);
-          this.loadedFrom = 'v1';
         } else {
           this.data = defaultSave();
           this.loadedFrom = 'defaults';
+          // no v5 save at all: a new game; only the settings of the newest older save carry over
+          if (main === null && bak === null) {
+            for (const k of LEGACY_KEYS) {
+              const o = parseJson(this.storage.getItem(k));
+              if (!o || o === 'bad') continue;
+              settingsFrom(o, this.data);
+              this.loadedFrom = 'legacy';
+              break;
+            }
+          }
         }
-        if (this.loadedFrom === 'v2') seedTownFromV2(this.data);
-        if (this.loadedFrom === 'v3' || this.loadedFrom === 'v2' || this.loadedFrom === 'v1') migrateToV4(this.data);
         // Repair/persist unless this is a brand-new player with nothing stored.
         mustWrite = main !== null || this.loadedFrom !== 'defaults';
       }
@@ -440,10 +407,12 @@ export class Save {
     return true;
   }
 
-  /** Finished run: credits the payout, updates stats and recent runs, writes. */
+  /**
+   * Finished run: updates stats and recent runs, writes. v0.3: runs earn no money (they produce boxes for the
+   * empire warehouse); `payout` is the run's value, kept for the stats only.
+   */
   recordRun(payout: number, sec: number, towerLayers: number): void {
     const p = Number.isFinite(payout) && payout > 0 ? Math.round(payout) : 0;
-    this.addMoney(p);
     const s = this.data.stats;
     s.runs++;
     s.bestPayout = Math.max(s.bestPayout, p);

@@ -1,4 +1,4 @@
-// Burger Town collision: a 1 m occupancy grid over the town bounds, baked from AABBs (plots, buildings, props,
+// Burger Town / empire collision: an occupancy grid (1 m cells by default) over the town bounds, baked from AABBs (plots, buildings, props,
 // water, locked districts). The player is a kinematic circle approximated by its bounding square; moves are
 // axis-separated so it slides along walls. No physics library, no allocations per move.
 
@@ -7,16 +7,21 @@ export class Grid {
   readonly minZ: number;
   readonly w: number;
   readonly h: number;
+  /** Cell size (m). */
+  readonly cell: number;
+  private inv: number;
   /** Static blocks (rebuilt only when the town layout changes). */
   private base: Uint8Array;
   /** Base + dynamic layers (locked districts): what moves test against. */
   private cells: Uint8Array;
 
-  constructor(bounds: readonly [number, number, number, number]) {
+  constructor(bounds: readonly [number, number, number, number], cell = 1) {
+    this.cell = cell;
+    this.inv = 1 / cell;
     this.minX = Math.floor(bounds[0]);
     this.minZ = Math.floor(bounds[1]);
-    this.w = Math.ceil(bounds[2]) - this.minX;
-    this.h = Math.ceil(bounds[3]) - this.minZ;
+    this.w = Math.ceil((Math.ceil(bounds[2]) - this.minX) * this.inv);
+    this.h = Math.ceil((Math.ceil(bounds[3]) - this.minZ) * this.inv);
     this.base = new Uint8Array(this.w * this.h);
     this.cells = new Uint8Array(this.w * this.h);
   }
@@ -36,15 +41,17 @@ export class Grid {
   }
 
   private mark(arr: Uint8Array, x0: number, z0: number, x1: number, z1: number, v: number): void {
-    const i0 = Math.max(0, Math.floor(x0 - this.minX)), i1 = Math.min(this.w - 1, Math.ceil(x1 - this.minX) - 1);
-    const j0 = Math.max(0, Math.floor(z0 - this.minZ)), j1 = Math.min(this.h - 1, Math.ceil(z1 - this.minZ) - 1);
+    const k = this.inv;
+    const i0 = Math.max(0, Math.floor((x0 - this.minX) * k)), i1 = Math.min(this.w - 1, Math.ceil((x1 - this.minX) * k) - 1);
+    const j0 = Math.max(0, Math.floor((z0 - this.minZ) * k)), j1 = Math.min(this.h - 1, Math.ceil((z1 - this.minZ) * k) - 1);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) arr[j * this.w + i] = v;
   }
 
   /** True if a square of half-size r at (x, z) overlaps a blocked cell or leaves the grid. */
   blocked(x: number, z: number, r: number): boolean {
-    const i0 = Math.floor(x - r - this.minX), i1 = Math.floor(x + r - this.minX);
-    const j0 = Math.floor(z - r - this.minZ), j1 = Math.floor(z + r - this.minZ);
+    const k = this.inv;
+    const i0 = Math.floor((x - r - this.minX) * k), i1 = Math.floor((x + r - this.minX) * k);
+    const j0 = Math.floor((z - r - this.minZ) * k), j1 = Math.floor((z + r - this.minZ) * k);
     if (i0 < 0 || j0 < 0 || i1 >= this.w || j1 >= this.h) return true;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (this.cells[j * this.w + i]) return true;
     return false;

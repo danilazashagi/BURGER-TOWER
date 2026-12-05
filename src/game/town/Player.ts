@@ -37,12 +37,20 @@ class Loco {
   private idle: THREE.AnimationAction;
   private walk: THREE.AnimationAction;
   private run: THREE.AnimationAction | null;
+  /** Carry set (player.glb carry_idle / carry_walk / carry_run: same legs, timing and phase as the plain set). */
+  private cIdle: THREE.AnimationAction | null;
+  private cWalk: THREE.AnimationAction | null;
+  private cRun: THREE.AnimationAction | null;
+  /** Carry blend weight (0 = plain set, 1 = carry set), eased like the locomotion weights. */
+  private wCarry = 0;
+  carrying = false;
   private shot: THREE.AnimationAction | null = null;
   private wIdle = 1;
   private wWalk = 0;
   private wRun = 0;
   private wShot = 0;
   private shotLeft = 0;
+  private shotFade: number = TOWN.player.anim.shotFade;
   private phase = 0;
   /** Metres covered by one walk / run cycle (clip duration × clip speed). */
   private walkStride: number;
@@ -63,9 +71,14 @@ class Loco {
     this.idle = loop('idle')!;
     this.walk = loop('walk') ?? this.idle;
     this.run = loop('run');
+    this.cIdle = loop('carry_idle');
+    this.cWalk = this.cIdle ? loop('carry_walk') : null;
+    this.cRun = this.cIdle ? loop('carry_run') : null;
     this.idle.setEffectiveWeight(1);
     this.walk.timeScale = 0;
     if (this.run) this.run.timeScale = 0;
+    if (this.cWalk) this.cWalk.timeScale = 0;
+    if (this.cRun) this.cRun.timeScale = 0;
     this.walkStride = Math.max(0.1, this.walk.getClip().duration * walkRef);
     this.runStride = this.run ? Math.max(0.1, this.run.getClip().duration * runRef) : this.walkStride;
   }
@@ -78,9 +91,9 @@ class Loco {
   has(name: string): boolean { return this.actions.has(name); }
 
   /** One-shot over the locomotion (cheer). Returns its length (0 if missing). */
-  oneShot(name: string): number {
+  oneShot(name: string, fade: number = TOWN.player.anim.shotFade): number {
     const a = this.actions.get(name);
-    if (!a || a === this.idle || a === this.walk || a === this.run) return 0;
+    if (!a || a === this.idle || a === this.walk || a === this.run || a === this.cIdle || a === this.cWalk || a === this.cRun) return 0;
     if (this.shot && this.shot !== a) this.shot.stop();
     this.shot = a;
     a.reset();
@@ -88,6 +101,7 @@ class Loco {
     a.clampWhenFinished = true;
     a.play();
     this.shotLeft = a.getClip().duration;
+    this.shotFade = Math.max(0.02, fade);
     return this.shotLeft;
   }
 
@@ -109,24 +123,33 @@ class Loco {
     this.phase = (this.phase + (speed * dt) / stride) % 1;
     this.walk.time = this.phase * this.walk.getClip().duration;
     if (this.run) this.run.time = this.phase * this.run.getClip().duration;
+    if (this.cWalk) this.cWalk.time = this.phase * this.cWalk.getClip().duration;
+    if (this.cRun) this.cRun.time = this.phase * this.cRun.getClip().duration;
+    this.wCarry += ((this.carrying && this.cIdle ? 1 : 0) - this.wCarry) * k;
     // one-shot: fade in, hold, fade out over its last blend time
     if (this.shot) {
       this.shotLeft -= dt;
-      const want = this.shotLeft > A.shotFade ? 1 : Math.max(0, this.shotLeft / A.shotFade);
-      this.wShot += (want - this.wShot) * (want > this.wShot ? 1 - Math.exp(-dt / (A.shotFade * 0.35)) : 1);
+      const sf = this.shotFade;
+      const want = this.shotLeft > sf ? 1 : Math.max(0, this.shotLeft / sf);
+      this.wShot += (want - this.wShot) * (want > this.wShot ? 1 - Math.exp(-dt / (sf * 0.35)) : 1);
       if (this.shotLeft <= 0 && this.wShot <= 1e-3) { this.shot.stop(); this.shot = null; this.wShot = 0; }
     }
     const base = 1 - this.wShot;
-    this.idle.setEffectiveWeight(this.wIdle * base);
-    if (this.walk !== this.idle) this.walk.setEffectiveWeight(this.wWalk * base);
-    this.run?.setEffectiveWeight(this.wRun * base);
+    const plain = base * (1 - this.wCarry), carry = base * this.wCarry;
+    this.idle.setEffectiveWeight(this.wIdle * plain);
+    if (this.walk !== this.idle) this.walk.setEffectiveWeight(this.wWalk * plain);
+    this.run?.setEffectiveWeight(this.wRun * plain);
+    this.cIdle?.setEffectiveWeight(this.wIdle * carry);
+    if (this.cWalk) this.cWalk.setEffectiveWeight(this.wWalk * carry);
+    else this.cIdle?.setEffectiveWeight((this.wIdle + this.wWalk) * carry);
+    this.cRun?.setEffectiveWeight(this.wRun * carry);
     this.shot?.setEffectiveWeight(this.wShot);
     this.mixer.update(dt);
   }
 
   /** Dev: current blend state. */
-  info(): { idle: number; walk: number; run: number; shot: number; phase: number } {
-    return { idle: +this.wIdle.toFixed(3), walk: +this.wWalk.toFixed(3), run: +this.wRun.toFixed(3), shot: +this.wShot.toFixed(3), phase: +this.phase.toFixed(3) };
+  info(): { idle: number; walk: number; run: number; shot: number; carry: number; phase: number } {
+    return { idle: +this.wIdle.toFixed(3), walk: +this.wWalk.toFixed(3), run: +this.wRun.toFixed(3), shot: +this.wShot.toFixed(3), carry: +this.wCarry.toFixed(3), phase: +this.phase.toFixed(3) };
   }
 }
 
@@ -145,10 +168,29 @@ export class Player {
   private cheerT = 0;
   private bobT = 0;
   private mode: 'idle' | 'walk' | 'run' | 'cheer' | 'pay' | 'wave' = 'idle';
+  private carrying = false;
+  /** Bottom-box centre of a carried stack (player.glb `player_carry` on the chest bone, else a fixed fallback). */
+  carryAnchor: THREE.Object3D;
+  private fallbackAnchor = new THREE.Object3D();
 
   constructor() {
     this.root.name = 'player';
+    this.fallbackAnchor.name = 'player_carry_fallback';
+    this.fallbackAnchor.position.set(0, 1.0, 0.42);
+    this.root.add(this.fallbackAnchor);
+    this.carryAnchor = this.fallbackAnchor;
     this.placeholder();
+  }
+
+  /** Carry pose on/off (player.glb carry clips; the stand-ins keep their normal clips). */
+  setCarry(on: boolean): void {
+    this.carrying = on;
+    if (this.loco) this.loco.carrying = on;
+  }
+
+  /** Short knee-dip as a box lands on the stack (player.glb `carry_pickup`, only while standing). */
+  pickupKick(speed: number): void {
+    if (this.loco && this.carrying && speed < 0.3 && this.cheerT <= 0) this.loco.oneShot('carry_pickup', 0.08);
   }
 
   private placeholder(): void {
@@ -175,6 +217,8 @@ export class Player {
     this.mode = 'idle';
     this.cheerT = 0;
     actor?.play('idle', false, 0);
+    this.carryAnchor = obj.getObjectByName('player_carry') ?? this.fallbackAnchor;
+    if (loco) loco.carrying = this.carrying;
   }
 
   /** player.glb (preferred) or people.glb customer_a. Returns true if the model changed. */

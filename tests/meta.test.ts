@@ -5,6 +5,10 @@ import { Save, SAVE_KEYS, defaultSave, v1KioskTier } from '../src/core/Save';
 import { Economy, payoutMultiplier, protectedLoss, applyPayoutMultiplier } from '../src/meta/Economy';
 import { Empire } from '../src/meta/Empire';
 import { Passive, LOCK_KEY } from '../src/meta/Passive';
+import { EmpireSim } from '../src/meta/EmpireSim';
+import { simulateEconomy } from '../src/meta/EmpireEconomySim';
+import { BUSINESSES as EBIZ, GLOBAL_TRACKS, EMPIRE_FEEL, OFFLINE } from '../src/config/empire';
+import { DISTRICT } from '../src/config/districtLayout';
 import { allUnlocks, markUnlocksSeen, pendingUnlocks, seedSeenUnlocks } from '../src/meta/Unlocks';
 import { UPGRADES_V2, upgradeCostV2, BUSINESSES, PASSIVE, PAYOUT, type UpgradeIdV2 } from '../src/config/economy';
 
@@ -53,41 +57,31 @@ test('fresh save = defaults, Stand stage 1, nothing written', () => {
   eq(st.sets, 0);
 });
 
-test('v1 -> v2 migration (fields, kiosk tier -> stand stage, tips folded)', () => {
+test('v1 save -> v5 new game: only settings carry over, tips folded, v1 key untouched', () => {
   const st = new MemStore();
   st.setItem(SAVE_KEYS.v1, JSON.stringify({ version: 1, level: 7, money: 1234, totalEarned: 5000, upgrades: { startIngredients: 3, burgerValue: 4, multiplier: 2 }, sound: false, music: true }));
   st.setItem(SAVE_KEYS.tips, JSON.stringify(['grill', 'knife']));
   const v1Raw = st.getItem(SAVE_KEYS.v1);
   const s = new Save(st);
-  eq(s.loadedFrom, 'v1');
-  eq(s.data.version, 4);
-  eq(s.data.level, 7);
-  eq(s.data.maxLevelReached, 8);
-  eq(s.data.money, 1234);
-  eq(s.data.totalEarned, 5000);
-  eq(s.data.upgrades.startIngredients, 3);
-  eq(s.data.upgrades.protection, 0);
-  eq(s.data.upgrades.businessIncome, 0);
-  eq(s.data.sound, false);
+  eq(s.loadedFrom, 'legacy');
+  eq(s.data.version, 5);
+  eq(s.data.level, 0, 'no level carried');
+  eq(s.data.money, 0, 'no money carried');
+  eq(s.data.totalEarned, 0);
+  eq(s.data.upgrades.startIngredients, 0);
+  eq(s.data.sound, false, 'sound toggle carried');
   eq(s.data.music, true);
-  eq(s.data.businesses.stand, 3, 'total 9 -> tier 2 -> stage 3;');
-  eq(s.kioskTier, 2);
   eq(s.data.tips.join(','), 'grill,knife');
-  ok(st.getItem(SAVE_KEYS.main), 'v2 written');
+  ok(s.data.empire.biz.burgerStand.owned, 'Burger Stand owned');
+  ok(st.getItem(SAVE_KEYS.main), 'v5 written');
   ok(st.getItem(SAVE_KEYS.backup), 'backup written');
   eq(st.getItem(SAVE_KEYS.v1), v1Raw, 'v1 untouched');
-  const again = new Save(st);
-  eq(again.loadedFrom, 'main');
-  eq(again.data.businesses.stand, 3);
+  eq(new Save(st).loadedFrom, 'main');
 });
 
-test('v1 kiosk tier boundaries -> stand stage', () => {
-  const cases: [number, number, number, number][] = [[0, 0, 0, 1], [1, 1, 1, 2], [3, 2, 1, 2], [4, 2, 1, 3], [4, 4, 4, 4], [6, 6, 6, 5], [12, 15, 10, 5]];
-  for (const [a, b, c, stage] of cases) {
-    const st = new MemStore();
-    st.setItem(SAVE_KEYS.v1, JSON.stringify({ version: 1, level: 1, money: 0, totalEarned: 0, upgrades: { startIngredients: a, burgerValue: b, multiplier: c }, sound: true, music: true }));
-    eq(new Save(st).data.businesses.stand, stage, `upgrades ${a}+${b}+${c}:`);
-  }
+test('v1 kiosk tier helper (legacy rule)', () => {
+  eq(v1KioskTier(0), 0);
+  eq(v1KioskTier(3), 1);
   eq(v1KioskTier(18), 4);
   eq(v1KioskTier(17), 3);
 });
@@ -98,7 +92,7 @@ test('garbage JSON, no backup -> defaults (and repaired on disk)', () => {
   const s = new Save(st);
   eq(s.loadedFrom, 'defaults');
   eq(s.data.money, 0);
-  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 4);
+  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 5);
 });
 
 test('garbage JSON with backup -> backup', () => {
@@ -188,13 +182,13 @@ test('claimed / future pending token is dropped on load', () => {
   eq(new Save(st).data.passive.pending, null, 'seq beyond issued');
 });
 
-test('recordRun updates money, stats, recent list and maxLevelReached on write', () => {
+test('recordRun updates stats, recent list and maxLevelReached on write (v0.3: no money from runs)', () => {
   const st = new MemStore();
   const s = new Save(st);
   s.data.level = 4;
   for (let i = 0; i < 7; i++) s.recordRun(100 + i, 60, 30 + i);
-  eq(s.data.money, 721);
-  eq(s.data.totalEarned, 721);
+  eq(s.data.money, 0);
+  eq(s.data.totalEarned, 0);
   eq(s.data.stats.runs, 7);
   eq(s.data.stats.bestTower, 36);
   eq(s.data.stats.recent.length, PASSIVE.safetyCap.recentRuns);
@@ -403,76 +397,46 @@ test('nextGoal: unlock vs purchase vs kitchen', () => {
 
 // ---------------------------------------------------------------- Save v3 + Burger Town deposits
 
-test('v2 -> v3 migration is lossless; open districts seeded as seen; v2 key untouched', () => {
+test('v4 / v3 / v2 saves -> v5: settings of the newest only, economy fresh, old keys untouched', () => {
   const st = new MemStore();
-  const v2 = { ...defaultSave(), version: 2 } as Record<string, unknown>;
-  delete v2.town;
-  Object.assign(v2, {
-    level: 44, maxLevelReached: 45, money: 123456, totalEarned: 999999,
-    upgrades: { startIngredients: 5, burgerValue: 9, multiplier: 3, protection: 2, businessIncome: 4 },
-    businesses: { stand: 5, truck: 4, fastFood: 2, driveThru: 1, premiumHouse: 1, factory: 0, franchise: 0 },
-    sound: false, music: true, settings: { sfxVolume: 0.5, musicVolume: 0.25 },
-    passive: { lastSeenWallMs: T0, highWaterWallMs: T0 + 5, pending: { seq: 3, amount: 777, awayMs: HOUR }, lastClaimedSeq: 2, seq: 3, remainder: 12.5 },
-    seenUnlocks: ['k:diner', '_seeded'], tips: ['grill'], stats: { runs: 50, bestTower: 120, bestPayout: 9000, recent: [{ payout: 5000, sec: 40 }] },
-  });
-  const raw = JSON.stringify(v2);
-  st.setItem(SAVE_KEYS.v2, raw);
+  const v4 = { ...defaultSave(), version: 4, level: 44, maxLevelReached: 45, money: 123456, totalEarned: 999999, sound: true, music: false, settings: { sfxVolume: 0.5, musicVolume: 0.25 } } as Record<string, unknown>;
+  delete v4.empire;
+  const v2 = { ...v4, version: 2, sound: false, music: true, settings: { sfxVolume: 0.9, musicVolume: 0.9 } };
+  const raw4 = JSON.stringify(v4), raw2 = JSON.stringify(v2);
+  st.setItem(SAVE_KEYS.v4, raw4);
+  st.setItem(SAVE_KEYS.v2, raw2);
   const s = new Save(st);
-  eq(s.loadedFrom, 'v2');
-  eq(s.data.version, 4);
-  const d = s.data as unknown as Record<string, unknown>;
-  for (const k of ['level', 'maxLevelReached', 'money', 'totalEarned', 'sound', 'music']) eq(d[k], v2[k], k);
-  for (const k of ['upgrades', 'settings', 'passive', 'tips', 'stats']) eq(JSON.stringify(d[k]), JSON.stringify(v2[k]), k);
-  for (const [k, v] of Object.entries(v2.businesses as Record<string, number>)) eq(s.data.businesses[k as 'stand'], v, k);
-  for (const u of v2.seenUnlocks as string[]) ok(s.data.seenUnlocks.includes(u), u);
-  eq(Object.keys(s.data.town.deposits).length, BUSINESSES.length);
-  ok(Object.values(s.data.town.deposits).every((v) => v === 0), 'all deposits 0');
-  eq(s.data.town.districtsSeen, 0b111, 'oldtown, diner, riverside open at L45');
-  eq(s.data.town.pos, null);
-  eq(st.getItem(SAVE_KEYS.v2), raw, 'v2 key untouched');
-  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 4, 'v4 written');
-  // next load reads v3, not v2 again
-  s.data.town.deposits.truck = 0; s.data.money = 5; s.write();
+  eq(s.loadedFrom, 'legacy');
+  eq(s.data.version, 5);
+  eq(s.data.money, 0); eq(s.data.totalEarned, 0); eq(s.data.level, 0); eq(s.data.maxLevelReached, 1);
+  eq(s.data.sound, true, 'v4 (newest) wins'); eq(s.data.music, false);
+  eq(s.data.settings.sfxVolume, 0.5); eq(s.data.settings.musicVolume, 0.25);
+  eq(s.data.empire.warehouse.burger, 0);
+  eq(JSON.stringify(s.data.empire.carried), '[]');
+  eq(st.getItem(SAVE_KEYS.v4), raw4, 'v4 untouched');
+  eq(st.getItem(SAVE_KEYS.v2), raw2, 'v2 untouched');
   eq(new Save(st).loadedFrom, 'main');
 });
 
-test('v3 -> v4 migration: lossless, new businesses at 0, zone bit 5 clear, pos reset, v3 key untouched', () => {
+test('legacy settings: corrupt older save is skipped; bad volumes ignored', () => {
   const st = new MemStore();
-  const v3 = { ...defaultSave(), version: 3 } as Record<string, unknown>;
-  const old = { stand: 5, truck: 3, fastFood: 4, driveThru: 2, premiumHouse: 1, factory: 1, franchise: 0 };
-  const deps = { stand: 0, truck: 500, fastFood: 0, driveThru: 1234, premiumHouse: 0, factory: 77, franchise: 0 };
-  Object.assign(v3, {
-    level: 70, maxLevelReached: 71, money: 987654, totalEarned: 5e6,
-    businesses: old, town: { deposits: deps, districtsSeen: 0b1111, firstVisitDone: true, pos: [12.5, -40] },
-    seenUnlocks: ['k:factory', '_seeded'],
-  });
-  const raw = JSON.stringify(v3);
-  st.setItem(SAVE_KEYS.v3, raw);
+  st.setItem(SAVE_KEYS.v4, '{garbage');
+  st.setItem(SAVE_KEYS.v3, JSON.stringify({ version: 3, sound: false, music: 'yes', settings: { sfxVolume: 7, musicVolume: 'x' } }));
   const s = new Save(st);
-  eq(s.loadedFrom, 'v3');
-  eq(s.data.version, 4);
-  eq(s.data.money, 987654); eq(s.data.maxLevelReached, 71); eq(s.data.level, 70);
-  for (const [k, v] of Object.entries(old)) eq(s.data.businesses[k as 'stand'], v, `stage ${k}`);
-  for (const [k, v] of Object.entries(deps)) eq(s.data.town.deposits[k as 'stand'], v, `deposit ${k}`);
-  for (const b of BUSINESSES) if (!(b.id in old)) { eq(s.data.businesses[b.id], 0, b.id); eq(s.data.town.deposits[b.id], 0, b.id); }
-  eq(s.data.town.districtsSeen, 0b1111, 'zones 1-4 seen, bit 5 (Grand Pier) clear');
-  eq(s.data.town.firstVisitDone, true);
-  eq(s.data.town.pos, null, 'old map position reset');
-  ok(s.data.seenUnlocks.includes('b:soda'), 'already passed mini unlocks are not announced');
-  ok(!s.data.seenUnlocks.includes('b:waffle'), 'future unlocks still announced');
-  eq(st.getItem(SAVE_KEYS.v3), raw, 'v3 key untouched');
-  eq(new Save(st).loadedFrom, 'main');
+  eq(s.loadedFrom, 'legacy');
+  eq(s.data.sound, false);
+  eq(s.data.music, true, 'wrong type ignored');
+  eq(s.data.settings.sfxVolume, 1, 'clamped');
+  eq(s.data.settings.musicVolume, 1);
 });
 
-test('v2 backup used when the v2 main is corrupt (no v3 yet)', () => {
+test('a v5 save present (even corrupt, no backup) never re-reads legacy settings', () => {
   const st = new MemStore();
-  const good = { ...defaultSave(), version: 2, money: 4242 } as Record<string, unknown>;
-  delete good.town;
-  st.setItem(SAVE_KEYS.v2, '{"version":2,"money":-5}');
-  st.setItem(SAVE_KEYS.v2backup, JSON.stringify(good));
+  st.setItem(SAVE_KEYS.v4, JSON.stringify({ version: 4, sound: false }));
+  st.setItem(SAVE_KEYS.main, '{bad');
   const s = new Save(st);
-  eq(s.loadedFrom, 'v2');
-  eq(s.data.money, 4242);
+  eq(s.loadedFrom, 'defaults');
+  eq(s.data.sound, true);
 });
 
 test('v3 town validation: deposits clamped to [0, cost-1], bad values -> corrupt/backup, pos checked', () => {
@@ -782,6 +746,195 @@ test('two tabs: only the lock holder accrues; takeover on hide and when stale', 
   ok(A.p.hasLock, 'stale lock taken over');
 });
 
+// ---------------------------------------------------------------- v0.3 empire (EmpireSim, save v5)
+
+const PK = DISTRICT.warehouse.pickup;
+const STK = DISTRICT.businesses.burgerStand.stock!;
+const run = (sim: EmpireSim, sec: number, x = NaN, z = NaN, dt = 1 / 60) => { for (let t = 0; t < sec; t += dt) sim.update(dt, x, z); };
+const slotOf = (sim: EmpireSim, id: string) => sim.offers.findIndex((o) => o.slot.id === id);
+
+test('v5 defaults: money 0, Burger Stand owned with 0 upgrades, empty warehouse; empire round-trips', () => {
+  const st = new MemStore();
+  const s = new Save(st);
+  eq(s.data.version, 5);
+  eq(s.data.money, 0);
+  const e = s.data.empire;
+  eq(e.biz.burgerStand.owned, true);
+  eq(e.biz.lemonade.owned, false);
+  ok(Object.values(e.biz.burgerStand.levels).every((v) => v === 0), 'no upgrades');
+  ok(Object.values(e.warehouse).every((v) => v === 0), 'empty warehouse');
+  eq(e.carried.length, 0);
+  e.warehouse.burger = 12; e.carried.push('burger', 'burger'); e.biz.burgerStand.vitrine = 3; e.deposits['burgerStand.showcase'] = 7; e.tut = 2;
+  s.write();
+  const s2 = new Save(st);
+  eq(s2.loadedFrom, 'main');
+  eq(JSON.stringify(s2.data.empire), JSON.stringify(e));
+});
+
+test('v5 empire validation: bad carried type -> backup; over-capacity stocks / deposits clamp', () => {
+  const st = new MemStore();
+  const d = defaultSave();
+  d.empire.warehouse.burger = 9999; d.empire.biz.burgerStand.vitrine = 99; d.empire.deposits['burgerStand.showcase'] = 1e6;
+  for (let i = 0; i < 50; i++) d.empire.carried.push('burger');
+  st.setItem(SAVE_KEYS.main, JSON.stringify(d));
+  const s = new Save(st);
+  eq(s.loadedFrom, 'main');
+  eq(s.data.empire.warehouse.burger, 9999, 'over capacity is allowed (runs never lose products)');
+  eq(s.data.empire.carried.length, GLOBAL_TRACKS.carry.base);
+  eq(s.data.empire.biz.burgerStand.vitrine, EBIZ.burgerStand.tracks.find((t) => t.key === 'showcase')!.base);
+  eq(s.data.empire.deposits['burgerStand.showcase'], EBIZ.burgerStand.tracks.find((t) => t.key === 'showcase')!.levels[0].cost - 1);
+  const bad = defaultSave(); bad.money = 5;
+  const raw = JSON.parse(JSON.stringify(bad)); raw.empire.carried = 'burger';
+  const good = defaultSave(); good.money = 77;
+  st.setItem(SAVE_KEYS.main, JSON.stringify(raw));
+  st.setItem(SAVE_KEYS.backup, JSON.stringify(good));
+  eq(new Save(st).loadedFrom, 'backup');
+});
+
+test('addProducts: runs never lose products (over capacity allowed); auto-production pauses at capacity', () => {
+  const s = new Save(new MemStore());
+  const sim = new EmpireSim(s);
+  const cap = sim.warehouseCap();
+  eq(sim.addProducts('burger', cap - 3), cap - 3);
+  eq(sim.addProducts('burger', 10), 10);
+  eq(s.data.empire.warehouse.burger, cap + 7);
+  ok(sim.warehouseFull('burger'));
+  eq(sim.addProducts('lemonade', 5), 0, 'self-supplied products never go to the warehouse');
+  s.data.empire.biz.burgerStand.levels.worker = 1; s.data.empire.biz.burgerStand.levels.autoProd = 1;
+  s.data.empire.biz.burgerStand.vitrine = 5; // no room: the worker stays home
+  sim.reset();
+  run(sim, 120, NaN, NaN, 1 / 30);
+  ok(s.data.empire.warehouse.burger <= cap + 7, 'auto grill paused above capacity');
+});
+
+test('first visit: a seeded customer waits without stock and buys right after the first restock', () => {
+  const s = new Save(new MemStore());
+  const sim = new EmpireSim(s);
+  sim.seedWaiting('burgerStand');
+  run(sim, 20);
+  eq(s.data.money, 0, 'waits');
+  eq(sim.rt.burgerStand.qn, 1);
+  s.data.empire.biz.burgerStand.vitrine = 1;
+  run(sim, sim.saleTime('burgerStand') + 0.1);
+  ok(s.data.money > 0, 'sold right away');
+});
+
+test('transfers: pickup zone -> arms up to carry cap at the rate; stock zone -> vitrine up to showcase', () => {
+  const s = new Save(new MemStore());
+  const sim = new EmpireSim(s);
+  const e = s.data.empire;
+  sim.addProducts('burger', 20);
+  const picked: number[] = [];
+  sim.ev.pickup = (_p, i) => picked.push(i);
+  run(sim, EMPIRE_FEEL.transferDwell + 0.5 / EMPIRE_FEEL.transferRate, PK[0], PK[1]);
+  eq(e.carried.length, 0, 'nothing during the dwell');
+  run(sim, 3, PK[0], PK[1]);
+  eq(e.carried.length, sim.carryCap());
+  eq(e.warehouse.burger, 20 - sim.carryCap());
+  eq(picked.join(','), [...Array(sim.carryCap()).keys()].join(','));
+  run(sim, 3, STK[0], STK[1]);
+  const show = sim.showcase('burgerStand');
+  eq(e.biz.burgerStand.vitrine, Math.min(show, sim.carryCap()));
+  eq(e.carried.length, Math.max(0, sim.carryCap() - show), 'the rest stays in the arms');
+});
+
+test('sales: a customer buys one item and pays exactly once; empty vitrine = no sales', () => {
+  const s = new Save(new MemStore());
+  const sim = new EmpireSim(s);
+  let sales = 0;
+  sim.ev.sale = () => sales++;
+  run(sim, 30);
+  eq(s.data.money, 0, 'no stock, no money');
+  s.data.empire.biz.burgerStand.vitrine = 1;
+  run(sim, 40);
+  const price = EBIZ.burgerStand.tracks.find((t) => t.key === 'price')!.base;
+  eq(sales, 1);
+  eq(s.data.money, price);
+  eq(s.data.totalEarned, price);
+  eq(s.data.empire.biz.burgerStand.vitrine, 0);
+  run(sim, 60);
+  eq(s.data.money, price, 'credited once');
+  eq(sim.rt.burgerStand.cust.filter((c) => c.phase !== 0).length, 0, 'the customer left');
+});
+
+test('pads: partial deposit is saved and completes exactly once', () => {
+  const st = new MemStore();
+  const s = new Save(st);
+  const sim = new EmpireSim(s);
+  const i = slotOf(sim, 'burgerStand#0');
+  const o = sim.offers[i];
+  ok(o.on && o.key === 'burgerStand.showcase', o.key);
+  const cost = o.cost;
+  s.data.money = cost - 10;
+  eq(sim.pay(i, cost).paid, cost - 10);
+  s.write();
+  const s2 = new Save(st);
+  eq(s2.data.money, 0);
+  eq(s2.data.empire.deposits['burgerStand.showcase'], cost - 10, 'deposit on disk');
+  const sim2 = new EmpireSim(s2);
+  s2.data.money = 100;
+  let built = 0;
+  sim2.ev.built = () => built++;
+  const r = sim2.pay(i, 100);
+  eq(r.paid, 10); eq(r.done, true);
+  eq(built, 1);
+  eq(s2.data.money, 90);
+  eq(s2.data.empire.biz.burgerStand.levels.showcase, 1);
+  eq(s2.data.empire.deposits['burgerStand.showcase'], undefined);
+  const disk = JSON.parse(st.getItem(SAVE_KEYS.main)!);
+  eq(disk.empire.biz.burgerStand.levels.showcase, 1, 'purchase written at once');
+  ok(sim2.offers[i].key !== 'burgerStand.showcase' || sim2.offers[i].level === 2, 'the pad moves on');
+});
+
+test('offline v0.3: only automated businesses earn; online accrual off (no double credit)', () => {
+  const st = new MemStore();
+  const clock = { mono: 0, wall: T0 };
+  const save = new Save(st);
+  const sim = new EmpireSim(save);
+  eq(sim.automatedRatePerMin(), 0, 'Burger Stand without worker + auto grill is manual');
+  save.data.empire.biz.lemonade.owned = true;
+  sim.refreshOffers();
+  const lem = sim.automatedRatePerMin();
+  ok(lem > 0, 'a mini is automated');
+  // a worker alone (no auto grill) adds nothing
+  save.data.empire.biz.burgerStand.levels.worker = 1;
+  eq(sim.automatedRatePerMin(), lem);
+  const opts = { onlineAccrual: false, offline: OFFLINE };
+  const p = new Passive({ save, incomePerMin: () => sim.automatedRatePerMin(), monoNow: () => clock.mono, wallNow: () => clock.wall, storage: st, tabId: 'A', ...opts });
+  p.start(true);
+  for (let t = 0; t < 60_000; t += 100) { clock.mono += 100; clock.wall += 100; p.update(); }
+  eq(save.data.money, 0, 'no online accrual');
+  p.onHide();
+  clock.wall += HOUR;
+  const save2 = new Save(st);
+  const sim2 = new EmpireSim(save2);
+  const p2 = new Passive({ save: save2, incomePerMin: () => sim2.automatedRatePerMin(), monoNow: () => clock.mono, wallNow: () => clock.wall, storage: st, tabId: 'A', ...opts });
+  const res = p2.start(true);
+  eq(res.kind, 'claim');
+  eq(res.amount, Math.floor(lem * OFFLINE.factor * 60));
+  eq(p2.claim(res.seq!), res.amount);
+  eq(p2.claim(res.seq!), 0, 'claimed once');
+  clock.wall += (OFFLINE.minAwaySec - 5) * 1000;
+  p2.onHide(); clock.wall += (OFFLINE.minAwaySec - 5) * 1000;
+  const p3 = new Passive({ save: save2, incomePerMin: () => sim2.automatedRatePerMin(), monoNow: () => clock.mono, wallNow: () => clock.wall, storage: st, tabId: 'A', ...opts });
+  eq(p3.start(true).kind, 'tooShort', 'below the minimum absence nothing');
+});
+
+test('automation: worker + auto grill sell burgers with nobody carrying; money only from sales', () => {
+  const s = new Save(new MemStore());
+  const sim = new EmpireSim(s);
+  const b = s.data.empire.biz.burgerStand;
+  b.levels.showcase = 1; b.levels.worker = 1; b.levels.autoProd = 1;
+  sim.reset();
+  let sales = 0, sum = 0;
+  sim.ev.sale = (_id, amount) => { sales++; sum += amount; };
+  run(sim, 600, NaN, NaN, 1 / 30);
+  ok(sales > 0, 'sold');
+  eq(s.data.money, sum, 'money = sum of sales');
+  const perMin = (sum / 600) * 60;
+  near(perMin, sim.automatedPerMin('burgerStand'), sim.automatedPerMin('burgerStand') * 0.25, 'online ≈ sustainable rate');
+});
+
 // ---------------------------------------------------------------- Unlocks
 
 test('unlock list: level-gated only, sorted, ids by kind', () => {
@@ -823,6 +976,17 @@ test('unlocks: an existing save is not flooded (older unlocks seeded as seen)', 
   const p = pendingUnlocks(s);
   ok(p.length > 0 && p.every((u) => u.level === 21), p.map((u) => u.id).join(','));
   ok(p.some((u) => u.id === 'k:diner'));
+});
+
+test('empire economy sim: 15 min bot buys the first pads, money conserved, no overflow loss', () => {
+  const r = simulateEconomy(15);
+  eq(r.timeline.length, 15);
+  const last = r.timeline[14];
+  ok(last.runs >= 6, `runs ${last.runs}`);
+  ok(last.earned > 1000, `earned ${last.earned}`);
+  ok(r.timeline.flatMap((m) => m.bought).length >= 8, 'purchases');
+  ok(r.timeline.every((m) => m.money >= 0 && Number.isFinite(m.money) && m.earned >= m.money), 'money sane');
+  ok(r.timeline.some((m) => m.bought.some((b) => /Lemonade/.test(b))), 'lemonade bought');
 });
 
 // ---------------------------------------------------------------- report

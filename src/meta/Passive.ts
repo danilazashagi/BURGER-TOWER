@@ -1,5 +1,8 @@
 // Passive (online) and offline business income with the anti-exploit rules from GAME_DESIGN.md.
 // UI-free. All clocks and storage are injectable so the logic is unit-testable.
+// v0.3 (Food Empire Rush): Game passes `onlineAccrual: false` (the EmpireSim itself earns online, one credit per
+// sale: no double credit) and `offline` = empire.ts OFFLINE (factor × the sustainable automated $/min, capped,
+// nothing below minAwaySec). The claim token, high-water clock and tab lock are unchanged.
 //
 // Usage: const p = new Passive({ save, incomePerMin: () => empire.incomePerMin(), onCredit });
 //        const offline = p.start(document.visibilityState === 'visible');  // once, after load
@@ -41,11 +44,14 @@ export interface PassiveDeps {
   onCredit?: (amount: number) => void;
   /** This tab took the lock over from another tab and reloaded the save from storage. */
   onExternalReload?: () => void;
+  /** Online accrual (v0.2 passive income). Default true; v0.3 passes false. */
+  onlineAccrual?: boolean;
+  /** Offline rule override (v0.3 empire.ts OFFLINE): share of the rate, cap, minimum absence (no popup below it). */
+  offline?: { factor: number; capHours: number; minAwaySec: number };
 }
 
 const A = PASSIVE.antiExploit;
 const O = PASSIVE.offline;
-const CAP_MS = O.offlineCapHours * 3600_000;
 const STEP_MAX_MS = A.maxOnlineStepSec * 1000;
 const CREDIT_MS = PASSIVE.autoCreditSec * 1000;
 const HEARTBEAT_MS = A.heartbeatSec * 1000;
@@ -67,6 +73,11 @@ export class Passive {
   readonly tabId: string;
   private onCredit?: (amount: number) => void;
   private onExternalReload?: () => void;
+  private online: boolean;
+  private factor: number;
+  private capMs: number;
+  private minCreditMs: number;
+  private minPopupMs: number;
 
   private visible = false;
   private held = false;
@@ -86,6 +97,12 @@ export class Passive {
     this.tabId = deps.tabId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     this.onCredit = deps.onCredit;
     this.onExternalReload = deps.onExternalReload;
+    this.online = deps.onlineAccrual ?? true;
+    const off = deps.offline;
+    this.factor = off ? off.factor : O.efficiency;
+    this.capMs = (off ? off.capHours : O.offlineCapHours) * 3600_000;
+    this.minCreditMs = (off ? off.minAwaySec : O.minAwaySecToCredit) * 1000;
+    this.minPopupMs = (off ? off.minAwaySec : O.minAwaySecForPopup) * 1000;
   }
 
   // ------------------------------------------------------------ rates
@@ -102,10 +119,13 @@ export class Passive {
     return r;
   }
 
-  offlineRatePerMin(): number { return this.ratePerMin() * O.efficiency; }
+  offlineRatePerMin(): number { return this.ratePerMin() * this.factor; }
+
+  /** Offline cap in hours (UI). */
+  get capHours(): number { return this.capMs / 3600_000; }
 
   /** Max offline payout at the current rate (for UI: "up to $X / 4 h"). */
-  offlineCapAmount(): number { return Math.floor((this.offlineRatePerMin() / 60000) * CAP_MS); }
+  offlineCapAmount(): number { return Math.floor((this.offlineRatePerMin() / 60000) * this.capMs); }
 
   get pending(): PendingOffline | null { return this.save.data.passive.pending; }
   get hasLock(): boolean { return this.held; }
@@ -202,7 +222,7 @@ export class Passive {
     this.lastMono = t;
     if (!(step > 0)) return 0;
     if (step > STEP_MAX_MS) step = STEP_MAX_MS;
-    if (this.held) {
+    if (this.held && this.online) {
       const add = (this.ratePerMin() / 60000) * step;
       if (add > 0) this.save.data.passive.remainder += add;
     }
@@ -239,12 +259,12 @@ export class Passive {
     } else if (delta < 0) {
       // Clock behind the high-water mark: pay nothing; highWater never moves back.
       res = { kind: delta < -A.rollbackToleranceMs ? 'rollback' : 'none', amount: 0, awayMs: 0 };
-    } else if (delta < O.minAwaySecToCredit * 1000) {
+    } else if (delta < this.minCreditMs) {
       res = { kind: 'tooShort', amount: 0, awayMs: delta };
     } else {
-      const away = Math.min(delta, CAP_MS);
+      const away = Math.min(delta, this.capMs);
       const perMs = this.offlineRatePerMin() / 60000;
-      if (away < O.minAwaySecForPopup * 1000) {
+      if (away < this.minPopupMs) {
         p.remainder += perMs * away;
         this.stamp(now);
         const credited = this.creditWhole(false);
@@ -256,7 +276,7 @@ export class Passive {
       // Claim token, merged with any unclaimed one; total away time stays within the cap.
       const prev = p.pending;
       const prevAway = prev ? prev.awayMs : 0;
-      const addAway = Math.max(0, Math.min(away, CAP_MS - prevAway));
+      const addAway = Math.max(0, Math.min(away, this.capMs - prevAway));
       const amount = (prev ? prev.amount : 0) + Math.floor(perMs * addAway);
       p.seq += 1;
       p.pending = { seq: p.seq, amount, awayMs: prevAway + addAway };

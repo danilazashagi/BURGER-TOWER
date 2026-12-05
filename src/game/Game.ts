@@ -7,11 +7,11 @@ import { BALANCE, KITCHEN_HAZARDS as KH, KITCHEN_STATIONS as KS } from '../confi
 import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
 import { TALL } from '../config/towerMode';
 import { ACTIVE_RUN_CAM, CAM_PRESET, TOP_H, type RunCamAspect } from '../config/camera';
-import { PRODUCTS, RUN_YIELD, type ProductId } from '../config/empire';
+import { OFFLINE, PRODUCTS, RUN_YIELD, type ProductId } from '../config/empire';
 import { BUN_SKINS, INGREDIENTS, KIND_BY_ID, isTopBun, type CookState, type Kind } from '../config/ingredients';
 import { activeRecipes, type RecipeDef, type RecipeToken } from '../config/recipes';
 import { HAZARDS_V2, INGREDIENTS_V2, KITCHENS, STATIONS_V2, type KitchenId } from '../config/content';
-import { PASSIVE, PAYOUT, UPGRADES_V2, type BusinessId, type UpgradeIdV2 } from '../config/economy';
+import { PAYOUT, UPGRADES_V2, type UpgradeIdV2 } from '../config/economy';
 import type { GateEffect } from '../config/segments';
 import { Economy, applyPayoutMultiplier } from '../meta/Economy';
 import { Empire } from '../meta/Empire';
@@ -19,7 +19,7 @@ import { Passive, type OfflineResult } from '../meta/Passive';
 import { allUnlocks, markUnlocksSeen, pendingUnlocks, seedSeenUnlocks } from '../meta/Unlocks';
 import { AudioSystem, type SfxId } from '../audio/Audio';
 import { Input } from '../core/Input';
-import { SAVE_KEYS, Save } from '../core/Save';
+import { Save } from '../core/Save';
 import type { Platform } from '../platform/Platform';
 import { RunTrack } from '../render/RunTrack';
 import { IngredientRenderer } from '../render/IngredientRenderer';
@@ -31,10 +31,14 @@ import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
 import { setSignFood } from '../render/SignIcons';
 import { UI, type VolumeSetting } from '../ui/UI';
-import { TownUI } from '../ui/TownUI';
+import { EmpireUI, TUT } from '../ui/EmpireUI';
 import { UiIcons } from '../render/UiIcons';
-import { TownScene, prefetchTownModels, type TownSfx } from './TownScene';
-import { ZONES, padFillTime } from '../config/town';
+import { EmpireScene } from './EmpireScene';
+import { loadEmpireFile, prefetchEmpire } from './empire/EmpireLoad';
+import { EmpireSim, type PadOffer } from '../meta/EmpireSim';
+import { simulateEconomy, type EconomySimOpts } from '../meta/EmpireEconomySim';
+import { BUSINESSES } from '../config/empire';
+import { PAD_SLOTS } from '../config/districtLayout';
 import { Stack, type Layer } from './Stack';
 import { BoxFinish, loadProducts } from './BoxFinish';
 import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, type Pickup, type Station } from './World';
@@ -92,8 +96,6 @@ export interface SimResult {
 }
 
 /** Ingredient-specific pickup sound layered under the generic collect "plop". */
-/** Plaza sounds missing from the manifest fall back to these (money_tick stays silent). */
-const TOWN_SFX_FALLBACK: Record<TownSfx, SfxId | null> = { pad_coin: 'coin', pad_done: 'cash', build: 'build', zone_open: 'unlock', money_tick: null, click: 'click', error: 'error' };
 const COLLECT_SFX: Record<Kind, SfxId> = {
   bunBottom: 'collect_bun', bunTop: 'collect_bun', patty: 'collect_meat', cheese: 'collect_cheese',
   lettuce: 'collect_veg', tomato: 'collect_veg', pickle: 'collect_veg', bacon: 'collect_bacon',
@@ -173,11 +175,11 @@ export class Game {
   private ui!: UI;
   /** 3D UI icons (coin, upgrades, businesses, kitchens, stations, obstacles). */
   uiIcons!: UiIcons;
-  private townUI!: TownUI;
-  private town: TownScene | null = null;
+  /** v0.3 empire economy (district 1): runs in every state on the lock-holding tab; the scene only draws it. */
+  readonly sim: EmpireSim;
+  private empUI!: EmpireUI;
+  private town: EmpireScene | null = null;
   private townFrom: 'ready' | 'results' = 'ready';
-  /** Save + Empire the town pads pay into (swapped for a scratch pair by debugTownCheck). */
-  private townMeta: { save: Save; empire: Empire; lock: () => boolean };
   /** Offline claim seq already shown in a window (never two windows for one token). */
   private claimShownSeq = 0;
   private plate: THREE.Mesh;
@@ -274,14 +276,18 @@ export class Game {
     this.save = new Save(platform);
     this.economy = new Economy(this.save);
     this.empire = new Empire(this.save, this.economy);
+    this.sim = new EmpireSim(this.save);
+    // v0.3: no online passive income (the empire's customers buy for real); offline = OFFLINE.factor x the sustainable
+    // automated $/min of the district
     this.passive = new Passive({
       save: this.save,
-      incomePerMin: () => this.empire.incomePerMin(),
+      incomePerMin: () => this.sim.automatedRatePerMin(),
       storage: platform,
       onCredit: (amount) => this.onPassiveCredit(amount),
       onExternalReload: () => this.onExternalReload(),
+      onlineAccrual: false,
+      offline: OFFLINE,
     });
-    this.townMeta = { save: this.save, empire: this.empire, lock: () => this.passive.hasLock };
     // Save already folded the legacy `burgerTower.tips` key in (safely, corrupt values ignored).
     this.seenTips = new Set(this.save.data.tips);
     this.applyAudioSettings();
@@ -347,6 +353,7 @@ export class Game {
       if (this.state === 'running') this.pause();
       // a pad drain stops at once (the deposit is written); it resumes only after the player steps on again
       if (this.state === 'town') this.town?.stopAllDrains();
+      this.sim.flush();
       this.audio.suspend(true);
       this.passive.onHide();
     } else {
@@ -373,7 +380,8 @@ export class Game {
       if (this.state === 'ready' && !this.ui.modalOpen && performance.now() >= this.pointerGuardUntil) { this.audio.play('click'); this.onPlayerInput(); }
     };
     this.ui.incomeRate = () => this.passive.ratePerMin();
-    this.townUI = new TownUI(document.getElementById('ui')!, this.uiIcons);
+    this.empUI = new EmpireUI(document.getElementById('ui')!, this.uiIcons);
+    this.defineProductIcons();
     // icon warm-up waits while a run is on screen (each icon render is a GPU readback)
     this.uiIcons.busy = () => this.state === 'running' || this.state === 'finishing';
     this.ui.setMoney(this.save.data.money);
@@ -388,7 +396,7 @@ export class Game {
     // Empire models (lazy): fetched once a run has been played; each arrival is applied in idle slices on the
     // ready / results screens and the scene is compiled in the background, so the first open is instant.
     setTimeout(() => {
-      if (this.save.data.stats.runs > 0) prefetchTownModels(() => this.prepareTown());
+      if (this.save.data.stats.runs > 0) void prefetchEmpire(() => this.prepareTown());
     }, 2500);
     // finish product box (products.glb `prod_burger`, optional): fetched right after boot so even the first finish
     // has it; swapped in only between runs (applyProductsGlb), its program linked in the background
@@ -405,15 +413,21 @@ export class Game {
     // The GPU's share of that first frame (driver-side shader work, shadow map, uploads) is awaited with a fence too,
     // so it is not paid by the first visible frame either.
     // The plaza scene (placeholder build, ~0.1-0.3 s of CPU) is constructed while the GPU works on that frame.
+    // Returning players (>= 1 run) boot into the empire: its character / product / people models load behind the
+    // loader too (capped), the scene is built, applied and warmed (programs + shadow depth) before the first frame.
+    const returning = this.save.data.stats.runs > 0;
+    const empModels = returning ? Promise.all([loadEmpireFile('player'), loadEmpireFile('products'), loadEmpireFile('people')]).then(() => undefined, () => undefined) : Promise.resolve();
     const ready = this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined).then(() => {
       this.draw();
       this.uiIcons.renderFront(); // this level's tip icons (a run started at once must not render them mid-run)
-      const gpu = gpuIdle(this.renderer);
-      if (this.save.data.stats.runs > 0) this.ensureTown();
-      return gpu;
+      return empModels;
+    }).then(() => {
+      if (returning) this.ensureTown().prepare();
+      return gpuIdle(this.renderer);
     });
-    return Promise.race([ready, new Promise<void>((r) => setTimeout(r, 4000))]).then(() => {
+    return Promise.race([ready, new Promise<void>((r) => setTimeout(r, 4500))]).then(() => {
       this.last = performance.now();
+      if (returning && this.state === 'ready') this.openTown('saved');
       requestAnimationFrame(this.frame);
     });
   }
@@ -426,13 +440,12 @@ export class Game {
     if (this.state === 'ready' || this.state === 'results' || this.state === 'paused' || this.state === 'town') this.ui.moneyTick(amount);
     if (this.state === 'results') this.ui.refreshResults();
     else if (this.state === 'ready') this.ui.setReadyGoal(this.empire.nextGoal());
-    else if (this.state === 'town') this.town?.coinTick();
   }
 
   private onExternalReload(): void {
     if (!this.ui) return;
     this.ui.setMoney(this.save.data.money);
-    if (this.state === 'town') this.town?.syncState();
+    this.sim.reset();
   }
 
   /** Shows the offline claim window once per token. */
@@ -443,7 +456,7 @@ export class Game {
     const seq = r.seq;
     this.claimShownSeq = seq;
     this.ui.showOffline({
-      awayMs: r.awayMs, amount: r.amount, ratePerMin: this.passive.ratePerMin(), capHours: PASSIVE.offline.offlineCapHours,
+      awayMs: r.awayMs, amount: r.amount, ratePerMin: this.passive.offlineRatePerMin(), capHours: this.passive.capHours,
       onClaim: () => {
         const got = this.passive.claim(seq);
         if (got > 0) { this.audio.play('offline_claim'); this.ui.setMoney(this.save.data.money); }
@@ -458,7 +471,6 @@ export class Game {
   /** Re-reads money-dependent views (results cards, empire). */
   private refreshMetaViews(): void {
     if (this.state === 'results') this.ui.refreshResults();
-    if (this.state === 'town') this.town?.syncState();
   }
 
   /** v0.3: everything reached but not yet announced is marked seen without a popup (no "NEW!" modals). */
@@ -478,51 +490,49 @@ export class Game {
     if (commit) this.save.write();
   };
 
-  /** Burger Town scene (built on first use or in results idle time). Pads pay through `townMeta`. */
-  private ensureTown(): TownScene {
+  /** The empire scene (built on first use, at boot for returning players, or in results / ready idle time). */
+  private ensureTown(): EmpireScene {
     if (this.town) return this.town;
-    const m = () => this.townMeta;
-    this.town = new TownScene({
+    this.town = new EmpireScene({
       renderer: this.renderer,
       environment: this.scene.environment,
-      info: (id) => m().empire.info(id),
-      money: () => m().save.data.money,
-      maxLevel: () => m().save.data.maxLevelReached,
-      pay: (id, amount) => m().empire.deposit(id, amount),
-      write: () => m().save.write(),
-      canDrain: () => m().lock(),
-      districtsSeen: () => m().save.data.town.districtsSeen,
-      markDistrictsSeen: (mask) => { m().save.data.town.districtsSeen = mask; m().save.write(); },
-      sfx: (id, step) => { if (this.state === 'town') this.townSfx(id, step); },
-      onBuilt: (id, stage) => this.onTownBuilt(id, stage),
-      onDrain: () => { if (m().save === this.save) this.ui.setMoney(this.save.data.money, false); },
-      onPlayStop: () => this.leaveTown(),
+      sim: this.sim,
+      canAct: () => this.passive.hasLock,
+      sfx: (id, step) => { if (this.state === 'town') this.audio.play(id, step ?? 0); },
+      onSale: (amount, x, y, z, visible) => this.onEmpireSale(amount, x, y, z, visible),
+      onBuilt: (o) => this.onEmpireBuilt(o),
+      onRunPad: () => this.leaveTown(),
       modelsArrived: () => { if (this.state === 'results' || this.state === 'ready') idle(() => this.prepareTown()); },
-      icons: this.uiIcons,
     });
     this.town.resize(window.innerWidth, window.innerHeight);
     return this.town;
   }
 
-  /** Results idle time: build the town, fetch its models and compile its programs before the first open. */
+  /** Product UI icons (pads, tags, goal strip) from the product meshes (kit or products.glb). */
+  private defineProductIcons(): void {
+    // lazy: a new player's boot does not build the empire scene just for its icons
+    for (const p of Object.keys(PRODUCTS) as ProductId[]) this.uiIcons.define(`prod_${p}`, (g) => { this.ensureTown().products.iconInto(p, g); });
+    this.productIconSrc = this.town?.products.source ?? '';
+  }
+  private productIconSrc = '';
+
+  /** Ready / results idle time: build the empire, apply its models and compile its programs before the first open. */
   private prepareTown(): void {
     if (this.plazaPrep) return;
     this.plazaPrep = true;
-    // one slice per idle callback (scene build, one model file, async compile, final warm-up); stops outside the
-    // ready / results screens (the next results screen or model arrival resumes it)
     const step = (): void => {
       if (this.state !== 'results' && this.state !== 'ready') { this.plazaPrep = false; return; }
-      const more = this.town ? this.town.prepareStep() : (this.ensureTown(), true);
+      const more = this.ensureTown().prepareStep();
+      if (this.town && this.town.products.source !== this.productIconSrc) this.defineProductIcons();
       if (more) idle(step); else this.plazaPrep = false;
     };
     idle(step);
   }
   private plazaPrep = false;
 
-  /** Opens Burger Town from the ready or results screen. `spawn`: a business (BUILD shortcut), 'saved' or 'home'. */
-  openTown(spawn: BusinessId | 'saved' | 'home' = 'saved'): boolean {
+  /** Opens the empire from the ready or results screen (no level gate in v0.3). */
+  openTown(_spawn: 'saved' | 'home' = 'saved'): boolean {
     if (this.state !== 'ready' && this.state !== 'results') return false;
-    // v0.3: the empire is open from run 1 (the old Burger Plaza level-5 gate is gone)
     this.townFrom = this.state;
     this.state = 'town';
     this.audio.stopLoops();
@@ -530,8 +540,11 @@ export class Game {
     this.passive.flush();
     const t = this.ensureTown();
     t.resize(window.innerWidth, window.innerHeight);
-    const td = this.save.data.town;
-    const fresh = t.open(spawn, td.pos);
+    const es = this.sim.state;
+    // first visit after the very first run: one customer already waits at the Burger Stand counter
+    const seed = es.tut <= TUT.pickup && this.save.data.stats.runs >= 1;
+    t.open(_spawn === 'home' ? null : es.pos, seed);
+    if (t.products.source !== this.productIconSrc) this.defineProductIcons();
     this.ui.setOverlayHidden(true);
     this.ui.setHudVisible(false);
     this.ui.setMenuVisible(false);
@@ -541,31 +554,28 @@ export class Game {
     this.ui.showHint(false);
     this.ui.setMoney(this.save.data.money);
     const touch = matchMedia('(pointer: coarse)').matches;
-    this.townUI.show({
-      pads: () => t.pads,
+    this.empUI.show({
+      sim: this.sim,
       project: (x, y, z, out) => t.project(x, y, z, out),
+      carryTop: (out) => { t.carryTop(tmpV); out.x = tmpV.x; out.y = tmpV.y; out.z = tmpV.z; },
+      padDraining: (i) => t.padDraining(i),
+      playerPos: () => t.pos,
+      setArrow: (x, y, z) => t.setArrow(x, y, z),
       stick: t.controls.stick,
-      zone: () => t.currentZone(),
-      maxLevel: () => this.save.data.maxLevelReached,
-      nextLevel: () => this.townFrom === 'results' ? this.levelIndex + 2 : this.levelIndex + 1,
-      playStop: () => t.playStopPos(tmpV),
-      zoneBoard: (id) => t.zoneBoard(id, tmpV) ? tmpV : null,
-      plotHeight: (id) => t.plotHeight(id),
       touch,
-      firstVisit: !td.firstVisitDone,
-      onPlay: () => { this.audio.unlock(); this.leaveTown(); },
+      nextLevel: () => this.townFrom === 'results' ? this.levelIndex + 2 : this.levelIndex + 1,
+      onRun: () => { this.audio.unlock(); this.leaveTown(); },
+      write: () => this.save.write(),
     });
-    if (fresh.length) this.townUI.zoneOpen(fresh);
-    if (!td.firstVisitDone) { td.firstVisitDone = true; this.save.write(); }
     return true;
   }
 
-  /** Leaves the town straight into the next level's ready state (from results) or back to the ready screen. */
+  /** Leaves the empire straight into the next level's ready state (from results) or back to the ready screen. */
   leaveTown(): void {
     if (this.state !== 'town' || !this.town) return;
-    this.save.data.town.pos = this.town.close();
+    this.sim.state.pos = this.town.close();
     this.save.write();
-    this.townUI.hide();
+    this.empUI.hide();
     this.ui.setPauseVisible(true);
     this.ui.setMoneyVisible(false); // runs make products, not money: the money pill lives in the empire
     this.input.reset();
@@ -586,21 +596,27 @@ export class Game {
     this.ui.showHint(true, this.levelIndex === 0 ? 'Drag to Move' : 'Drag to Start');
   }
 
-  /** A stage was completed on a pad (Empire.deposit already bought it and saved). */
-  private onTownBuilt(id: BusinessId, stage: number): void {
-    if (this.townMeta.save !== this.save) return; // debugTownCheck scratch save
-    const name = this.empire.spec(id).name;
-    this.ui.setMoney(this.save.data.money);
-    this.townUI.built();
-    this.ui.toastTip(stage === 1 ? `${name} opened!` : `${name}: stage ${stage}!`, `biz_${id}`);
-    if (stage === 1 && this.empire.spec(id).kind === 'big' && this.economy.bigOwned() === 3 && this.economy.isUnlocked('businessIncome')) this.ui.toastTip('New upgrade: Business Income', 'up_income');
+  /** A sale credited by the sim (money is already in the save). In the empire: coins fly from the vitrine. */
+  private onEmpireSale(amount: number, x: number, y: number, z: number, visible: boolean): void {
+    if (!this.ui) return;
+    if (visible && this.state === 'town' && this.town) {
+      this.town.project(x, y, z, this.saleAt);
+      if (this.saleAt.on) {
+        this.ui.holdMoney(amount);
+        this.ui.flyCoins(this.saleAt.x, this.saleAt.y, Math.min(4, 1 + Math.floor(amount / 10)), amount, () => undefined, () => this.audio.play('coin'));
+      }
+    }
+    this.ui.setMoney(this.save.data.money, false);
   }
+  private saleAt = { x: 0, y: 0, on: false };
 
-  /** Plaza sounds: new manifest events with fallbacks to existing ones while the audio pass is pending. */
-  private townSfx(id: TownSfx, step = 0): void {
-    if (this.audio.has(id)) { this.audio.play(id, step); return; }
-    const fb = TOWN_SFX_FALLBACK[id];
-    if (fb) this.audio.play(fb);
+  /** A pad purchase completed (EmpireSim.pay already applied and saved it). */
+  private onEmpireBuilt(o: Readonly<PadOffer>): void {
+    if (!this.ui) return;
+    this.ui.setMoney(this.save.data.money);
+    const text = o.kind === 'buy' ? `${o.name} opened!` : o.unit === '$' ? `${o.name}: $${o.value}` : `${o.name}: ${o.value} ${o.unit}`;
+    const icon = o.biz ? `prod_${BUSINESSES[o.biz].product}` : undefined;
+    if (this.state === 'town') this.ui.toastTip(text, icon);
   }
 
   // ------------------------------------------------------------ level flow
@@ -846,7 +862,10 @@ export class Game {
     this.last = now;
     this.fpsAcc += raw; this.fpsFrames++;
     if (this.fpsAcc > 0.5) { this.fps = this.fpsFrames / this.fpsAcc; this.fpsAcc = 0; this.fpsFrames = 0; }
-    this.passive.update(); // online passive income accrues in every state
+    this.passive.update(); // lock, lastSeen stamps (v0.3: no online accrual)
+    // the empire economy runs in every state (customers buy, workers restock, machines produce); inside the
+    // empire the scene steps it with the player's position
+    if (this.state !== 'town' && this.passive.hasLock) this.sim.update(raw);
     if (this.state === 'town') { this.drawTown(raw); return; }
     if (this.state === 'paused') { this.renderer.render(this.scene, this.camera); this.ui.updateFloats(raw); return; }
     const dt = Math.min(raw, 1 / 20) * this.timeScale;
@@ -919,8 +938,8 @@ export class Game {
     const t = this.town!;
     const dt = Math.min(raw, 1 / 20);
     t.update(dt);
-    if (this.state !== 'town') return; // the Play stop left the town this frame
-    this.townUI.update(dt);
+    if (this.state !== 'town') return; // the RUN circle left the empire this frame
+    this.empUI.update(dt);
     t.render();
     this.ui.updateFloats(raw);
   }
@@ -1669,6 +1688,7 @@ export class Game {
     this.save.data.level = Math.max(this.save.data.level, this.levelIndex + 1);
     this.save.recordRun(value, this.runTime + this.finishT, this.stack.layers.length);
     this.produce(product, count);
+    if (EmpireUI.afterRun(this.sim.state)) this.save.write();
     this.ui.showYield(count, PRODUCTS[product].plural, this.productIcon(product), FEEL.boxes.readoutTime);
   }
 
@@ -1679,6 +1699,10 @@ export class Game {
    */
   private produce(product: ProductId, count: number): void {
     if (count <= 0) return;
+    // straight into the empire warehouse, written at once (a tab closed on the results keeps the run's products);
+    // runs never lose products: the warehouse may go over capacity, only auto-production pauses there
+    this.sim.addProducts(product, count);
+    // dev counter (debugFinishCheck): products handed over this session
     this.pendingProducts[product] = (this.pendingProducts[product] ?? 0) + count;
   }
 
@@ -1687,12 +1711,13 @@ export class Game {
    * the bar. `have` includes this run's products.
    */
   private warehouseFill(): { have: number; cap: number } | null {
-    return null;
+    const p = this.result?.product ?? this.runProduct;
+    return { have: this.sim.state.warehouse[p], cap: this.sim.warehouseCap() };
   }
 
   /** Results: "My Empire" is the primary action on the first runs of a fresh save, until the empire was visited. */
   private empirePrimary(): boolean {
-    return this.save.data.stats.runs <= 2 && !this.save.data.town.firstVisitDone;
+    return this.sim.state.tut < TUT.done;
   }
 
   /** UI icon name of a product (UI falls back to the burger icon when it has none). */
@@ -2221,6 +2246,7 @@ export class Game {
       this.passive.onHide = passiveHide;
       this.save.data = JSON.parse(snap) as typeof this.save.data;
       this.save.write();
+      this.sim.reset();
       this.pendingProducts = JSON.parse(pend) as typeof this.pendingProducts;
       this.loadLevel(level);
       this.ui.setMoney(this.save.data.money);
@@ -2232,11 +2258,14 @@ export class Game {
   debugStep(seconds: number, dt = 1 / 60): void {
     const n = Math.round(seconds / dt);
     for (let i = 0; i < n; i++) {
-      if (this.state === 'town') { this.town!.update(dt); if (this.state === 'town') this.townUI.update(dt); }
-      else if (this.state !== 'paused') this.update(dt);
+      if (this.state === 'town') { this.town!.update(dt); if (this.state === 'town') this.empUI.update(dt); }
+      else {
+        if (this.passive.hasLock) this.sim.update(dt);
+        if (this.state !== 'paused') this.update(dt);
+      }
       this.ui.updateFloats(dt);
     }
-    if (this.state === 'town') { this.townUI.update(0); this.town!.render(); } else this.draw();
+    if (this.state === 'town') { this.empUI.update(0); this.town!.render(); } else this.draw();
   }
   /** Dev: growth-estimate features per level (calibration of FEEL.tower.growth against debugSim). */
   debugGrowthFeatures(count = 110): Array<GrowthFeatures & { level: number; start: number; pickups: number }> {
@@ -2334,185 +2363,52 @@ export class Game {
     this.save.write();
     this.ui.setMoney(this.save.data.money);
     if (this.state === 'results') this.ui.refreshResults();
-    if (this.state === 'town') this.town?.syncState();
+    this.sim.refreshOffers();
     return this.save.data.money;
   }
 
-  /** Dev: opens Burger Town (spawn at a business pad, 'saved' or 'home'). Needs the ready or results screen. */
-  debugTown(spawn: BusinessId | 'saved' | 'home' = 'home'): boolean { return this.openTown(spawn); }
-  /** Dev: town steering override (world x/z, magnitude 0..1; null = real input) or a teleport. */
-  debugTownMove(x: number | null, z = 0): void { if (this.town) this.town.moveOverride = x === null ? null : { x, z }; }
-  debugTownTeleport(x: number, z: number): void { this.town?.debugTeleport(x, z); }
-  debugTownShadowAB(legacy: boolean): void { this.town?.debugShadowAB(legacy); }
-  debugTownInfo(): Record<string, unknown> | null { return this.town ? { state: this.state, ...this.town.debugInfo() } : null; }
-  /**
-   * Dev (screenshots): WRITES THE REAL SAVE. Sets the reached level (1-based), optionally every unlocked business to
-   * `ownAll` = 'max' | a stage count, money, and `moment` = replay the opening moment of the newest open zone; then
-   * opens the plaza at 'home'. Needs the ready or results screen.
-   */
-  debugPlaza(level: number, ownAll: 'max' | number | false = false, money?: number, moment = false): boolean {
-    if (this.state === 'town') this.leaveTown();
-    const d = this.save.data;
-    d.maxLevelReached = Math.max(1, Math.floor(level));
-    if (ownAll !== false) {
-      for (const b of this.empire.infos()) {
-        if (!b.unlocked) continue;
-        d.businesses[b.id] = ownAll === 'max' ? b.maxStage : Math.min(b.maxStage, Math.max(b.id === 'stand' ? 1 : 0, ownAll));
-        d.town.deposits[b.id] = 0;
-      }
-    }
-    if (money !== undefined) d.money = money;
-    if (moment) {
-      let top = 0;
-      for (const z of ZONES) if (z.openLevel <= d.maxLevelReached) top = z.id;
-      if (top > 1) d.town.districtsSeen &= ~(1 << (top - 1));
-    }
-    this.save.write();
-    this.town?.syncState();
-    this.ui.setMoney(d.money);
-    return this.openTown('home');
+  /** Dev: opens the empire ('saved' position or 'home' = spawn). Needs the ready or results screen. */
+  debugTown(spawn: 'saved' | 'home' = 'home'): boolean { return this.openTown(spawn); }
+  /** Dev: empire snapshot (sim + scene). */
+  debugEmpire(): Record<string, unknown> {
+    return { state: this.state, lock: this.passive.hasLock, sim: this.sim.debugInfo(), scene: this.town?.debugInfo() ?? null, offlinePerMin: +this.passive.offlineRatePerMin().toFixed(1) };
   }
-
   /**
-   * Dev: pad credit-once check on scratch saves (the real save is untouched). Drives the town scene at dt 1/60:
-   * full drain, partial deposit, step off / Play / tab hide mid-drain, no cross-tab lock, rapid on/off, two stages
-   * in a row, a locked business. Each case checks money + deposits + bought stage prices are conserved, the stage
-   * moves at most once per completed price, and the stored save equals memory after every stop.
+   * Dev: WRITES THE REAL SAVE. Merges a partial empire state (e.g. `{warehouse: {burger: 30}, tut: 6}`, `biz:
+   * {fries: {owned: true}}`), plus `money`, then re-syncs the sim (validated / clamped like a load).
    */
-  debugTownCheck(): { ok: boolean; cases: Array<{ name: string; ok: boolean; detail: string }> } {
-    if (this.state === 'town') return { ok: false, cases: [{ name: 'leave the town first', ok: false, detail: '' }] };
-    const t = this.ensureTown();
-    const real = this.townMeta;
-    const cases: Array<{ name: string; ok: boolean; detail: string }> = [];
-    let id: BusinessId = 'stand';
-    let pad = t.pads.find((p) => p.id === id)!;
-    const use = (b: BusinessId) => { id = b; pad = t.pads.find((p) => p.id === b)!; };
-    const step = (sec: number) => { for (let i = 0, n = Math.round(sec * 60); i < n; i++) t.update(1 / 60); };
-    const on = () => t.debugTeleport(pad.x, pad.z);
-    const off = () => t.debugTeleport(pad.x, pad.z + pad.d * 0.5 + 2.5);
-    const run = (name: string, startStage: number, money: number, body: (x: { emp: Empire; save: Save; disk: () => { money: number; dep: number; stage: number }; lock: (v: boolean) => void; cost: number }) => string | null) => {
-      const mem = new Map<string, string>();
-      const save = new Save({ getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); } });
-      save.data.level = 99; save.data.maxLevelReached = 100;
-      save.data.businesses[id] = startStage;
-      save.data.money = money;
-      save.write();
-      const emp = new Empire(save, new Economy(save));
-      let lock = true;
-      this.townMeta = { save, empire: emp, lock: () => lock };
-      const spent0 = () => { let s2 = 0; for (let k = 0; k < save.data.businesses[id]; k++) s2 += emp.spec(id).stages[k].cost; return s2; };
-      const total0 = save.data.money + save.data.town.deposits[id] + spent0();
-      const disk = () => {
-        const o = JSON.parse(mem.get(SAVE_KEYS.main) ?? '{}') as { money?: number; town?: { deposits?: Record<string, number> }; businesses?: Record<string, number> };
-        return { money: o.money ?? -1, dep: o.town?.deposits?.[id] ?? -1, stage: o.businesses?.[id] ?? -1 };
-      };
-      t.syncState();
-      off(); step(0.1);
-      let err: string | null;
-      try { err = body({ emp, save, disk, lock: (v) => { lock = v; }, cost: emp.nextCost(id) ?? 0 }); } catch (e) { err = String(e); }
-      t.stopAllDrains();
-      const total1 = save.data.money + save.data.town.deposits[id] + spent0();
-      if (!err && total1 !== total0) err = `not conserved ${total0} -> ${total1}`;
-      const d = disk();
-      if (!err && (d.money !== save.data.money || d.dep !== save.data.town.deposits[id] || d.stage !== save.data.businesses[id])) err = `disk ${JSON.stringify(d)} != memory`;
-      cases.push({ name, ok: !err, detail: err ?? `money ${save.data.money} deposit ${save.data.town.deposits[id]} stage ${save.data.businesses[id]}` });
+  debugEmpireSet(partial: Record<string, unknown> & { money?: number }): Record<string, unknown> {
+    const d = this.save.data;
+    const merge = (dst: Record<string, unknown>, src: Record<string, unknown>) => {
+      for (const k of Object.keys(src)) {
+        const v = src[k];
+        if (v && typeof v === 'object' && !Array.isArray(v) && dst[k] && typeof dst[k] === 'object') merge(dst[k] as Record<string, unknown>, v as Record<string, unknown>);
+        else dst[k] = v;
+      }
     };
-    try {
-      run('full drain buys once', 1, 5000, ({ emp, save, disk, cost }) => {
-        on(); step(0.3);
-        if (save.data.money !== 5000) return 'paid during the dwell';
-        step(padFillTime(cost) + 0.8);
-        if (emp.stage(id) !== 2) return `stage ${emp.stage(id)}`;
-        if (save.data.money !== 5000 - cost) return `money ${save.data.money}`;
-        if (disk().stage !== 2) return 'purchase not written';
-        step(3); // still standing on it: re-arm needed, no second purchase
-        return emp.stage(id) !== 2 || save.data.money !== 5000 - cost ? 'second drain without stepping off' : null;
-      });
-      run('partial deposit kept', 1, 150, ({ emp, save }) => {
-        on(); step(4);
-        if (save.data.money !== 0 || save.data.town.deposits[id] !== 150 || emp.stage(id) !== 1) return `money ${save.data.money} dep ${save.data.town.deposits[id]}`;
-        off(); step(0.2);
-        return emp.remaining(id) === emp.nextCost(id)! - 150 ? null : 'remaining wrong';
-      });
-      run('step off mid-drain', 1, 5000, ({ save, cost }) => {
-        on(); step(0.4 + padFillTime(cost) * 0.4);
-        off(); step(0.05);
-        const d1 = save.data.town.deposits[id];
-        step(1);
-        return d1 > 0 && d1 < cost && save.data.town.deposits[id] === d1 ? null : `deposit ${d1} -> ${save.data.town.deposits[id]}`;
-      });
-      run('Play mid-drain', 1, 5000, ({ save, disk, cost }) => {
-        on(); step(0.4 + padFillTime(cost) * 0.5);
-        const d1 = save.data.town.deposits[id];
-        t.stopAllDrains(); // what close() / the Play stop / Space do first
-        const d = disk();
-        if (d.dep !== d1 || d.money !== save.data.money) return 'not written on stop';
-        step(1); // standing on the pad again after reopening: no drain until stepped off
-        return d1 > 0 && save.data.town.deposits[id] === d1 ? null : `deposit ${d1} -> ${save.data.town.deposits[id]}`;
-      });
-      run('tab hide mid-drain', 1, 5000, ({ save, disk, cost }) => {
-        on(); step(0.4 + padFillTime(cost) * 0.3);
-        t.stopAllDrains(); // onVisibility(hidden)
-        const d1 = save.data.town.deposits[id];
-        if (disk().dep !== d1) return 'not written on hide';
-        step(2);
-        if (save.data.town.deposits[id] !== d1) return 'drained again without stepping off';
-        off(); step(0.1); on(); step(0.4 + padFillTime(cost) + 0.5);
-        return save.data.businesses[id] === 2 ? null : 'did not resume after stepping on again';
-      });
-      run('no tab lock, no drain', 1, 5000, ({ save, lock, cost }) => {
-        lock(false);
-        on(); step(padFillTime(cost) + 1);
-        return save.data.money === 5000 && save.data.town.deposits[id] === 0 ? null : 'drained without the lock';
-      });
-      run('lock lost mid-drain', 1, 5000, ({ save, lock, cost }) => {
-        on(); step(0.4 + padFillTime(cost) * 0.3);
-        lock(false); step(0.05);
-        const d1 = save.data.town.deposits[id];
-        step(1);
-        return save.data.town.deposits[id] === d1 ? null : 'kept draining';
-      });
-      run('rapid on/off', 1, 5000, ({ save }) => {
-        for (let i = 0; i < 12; i++) { on(); step(0.2); off(); step(0.1); }
-        return save.data.money === 5000 ? null : `paid ${5000 - save.data.money}`;
-      });
-      run('two stages in a row', 1, 9000, ({ emp, cost }) => {
-        on(); step(0.4 + padFillTime(cost) + 0.6);
-        off(); step(0.2); on(); step(0.4 + padFillTime(emp.nextCost(id)!) + 0.6);
-        return emp.stage(id) === 3 ? null : `stage ${emp.stage(id)}`;
-      });
-      run('locked business never takes money', 1, 99999, ({ emp, save }) => {
-        save.data.maxLevelReached = 5;
-        const r = emp.deposit('franchise', 5000);
-        save.data.maxLevelReached = 100;
-        return r.paid === 0 && save.data.money === 99999 ? null : 'locked deposit accepted';
-      });
-      // mini business pad (smaller trigger rect)
-      use('soda');
-      run('mini pad: full drain buys once', 0, 5000, ({ emp, save, cost }) => {
-        on(); step(0.4 + padFillTime(cost) + 0.8);
-        if (emp.stage(id) !== 1 || save.data.money !== 5000 - cost) return `stage ${emp.stage(id)} money ${save.data.money}`;
-        step(2);
-        return emp.stage(id) === 1 ? null : 'second drain without stepping off';
-      });
-      run('mini pad: partial + step off', 0, 120, ({ emp, save }) => {
-        on(); step(3); off(); step(0.5);
-        return save.data.money === 0 && save.data.town.deposits[id] === 120 && emp.stage(id) === 0 ? null : `money ${save.data.money} dep ${save.data.town.deposits[id]}`;
-      });
-      // a business in a closed zone (Grand Pier opens at L101): the pad shows locked and never drains
-      use('waffle');
-      run('closed zone pad never drains', 0, 99999, ({ emp, save }) => {
-        t.syncState();
-        if (pad.state !== 'locked') return `pad state ${pad.state}`;
-        on(); step(3);
-        return save.data.money === 99999 && emp.stage(id) === 0 ? null : 'closed-zone pad took money';
-      });
-    } finally {
-      this.townMeta = real;
-      t.syncState();
-      t.debugTeleport(t.map.spawn.x, t.map.spawn.z);
-    }
-    return { ok: cases.every((c) => c.ok), cases };
+    const { money, ...rest } = partial;
+    if (typeof money === 'number') d.money = Math.max(0, Math.floor(money));
+    merge(d.empire as unknown as Record<string, unknown>, rest);
+    this.sim.reset();
+    this.save.write();
+    this.ui.setMoney(d.money);
+    return this.sim.debugInfo();
+  }
+  /** Dev: empire steering override (world x/z direction, magnitude 0..1; null = real input). */
+  debugEmpireWalk(x: number | null, z = 0): void { if (this.town) this.town.moveOverride = x === null ? null : { x, z }; }
+  debugEmpireTeleport(x: number, z: number): void { this.town?.debugTeleport(x, z); }
+  /** Dev: pad centres (index, id, x, z) for tests. */
+  debugEmpirePads(): Array<{ i: number; id: string; x: number; z: number; on: boolean; name: string; cost: number }> {
+    return PAD_SLOTS.map((p, i) => ({ i, id: p.id, x: p.x, z: p.z, on: this.sim.offers[i].on, name: this.sim.offers[i].name, cost: this.sim.offers[i].cost }));
+  }
+  /**
+   * Dev: headless economy sim of district 1 from a clean empire (scratch save; the real save is untouched). Prints a
+   * per-minute timeline (money, earned, sales $/min, automated $/min, purchases) and returns it.
+   */
+  debugEmpireSim(minutes = 15, opts: EconomySimOpts = {}): ReturnType<typeof simulateEconomy> {
+    const r = simulateEconomy(minutes, opts);
+    console.table(r.timeline.map((m) => ({ ...m, bought: m.bought.join(', ') })));
+    return r;
   }
 
   /** Dev: shows the unlock popup for one 1-based level (does not mark anything seen). */

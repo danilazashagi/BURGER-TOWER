@@ -5,21 +5,22 @@
 // - Presets only apply in TALL mode; classic tower mode keeps its camera bit-identical (this file is not read).
 // - Camera only: nothing here feeds the simulation (real stack, hazards, payout are identical for every preset).
 //
-// Run camera rule of a preset (Game.presetRunCam), H = smoothed drawn pending height (u):
+// Run camera rule of a preset (Game.presetRunCam), H = smoothed drawn pending height (u), v = smoothed level speed:
 //   x = clamp((H - from) / (TOP_H - from)), e = 1 - (1 - x)^ease (smooth, saturating: fast early, flat at the top)
-//   pitch / dist / ahead / lookY = lo + (hi - lo) e
-//   look point = (follow px + side (1 - aim), lookY, plate z - ahead)
-//   eye        = look point moved back along the view: horizontal (dist + ahead) behind it (+ the yawed side lever),
-//                up by that horizontal length x tan(pitch); eye x = follow px + side
-//   side       = side x smoothstep((H - sideFrom) / (sideTo - sideFrom)), eased in time at sideRate (no yaw swing)
+//   s = clamp((v - speedLo) / (speedHi - speedLo)) (preset C only; 0 when speedDist = speedPitch = speedAhead = 0)
+//   pitch = lo + (hi - lo) e + speedPitch s;  dist = min(maxDist, lo + (hi - lo) e + speedDist s)
+//   ahead = lo + (hi - lo) e + speedAhead s;  lookY = lo + (hi - lo) e
+//   look point = (follow px, lookY, plate z - ahead): straight down the belt, never sideways
+//   eye        = (follow px, lookY + (dist + ahead) tan(pitch), plate z + dist)
+// CENTERED (user feedback 2026-12-05): no lateral offset and no yaw. Eye and look follow the plate x with the SAME
+// factor, so steering translates the view and never rotates it; the burger stays near the frame centre in x.
 // The classic formula (BALANCE.camera + FEEL.tower) frames H <= from exactly; the rule blends in with a smoothstep over
-// `blend` u of H (no jump at the knee or at the blend). Eye and look follow the plate x with the SAME factor, so
-// steering translates the view and never rotates it.
+// `blend` u of H (no jump at the knee or at the blend). FOV stays 52 / 66 deg: a taller tower or a faster level pulls
+// the eye back and up (vertical composition), the plate sits low in the frame and the top may crop.
 //
-// Occlusion guarantee (measured, `__game.debugCam`): the drawn tower (r ~1.05 incl. melted cheese) hides no belt
-// point >= 10 u ahead of the plate, on any lane, for any plate x; geometry: with eye height Y, the hidden strip ends at
-// min(T D / (Y - T), D (r + 3.6 + px) / (cx - r)), so either the eye clears the top (portrait: steep) or a ~6-8 u
-// lateral offset moves the strip off the belt (desktop 3/4 view).
+// Occlusion (measured, `__game.debugCam`): centred, the drawn tower always hides a strip of belt straight behind it.
+// With eye height Y over the tower top T and horizontal distance D, the strip in the player's own lane ends at
+// ~T D / (Y - T); the presets raise Y (steeper pitch, longer look-ahead) to shorten it. Numbers in PROJECT_STATE.
 import { TALL } from './towerMode';
 
 export type CamPreset = 'a' | 'b' | 'c' | 'legacy';
@@ -58,56 +59,63 @@ export interface RunCamAspect {
   blend: number;           // u of drawn height for the smoothstep blend classic -> preset
   ease: number;            // power of the saturating curve
   pitch: readonly [number, number]; // deg down from the eye to the look point
-  dist: readonly [number, number];  // u the eye sits behind the plate along the belt (distance cap = hi)
-  ahead: readonly [number, number]; // u the look point sits ahead of the plate (on the belt)
+  dist: readonly [number, number];  // u the eye sits behind the plate along the belt
+  ahead: readonly [number, number]; // u the look point sits ahead of the plate (on the belt, straight ahead)
   lookY: readonly [number, number]; // u look point height
-  side: number;            // u lateral eye offset to +x (3/4 view) at full
-  sideFrom: number;        // u drawn height where the side offset starts / is complete (smoothstep)
-  sideTo: number;
-  aim: number;             // 0 = view parallel to the belt, 1 = yawed back fully onto the plate lane
   follow: number;          // lateral follow of eye and look (same factor = no rotation from steering)
+  maxDist: number;         // u cap of dist (speed term included)
 }
 
 export interface RunCamPreset {
   label: string;
   desktop: RunCamAspect;
   portrait: RunCamAspect;
-  sideRate: number;        // 1/s exponential easing of the side offset in time (slow: no swing)
   zoomRise: number;        // 1/s smoothing of H while the tower grows
   zoomFall: number;        // 1/s smoothing of H while it falls (a loss lowers the camera slowly)
+  /** Level speed term (u/s, runtime): s = clamp((v - speedLo) / (speedHi - speedLo)) adds these at s = 1. */
+  speedLo: number;
+  speedHi: number;
+  speedDist: number;       // u pull-back
+  speedPitch: number;      // deg steeper (the eye rises)
+  speedAhead: number;      // u further look-ahead
+  speedRate: number;       // 1/s smoothing of the speed term (levels change speed only at load)
 }
 
 /** Drawn height at which every preset curve is complete (12.5 u ceiling + a little). */
 export const TOP_H = 12.6;
 
+const NO_SPEED = { speedLo: 11, speedHi: 16.2, speedDist: 0, speedPitch: 0, speedAhead: 0, speedRate: 1.5 };
+
 /**
- * Presets. Classic framing below `from` (3.0 u ~ 15-20 layers) is the v0.1 formula; numbers measured with
- * `__game.debugCam` at 1280x720 and 375x812 (PROJECT_STATE). Portrait has a 34 deg wide view, so a big lateral offset
- * would turn the belt out of frame: portrait presets clear the tower with height (steeper) instead.
+ * Centred presets (user feedback 2026-12-05). Classic framing below `from` (3.0 u ~ 15-20 layers) is the v0.1
+ * formula; follow 0.55 = the classic eye follow. Numbers measured with `__game.debugCam` at 1280x720 and 375x812.
+ * The plate stays above the value pill (<= ~0.85 of the height from the top on desktop).
  */
 export const RUN_CAM: Record<Exclude<CamPreset, 'legacy'>, RunCamPreset> = {
-  /** A "Base chase": look point on the belt just ahead of the plate, pitch 32 -> 45 deg, the eye rises ~11 -> 15 u,
-   *  a 3/4 offset (7.75 u) keeps the lanes clear; the top crops above ~10.5 u (desktop). */
+  /** A "Centered balanced": pitch 32 -> 50 deg (portrait 31 -> 58), pulls back 9.5 -> 11 u, the look point 9 u
+   *  ahead; the plate at ~0.8 (desktop) / ~0.68 (portrait) of the frame height from the top. */
   a: {
     label: 'A',
-    desktop: { from: 3, blend: 1.5, ease: 2, pitch: [32, 45], dist: [9.5, 8.5], ahead: [7.5, 4], lookY: [0.4, 2], side: 7.75, sideFrom: 4.2, sideTo: 7, aim: 0.5, follow: 1.3 },
-    portrait: { from: 3, blend: 1.5, ease: 1.6, pitch: [31, 58], dist: [10.6, 5.2], ahead: [7.5, 8], lookY: [0.4, 1], side: 2.5, sideFrom: 6, sideTo: 10, aim: 0.8, follow: 1 },
-    sideRate: 0.8, zoomRise: 2.2, zoomFall: 1.0,
+    desktop: { from: 3, blend: 1.5, ease: 1.6, pitch: [32, 50], dist: [9.5, 11], ahead: [7.5, 9], lookY: [0.4, 1.2], follow: 0.55, maxDist: 12 },
+    portrait: { from: 3, blend: 1.5, ease: 1.6, pitch: [31, 57], dist: [10.6, 11], ahead: [7.5, 7], lookY: [0.4, 1.2], follow: 0.55, maxDist: 12 },
+    zoomRise: 2.2, zoomFall: 1.0, ...NO_SPEED,
   },
-  /** B "High 3/4": higher and steeper (pitch -> 52 / 60 deg), the largest side offset; the whole tower in frame. */
+  /** B "Centered + forward look": the look point runs further down the belt (-> 12-14 u), so the plate sits lower
+   *  and more track shows above the tower; the longer lever also lifts the eye (shorter hidden strip). */
   b: {
     label: 'B',
-    desktop: { from: 3, blend: 1.5, ease: 1.6, pitch: [32, 52], dist: [9.5, 8.5], ahead: [7.5, 6], lookY: [0.4, 1.5], side: 8.5, sideFrom: 3.5, sideTo: 6.5, aim: 0.75, follow: 1.35 },
-    portrait: { from: 3, blend: 1.5, ease: 1.6, pitch: [31, 60], dist: [10.6, 7], ahead: [7.5, 7], lookY: [0.4, 1], side: 4.5, sideFrom: 5, sideTo: 9, aim: 0.9, follow: 1 },
-    sideRate: 0.8, zoomRise: 2.2, zoomFall: 1.0,
+    desktop: { from: 3, blend: 1.5, ease: 1.6, pitch: [32, 49], dist: [9.5, 11], ahead: [7.5, 12], lookY: [0.4, 0.6], follow: 0.55, maxDist: 12 },
+    portrait: { from: 3, blend: 1.5, ease: 1.6, pitch: [31, 53], dist: [10.6, 11], ahead: [7.5, 13], lookY: [0.4, 0.6], follow: 0.55, maxDist: 12 },
+    zoomRise: 2.2, zoomFall: 1.0, ...NO_SPEED,
   },
-  /** C "Low hero": the eye stays low (~10-11 u desktop) and the pitch flattens to 30 deg: the tower runs out of the
-   *  top of the frame; the belt is seen past it. Portrait: the closest (dist 4.6), steep as the lanes require. */
+  /** C "Centered + adaptive zoom": A with a larger height pull-back (-> 12 u) plus a level-speed term: from 11 to
+   *  16.2 u/s the eye backs off up to +1.5 u, tilts up to +3 deg steeper and looks +3 u further ahead (max 13.5 u). */
   c: {
     label: 'C',
-    desktop: { from: 3, blend: 1.5, ease: 2, pitch: [32, 30], dist: [9.5, 8], ahead: [7.5, 6], lookY: [0.4, 1.5], side: 7.75, sideFrom: 3, sideTo: 5, aim: 0.45, follow: 1.3 },
-    portrait: { from: 3, blend: 1.5, ease: 1.6, pitch: [31, 54], dist: [10.6, 4.6], ahead: [7.5, 10], lookY: [0.4, 1], side: 2, sideFrom: 5, sideTo: 9, aim: 0.8, follow: 1 },
-    sideRate: 0.8, zoomRise: 2.2, zoomFall: 1.0,
+    desktop: { from: 3, blend: 1.5, ease: 1.4, pitch: [32, 49], dist: [9.5, 12], ahead: [7.5, 9], lookY: [0.4, 1.2], follow: 0.55, maxDist: 13.5 },
+    portrait: { from: 3, blend: 1.5, ease: 1.4, pitch: [31, 55], dist: [10.6, 12], ahead: [7.5, 8], lookY: [0.4, 1.2], follow: 0.55, maxDist: 13.5 },
+    zoomRise: 2.2, zoomFall: 1.0,
+    speedLo: 11, speedHi: 16.2, speedDist: 1.5, speedPitch: 3, speedAhead: 3, speedRate: 1.5,
   },
 };
 

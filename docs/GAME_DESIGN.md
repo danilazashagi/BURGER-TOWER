@@ -192,11 +192,12 @@ Visual only: the payout is computed exactly as before (once, when the top bun la
 - **Finish:** for tall towers, a crane tilt-up and a higher bun drop, then a wide shot with the chef for scale and a "N LAYERS!" readout (+0.5 s at most, total ≤ 5.3 s, skippable). Small burgers keep the classic finish plus the readout.
 - **Perf target:** run tris ≤ 0.65M, draw calls ≤ classic + 5. Shadow frustum growth needs a decision (it would reduce shadow texel density).
 
-### Camera presets [P] (user request 2026-12-05; experimental, tall mode only)
+### Camera presets [P] (user request 2026-12-05, centred rework after user feedback the same day; experimental, tall mode only)
 - Switch `?cam=a|b|c|legacy` or Settings/Pause "Camera (experimental)"; default A; Old = the tall run camera above. Numbers: `src/config/camera.ts`.
-- Up to 3 u drawn height (≈ k ≤ 15–20) the classic framing; then a smooth saturating curve of the drawn height sets pitch, distance, look point and a slowly eased 3/4 side offset. Eye and look follow the plate with the same factor (steering never rotates the view); a loss lowers the camera at 1/s.
-- **A Base chase:** look point on the belt ahead of the plate; desktop pitch 32→45°, eye ≈ 15 u, offset 7.75 u; top crops above ≈ 10.5 u. **B High 3/4:** pitch → 52°, eye ≈ 22 u, offset 8.5 u, the whole tower in frame. **C Low hero:** eye ≈ 10 u, pitch 30°, the tower runs out of the top (≈ 40% cropped). Portrait: 58° / 60° / 54° (the narrow view cannot fit a large offset, so the eye clears the tower instead).
-- Guarantee: no belt point ≥ 10 u ahead hidden by the drawn tower, on any lane, for any plate x; the belt 24.3 u ahead (1.5 s at 16.2 u/s) in frame.
+- **Centred:** no lateral offset and no yaw; the burger stays near the frame centre (eye and look follow the plate x by the same 0.55, so steering translates the view and never rotates it); the look point is straight down the belt. FOV unchanged (52° / 66°).
+- Up to 3 u drawn height (≈ k ≤ 15–20) the classic framing; then a smooth saturating curve of the drawn height raises the pitch, pulls the eye back (capped) and lifts it; the plate sits low (≈ 0.8 of the height from the top on desktop, ≈ 0.67–0.75 on portrait, above the value pill). A loss lowers the camera at 1/s.
+- **A Centered balanced:** desktop pitch 32→50°, distance 9.5→11 u, look 9 u ahead (portrait 31→57°, 11 u, 7 u). **B Centered + forward look:** the look point runs to 12–13 u ahead, plate lower (0.85 / 0.75), more belt above the tower. **C Centered + adaptive zoom:** A with a pull-back to 12 u plus a level-speed term (11 → 16.2 u/s adds up to +1.5 u distance, +3° pitch, +3 u look-ahead; distance ≤ 13.5 u).
+- Trade-off (accepted by the user's request): centred, the tower hides a strip of belt straight behind it in the player's own lane (≈ 10–13 u at the plateau, see PROJECT_STATE); neighbour lanes stay visible. The higher eye reads the tower shorter than Old.
 - Finish: from the line to the bun landing a whole-burger shot (plate to the landing top bun, low 3/4) replaces the crane tilt-up; then the scale and pickup shots as before. Timeline unchanged.
 
 ## Kitchens [A][I]

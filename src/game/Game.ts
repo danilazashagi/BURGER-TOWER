@@ -184,6 +184,7 @@ export class Game {
   private zoomH = 0;
   /** TALL mode: smoothed lateral 3/4 offset and lateral follow of the run camera (rule B). */
   private camSide = 0;
+  private camSpeed = 0; // camera presets: smoothed level speed (u/s)
   private camFollow: number = BALANCE.camera.lateralFollow;
   /** TALL mode: finish size factor z (0 = the classic finish; set at the finish line from the drawn height). */
   private finishZ = 0;
@@ -1831,28 +1832,22 @@ export class Game {
   }
 
   /**
-   * Camera preset run rule (src/config/camera.ts header): saturating curves of the drawn height for pitch, distance,
-   * look-ahead and look height; the eye and the look point follow the plate x with the same factor (no rotation from
-   * steering); the lateral 3/4 offset (`camSide`, eased in time) yaws the view by a fixed share `aim`.
+   * Camera preset run rule (src/config/camera.ts header), centred: saturating curves of the drawn height (plus the
+   * level-speed term) for pitch, distance, look-ahead and look height; the look point lies straight down the belt and
+   * the eye and look point follow the plate x with the same factor (no yaw, no rotation from steering).
    */
   private presetRunCam(A: RunCamAspect, H: number, z: number, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const P = ACTIVE_RUN_CAM!;
     const x = Math.min(1, Math.max(0, (H - A.from) / (TOP_H - A.from)));
     const e = 1 - Math.pow(1 - x, A.ease);
-    const pitch = THREE.MathUtils.degToRad(A.pitch[0] + (A.pitch[1] - A.pitch[0]) * e);
-    const dist = A.dist[0] + (A.dist[1] - A.dist[0]) * e;
-    const ahead = A.ahead[0] + (A.ahead[1] - A.ahead[0]) * e;
+    const sp = Math.min(1, Math.max(0, (this.camSpeed - P.speedLo) / (P.speedHi - P.speedLo)));
+    const pitch = THREE.MathUtils.degToRad(A.pitch[0] + (A.pitch[1] - A.pitch[0]) * e + P.speedPitch * sp);
+    const dist = Math.min(A.maxDist, A.dist[0] + (A.dist[1] - A.dist[0]) * e + P.speedDist * sp);
+    const ahead = A.ahead[0] + (A.ahead[1] - A.ahead[0]) * e + P.speedAhead * sp;
     const ly = A.lookY[0] + (A.lookY[1] - A.lookY[0]) * e;
-    const S = this.camSide, f = A.follow * this.x;
-    const lx = f + S * (1 - A.aim), ex = f + S;
-    const hor = Math.hypot(dist + ahead, ex - lx);
-    outPos.set(ex, ly + hor * Math.tan(pitch), z + dist);
-    outLook.set(lx, ly, z - ahead);
-  }
-
-  /** Camera preset: target lateral offset for drawn height H (smoothstep over sideFrom..sideTo). */
-  private presetSide(H: number, portrait: boolean): number {
-    const A = portrait ? ACTIVE_RUN_CAM!.portrait : ACTIVE_RUN_CAM!.desktop;
-    return A.side * smoothstep((H - A.sideFrom) / (A.sideTo - A.sideFrom));
+    const f = A.follow * this.x;
+    outPos.set(f, ly + (dist + ahead) * Math.tan(pitch), z + dist);
+    outLook.set(f, ly, z - ahead);
   }
 
   /**
@@ -1957,7 +1952,7 @@ export class Game {
 
   private snapCamera(): void {
     this.zoomH = Math.min(FEEL.tower.camMaxHeight, this.stack.pendingHeight);
-    if (ACTIVE_RUN_CAM) this.camSide = this.presetSide(this.zoomH, this.camera.aspect < 1);
+    if (ACTIVE_RUN_CAM) this.camSpeed = this.speed;
     else if (TALL) {
       const k = this.tallSideK(this.zoomH), K = FEEL.tall.cam, pt = this.camera.aspect < 1;
       this.camSide = (pt ? K.sidePortrait : K.side) * k;
@@ -1976,7 +1971,7 @@ export class Game {
       : TALL && targetH < this.zoomH && this.zoomH > FEEL.tall.cam.from ? FEEL.tall.cam.zoomFall : C.zoomSmoothing;
     this.zoomH += (targetH - this.zoomH) * (1 - Math.exp(-zr * dt));
     if (ACTIVE_RUN_CAM) {
-      this.camSide += (this.presetSide(this.zoomH, this.camera.aspect < 1) - this.camSide) * (1 - Math.exp(-ACTIVE_RUN_CAM.sideRate * dt));
+      this.camSpeed += (this.speed - this.camSpeed) * (1 - Math.exp(-ACTIVE_RUN_CAM.speedRate * dt));
     } else if (TALL) {
       const K = FEEL.tall.cam, k = this.tallSideK(this.zoomH), ks = 1 - Math.exp(-K.sideRate * dt), pt = this.camera.aspect < 1;
       this.camSide += ((pt ? K.sidePortrait : K.side) * k - this.camSide) * ks;
@@ -2126,7 +2121,7 @@ export class Game {
    * Dev (QA camera presets): metrics of the rendered camera this frame. Occlusion: rays from the eye to belt points
    * (y = 0, x in +-3.6, s = 0..40 u ahead of the plate) against the drawn tower (a cylinder of radius `r` from the
    * plate to the drawn top, its axis following the sway); `occAll` = farthest hidden s on any lane, `occLane` on the
-   * plate's lane (|x - px| <= 1.25). Screen fractions are from the top-left. `fin*` = the finish column (plate to the
+   * plate's lane (|x - px| <= 1.25), `occSide` on the neighbour lanes (|x - px| >= 2.4). Screen fractions are from the top-left. `fin*` = the finish column (plate to the
    * landing top bun).
    */
   debugCam(r = 1.05, far = 24.3): Record<string, number | string> {
@@ -2149,11 +2144,12 @@ export class Game {
       }
       return false;
     };
-    let occAll = 0, occLane = 0;
+    let occAll = 0, occLane = 0, occSide = 0;
     for (let s = 0; s <= 40; s += 0.25) for (let x = -3.6; x <= 3.601; x += 0.1) {
       if (!hidden(x, s)) continue;
       occAll = Math.max(occAll, s);
       if (Math.abs(x - b.x) <= 1.25) occLane = Math.max(occLane, s);
+      else if (Math.abs(x - b.x) >= 2.4) occSide = Math.max(occSide, s);
     }
     const P = (x: number, y: number, z: number) => { const v = tmpV.set(x, y, z).project(cam); return { x: v.x * 0.5 + 0.5, y: 0.5 - v.y * 0.5, z: v.z }; };
     const pl = P(b.x, by + 0.1, b.z), tp = P(top.x, ty + 0.1, top.z);
@@ -2167,7 +2163,7 @@ export class Game {
     const r3 = (v: number) => +v.toFixed(3);
     return {
       preset: TALL ? CAM_PRESET : 'classic', state: this.state, layers: this.stack.layers.length, drawn: r3(this.stack.visualHeight), zoomH: r3(this.zoomH), px: r3(b.x),
-      occAll, occLane, plateX: r3(pl.x), plateY: r3(pl.y), topY: r3(tp.y), crop: r3(crop), farIn, farY: r3(farY),
+      occAll, occLane, occSide, plateX: r3(pl.x), plateY: r3(pl.y), topY: r3(tp.y), crop: r3(crop), farIn, farY: r3(farY),
       distH: r3(Math.hypot(eye.x - b.x, eye.z - b.z)), dist3: r3(eye.distanceTo(b)), eyeY: r3(eye.y),
       pitch: r3(THREE.MathUtils.radToDeg(Math.asin(-fwd.y))), yaw: r3(THREE.MathUtils.radToDeg(Math.atan2(fwd.x, -fwd.z))),
       finMinX: r3(Math.min(fa.x, fb.x, fc.x, fd.x)), finMaxX: r3(Math.max(fa.x, fb.x, fc.x, fd.x)), finTopY: r3(Math.min(fc.y, fd.y)), finBotY: r3(Math.max(fa.y, fb.y)),

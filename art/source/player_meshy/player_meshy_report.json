@@ -1,0 +1,39 @@
+{
+ "scale": 1.0000001533423248,
+ "ground_src": 1.8915633859251102e-07,
+ "top_src": 1.6999999284744263,
+ "tris": 5952,
+ "verts": 4036,
+ "bones": 28,
+ "tex": 1024,
+ "clips": {
+  "walk": {
+   "duration": 0.7,
+   "speed_ms": 1.0,
+   "reach_err": 0.0,
+   "slide_ms": 0.4608,
+   "penetration_m": 0.0035
+  },
+  "run": {
+   "duration": 0.4666666666666667,
+   "speed_ms": 4.6087,
+   "reach_err": 0.0296,
+   "slide_ms": 0.6935,
+   "penetration_m": 0.0061
+  },
+  "idle": {
+   "duration": 3.0,
+   "reach_err": 0.0,
+   "slide_ms": 0.0048,
+   "penetration_m": 0.0019
+  },
+  "cheer": {
+   "duration": 1.2,
+   "reach_err": 0.0
+  }
+ },
+ "speeds": {
+  "walkSpeed": 1.0,
+  "runSpeed": 4.6087
+ }
+}

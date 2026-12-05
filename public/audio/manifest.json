@@ -337,44 +337,110 @@
       "pitchJitter": 0.03,
       "gainJitterDb": 1.0,
       "maxVoices": 2
+    },
+    "box_pack": {
+      "files": ["sfx/box_pack_1.mp3", "sfx/box_pack_2.mp3"],
+      "gainsDb": [-2.0, 1.5],
+      "volume": 0.6,
+      "cooldownMs": 80,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.0,
+      "maxVoices": 3
+    },
+    "box_whoosh": {
+      "files": ["sfx/box_whoosh_1.mp3", "sfx/box_whoosh_2.mp3"],
+      "gainsDb": [-3.5, 2.0],
+      "volume": 0.42,
+      "cooldownMs": 90,
+      "pitchJitter": 0.05,
+      "gainJitterDb": 1.0,
+      "maxVoices": 3
+    },
+    "box_pickup": {
+      "files": ["sfx/box_pickup_1.mp3", "sfx/box_pickup_2.mp3", "sfx/box_pickup_3.mp3", "sfx/box_pickup_4.mp3"],
+      "gainsDb": [2.0, 4.5, 5.5, 4.0],
+      "volume": 0.28,
+      "cooldownMs": 45,
+      "pitchJitter": 0.03,
+      "gainJitterDb": 1.0,
+      "maxVoices": 4,
+      "stepSemitones": 0.25,
+      "maxSemitones": 6
+    },
+    "box_place": {
+      "files": ["sfx/box_place_1.mp3", "sfx/box_place_2.mp3", "sfx/box_place_3.mp3"],
+      "gainsDb": [5.5, 8.0, 6.0],
+      "volume": 0.32,
+      "cooldownMs": 45,
+      "pitchJitter": 0.04,
+      "gainJitterDb": 1.0,
+      "maxVoices": 4,
+      "stepSemitones": 0.2,
+      "maxSemitones": 4
+    },
+    "sale": {
+      "files": ["sfx/sale_1.mp3", "sfx/sale_2.mp3", "sfx/sale_3.mp3"],
+      "gainsDb": [-3.5, -5.0, -3.5],
+      "volume": 0.4,
+      "cooldownMs": 250,
+      "pitchJitter": 0.02,
+      "gainJitterDb": 1.0,
+      "maxVoices": 2
+    },
+    "worker_hire": {
+      "files": ["sfx/worker_hire_1.mp3", "sfx/worker_hire_2.mp3"],
+      "gainsDb": [1.5, -2.5],
+      "volume": 0.62,
+      "cooldownMs": 600,
+      "pitchJitter": 0.01,
+      "maxVoices": 1
+    },
+    "machine_pop": {
+      "files": ["sfx/machine_pop_1.mp3", "sfx/machine_pop_2.mp3", "sfx/machine_pop_3.mp3"],
+      "gainsDb": [4.5, 3.5, 3.5],
+      "volume": 0.22,
+      "cooldownMs": 120,
+      "pitchJitter": 0.05,
+      "gainJitterDb": 1.5,
+      "maxVoices": 2
     }
   },
   "music": [
     {
-      "id": "buy_something",
-      "file": "music/buy_something.mp3",
-      "title": "Buy Something!",
-      "author": "Cleyton R. Xavier (CleytonKauffman)",
+      "id": "apple_cider",
+      "file": "music/apple_cider.mp3",
+      "title": "Apple Cider",
+      "author": "Zane Little Music",
       "volume": 0.55,
       "loop": false,
-      "durationSec": 87.94
+      "durationSec": 196.948
     },
     {
-      "id": "loop_town",
-      "file": "music/loop_town.mp3",
-      "title": "Loop Town",
-      "author": "Fupi",
+      "id": "florist",
+      "file": "music/florist.mp3",
+      "title": "Florist",
+      "author": "TAD",
       "volume": 0.55,
       "loop": false,
-      "durationSec": 118.077
+      "durationSec": 112.035
     },
     {
-      "id": "sunflower_valley",
-      "file": "music/sunflower_valley.mp3",
-      "title": "Sunflower Valley",
-      "author": "isaiah658",
+      "id": "bossa_town",
+      "file": "music/bossa_town.mp3",
+      "title": "Bossa Town",
+      "author": "KarateStudios",
       "volume": 0.55,
       "loop": false,
-      "durationSec": 139.995
+      "durationSec": 95.608
     },
     {
-      "id": "candy_day",
-      "file": "music/candy_day.mp3",
-      "title": "candy day",
-      "author": "haruta",
+      "id": "happy_lofi_day",
+      "file": "music/happy_lofi_day.mp3",
+      "title": "happy lofi day",
+      "author": "Tarush Singhal",
       "volume": 0.55,
       "loop": false,
-      "durationSec": 94.2
+      "durationSec": 116.368
     }
   ]
 }

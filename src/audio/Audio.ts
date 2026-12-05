@@ -2,7 +2,7 @@
 // (sources/licenses: docs/AUDIO_LICENSES.md). WebAudio is only used to play and mix them; nothing is
 // synthesized.
 //
-// Loading: the manifest and all SFX bytes are fetched right after boot (~0.7 MB). Decoding needs an
+// Loading: the manifest and all SFX bytes are fetched right after boot (~1.0 MB). Decoding needs an
 // AudioContext, which (iOS) may only be created/resumed inside a user gesture, so SFX are decoded on
 // unlock(). Music is a playlist played in order (random first track): each track plays through once
 // (`loop: false`) or loops to ~TRACK_TARGET_SEC (`loop: true`), then crossfades (equal power) into the
@@ -21,7 +21,9 @@ export type SfxId =
   | 'finish_bun' | 'serve' | 'cheer' | 'pay' | 'coin_burst' | 'serve_done'
   // town / plaza: pad_coin = one drained coin (pass the tick index as `step` for the rising pitch),
   // pad_done = stage paid, zone_open = district opens, money_tick = HUD count-up tick
-  | 'pad_coin' | 'pad_done' | 'zone_open' | 'money_tick';
+  | 'pad_coin' | 'pad_done' | 'zone_open' | 'money_tick'
+  // v0.3 empire: box_pickup / box_place take a rising-pitch `step` like pad_coin
+  | 'box_pack' | 'box_whoosh' | 'box_pickup' | 'box_place' | 'sale' | 'worker_hire' | 'machine_pop';
 
 interface SfxDef {
   files: string[];

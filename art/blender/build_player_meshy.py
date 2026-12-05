@@ -46,6 +46,36 @@ GAITS = {
                 toe=0.75, heel=0.15, twist=10, lean=12, arm=46, elbow=88, swingArm=0.0),
 }
 
+# ---- carrying (box stack in front of the chest; rest armature frame, character faces -Y) ----------------------------
+CHEST = 'Spine2'  # hands and `player_carry` ride on this bone
+CARRY = {
+    'hand': (0.19, -0.43, 0.79),  # left mitten centre (right = mirrored x), chest-relative via the rest frame
+    'pole': (0.75, 0.55, -0.55),      # left elbow direction: out, back, down
+    'roll': 40.0,                     # forearm supination (deg): palms turn up/in under the bottom box
+    'protract': 15.0,                 # clavicle forward (deg) so the short chibi arms reach the box
+    'box': (0.45, 0.30, 0.36),        # proxy box w, h, d (m) the pose is fitted to
+    'base': (0.0, -0.56, 1.01),      # player_carry: centre of the bottom box (rest frame)
+    # chest lean (deg, -: back) and twist share of the hips yaw that reaches the chest (walk 2.4/6 -> 0)
+    'walk': dict(spine=(-3.0, -3.0, -1.0), twist=(3.0, 2.0, 1.0), neck=1.0, head=-2.0),
+    'run': dict(spine=(-3.0, -3.0, -2.0), twist=(5.0, 3.5, 1.5), neck=0.0, head=-2.0),
+}
+
+
+def carry_arms(D, dip=0.0):
+    """Clavicles forward + arm IK targets (rest frame). dip lowers/pulls the hands a little (pickup one-shot)."""
+    C = CARRY
+    arms = {}
+    for side, sg in (('Left', 1), ('Right', -1)):
+        D[side + 'Shoulder'] = rz(-sg * C['protract'])
+        hx, hy, hz = C['hand']
+        arms[side] = (Vector((sg * hx, hy, hz - dip)), Vector((sg * C['pole'][0], C['pole'][1], C['pole'][2])),
+                      math.radians(C['roll']))
+        D[side + 'Hand'] = Quaternion()
+    return arms
+
+
+NO_WEIGHT_FIX = '--no-weight-fix' in sys.argv  # A/B of the source weights (previews only)
+
 
 def parse():
     ap = argparse.ArgumentParser()
@@ -53,6 +83,8 @@ def parse():
     ap.add_argument('--sheet', default='')
     ap.add_argument('--no-export', action='store_true')
     ap.add_argument('--threads', type=int, default=4)
+    ap.add_argument('--no-weight-fix', action='store_true')
+    ap.add_argument('--sheet-set', default='all', choices=('all', 'carry'))
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
     return ap.parse_args(argv)
 
@@ -111,6 +143,8 @@ def load(tex):
             body.vertex_groups.remove(vg)
     for b in arm.data.bones:
         b.name = RENAME.get(b.name, b.name.replace('mixamorig:', ''))
+    if not NO_WEIGHT_FIX:
+        clean_arm_weights(body)
     for pb in arm.pose.bones:
         pb.rotation_mode = 'QUATERNION'
         pb.location = (0, 0, 0)
@@ -128,6 +162,66 @@ def load(tex):
     return arm, body, ground, top
 
 
+def clean_arm_weights(body):
+    """The Meshy auto-weights bleed from the thighs / hips into the hands and forearm sleeves (the hands rest against
+    the hips in the source pose). Invisible while the arms hang, but a raised hand drags a skin flap down to the hip.
+    The mesh is many separate islands (hand parts, sleeves, jacket panels): pure hand islands lose every leg/hips/spine
+    weight; on mixed sleeve/jacket islands only vertices led >= 60% by the forearm/hand do (the jacket hem keeps its
+    hip anchoring). Geometry, UVs and body islands are untouched. Returns the number of vertices changed."""
+    import bmesh
+    H = ('ForeArm', 'ForeArmB', 'ForeArmC', 'Hand', 'HandTip')
+    L = ('UpLeg', 'Leg', 'Foot', 'ToeBase')
+    cls = {}
+    for g in body.vertex_groups:
+        base = g.name.replace('Left', '').replace('Right', '')
+        cls[g.index] = 'H' if base in H else 'L' if base in L or g.name in ('Hips', 'Spine') else 'O'
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    isl = [-1] * len(bm.verts)
+    k = 0
+    for v in bm.verts:
+        if isl[v.index] >= 0:
+            continue
+        st, isl[v.index] = [v], k
+        while st:
+            a = st.pop()
+            for e in a.link_edges:
+                o = e.other_vert(a)
+                if isl[o.index] < 0:
+                    isl[o.index] = k
+                    st.append(o)
+        k += 1
+    bm.free()
+    tot = [{'H': 0.0, 'L': 0.0, 'O': 0.0} for _ in range(k)]
+    best = [{} for _ in range(k)]
+    for v in body.data.vertices:
+        for g in v.groups:
+            c = cls[g.group]
+            tot[isl[v.index]][c] += g.weight
+            if c == 'H':
+                best[isl[v.index]][g.group] = best[isl[v.index]].get(g.group, 0.0) + g.weight
+    changed = 0
+    for v in body.data.vertices:
+        i = isl[v.index]
+        if tot[i]['H'] <= tot[i]['L']:
+            continue
+        if tot[i]['O'] > 0.25 * sum(tot[i].values()):  # sleeve + jacket panel island: only hand-led vertices
+            h = sum(g.weight for g in v.groups if cls[g.group] == 'H')
+            l = sum(g.weight for g in v.groups if cls[g.group] == 'L')
+            if h < 0.6 * (h + l):
+                continue
+        drop = [g.group for g in v.groups if cls[g.group] == 'L' and g.weight > 0]
+        if not drop:
+            continue
+        rest = sum(g.weight for g in v.groups if cls[g.group] != 'L')
+        for gi in drop:
+            body.vertex_groups[gi].remove([v.index])
+        if rest <= 1e-6:
+            body.vertex_groups[max(best[i], key=best[i].get)].add([v.index], 1.0, 'REPLACE')
+        changed += 1
+    return changed
+
+
 # ---- rig model ----------------------------------------------------------------------------------------------------
 class Rig:
     def __init__(self, arm):
@@ -143,11 +237,14 @@ class Rig:
             self.order.append(n)
             q += [c.name for c in self.B[n].children]
 
-    def pose(self, D, hips_off, legs):
+    def pose(self, D, hips_off, legs, arms=None):
         """D: bone -> local delta rotation in armature axes. legs: side -> (ankle target, foot pitch quat, toe flat).
+        arms (carry clips): side -> (mitten-centre target, elbow pole, forearm roll rad), target and pole given in the
+        REST armature frame of the chest (Spine2) so the hands ride with the chest (and with `player_carry`).
         Returns bone -> basis quaternion, plus the posed world rotation / head of every bone."""
         W, P, basis = {}, {}, {}
         self._shin = {}
+        self._fa = {}
         for n in self.order:
             b = self.B[n]
             if b.parent is None:
@@ -158,6 +255,16 @@ class Rig:
                 P[n] = P[p] + W[p] @ (self.H[n] - self.H[p])
                 W[n] = W[p] @ D.get(n, Quaternion())
             side = 'Left' if n.startswith('Left') else 'Right' if n.startswith('Right') else None
+            if arms and side in arms and n in (side + 'Arm', side + 'ForeArm'):
+                p = b.parent.name
+                if n == side + 'Arm':
+                    tgt, pole, roll = arms[side]
+                    c = CHEST
+                    T = P[c] + W[c] @ (tgt - self.H[c])
+                    W[n], self._fa[side] = self.arm_ik(side, P[n], T, W[c] @ pole, roll)
+                else:
+                    W[n] = self._fa[side]
+                D[n] = W[p].inverted() @ W[n]
             if side and side in legs and b.parent is not None:
                 p = b.parent.name
                 if n == side + 'UpLeg':
@@ -171,7 +278,32 @@ class Rig:
                     W[n] = legs[side][2]
                 D[n] = W[p].inverted() @ W[n] if n != side + 'ToeBase' or legs[side][2] is not None else D.get(n, Quaternion())
             basis[n] = self.R[n].inverted() @ D.get(n, Quaternion()) @ self.R[n]
+        self.lastW, self.lastP = W, P
         return basis, W, P
+
+    def arm_ik(self, side, sh, target, pole, roll):
+        """Two-bone arm IK to the mitten centre (the hand is split between Hand and the forearm-child helpers, so it
+        stays rigid with the forearm): upper arm / forearm world rotations, elbow toward `pole`, the elbow kept a
+        hinge (flexion plane), plus a forearm roll about its own axis (+: palms turn up)."""
+        ua, fa = side + 'Arm', side + 'ForeArm'
+        S0, E0, M0 = self.H[ua], self.H[fa], self.mitt[side]
+        a = (E0 - S0).length
+        b = (M0 - E0).length
+        v = target - sh
+        c = min(v.length, (a + b) * 0.9995)
+        self.arm_err = max(getattr(self, 'arm_err', 0.0), v.length - c)
+        u = v.normalized()
+        w = (pole - u * pole.dot(u)).normalized()
+        ca = max(-1, min(1, (a * a + c * c - b * b) / (2 * a * c)))
+        E = sh + u * (a * ca) + w * (a * math.sqrt(1 - ca * ca))
+        M = sh + u * c
+        h0 = (E0 - S0).cross(Vector((0, -1, 0))).normalized()  # rest hinge: flexion brings the forearm forward
+        h1 = (E - sh).cross(M - E).normalized()
+        Wu = frame_rot(E0 - S0, h0, E - sh, h1)
+        Wf = frame_rot(M0 - E0, h0, M - E, h1)
+        sg = 1 if side == 'Left' else -1
+        Wf = Quaternion((M - E).normalized(), -sg * roll) @ Wf
+        return Wu, Wf
 
     def leg(self, side, hip, ankle):
         """Two-bone IK: thigh/shin world rotations with the knee hinge kept (knee points forward, -Y)."""
@@ -253,7 +385,9 @@ def arm_dirs(rig, side, swing, elbow, out=0.0):
     return D
 
 
-def gait_clip(rig, name, G, speed):
+def gait_clip(rig, name, G, speed, carry=False):
+    """Walk / run cycle. carry=True: the same legs, hips, timing and phase (0 = left heel strike) with the arms
+    holding the box stack (IK in chest space, no swing), the chest twist cancelled and a slight backward lean."""
     T = G['T']
     n = round(T * FPS)
     frames = []
@@ -277,13 +411,22 @@ def gait_clip(rig, name, G, speed):
         D['Spine2'] = rz(G['twist'] * 0.3 * c)
         D['Neck'] = rx(-G['lean'] * 0.5)
         D['Head'] = rx(-G['lean'] * 0.3 + 1.5 * math.cos(4 * math.pi * t))
-        for side, sgn in (('Left', -1), ('Right', 1)):
-            sw = G['arm'] * sgn * c  # right arm forward when the left leg is forward
-            el = G['elbow'] + (12 if name == 'run' else 8) * max(0, sw / G['arm'])
-            D.update(arm_dirs(rig, side, sw, el, out=4 if name == 'run' else 2))
-            D[side + 'Hand'] = rx(-8)
+        arms = None
+        if carry:
+            K = CARRY[name]
+            for bn, lean, tw in zip(('Spine', 'Spine1', 'Spine2'), K['spine'], K['twist']):
+                D[bn] = rz(tw * c) @ rx(lean)
+            D['Neck'] = rx(K['neck'])
+            D['Head'] = rx(K['head'] + 1.0 * math.cos(4 * math.pi * t))
+            arms = carry_arms(D)
+        else:
+            for side, sgn in (('Left', -1), ('Right', 1)):
+                sw = G['arm'] * sgn * c  # right arm forward when the left leg is forward
+                el = G['elbow'] + (12 if name == 'run' else 8) * max(0, sw / G['arm'])
+                D.update(arm_dirs(rig, side, sw, el, out=4 if name == 'run' else 2))
+                D[side + 'Hand'] = rx(-8)
         rig.reach_err = 0.0
-        basis, W, P = rig.pose(D, hips_off, legs)
+        basis, W, P = rig.pose(D, hips_off, legs, arms)
         frames.append((basis, hips_off, rig.reach_err))
     return frames, n
 
@@ -305,6 +448,34 @@ def idle_clip(rig, dur=3.0, step=2):
         legs = {s: foot_pose(rig, s, 'ball', Vector((0, 0.0, 0)), 0.0) for s in ('Left', 'Right')}
         rig.reach_err = 0.0
         basis, _, _ = rig.pose(D, hips_off, legs)
+        frames.append((basis, hips_off, rig.reach_err))
+    return frames, n
+
+
+def carry_idle_clip(rig, dur=3.0, step=2, pickup=False):
+    """Standing with the stack: the idle legs / hips / breathing, arms holding (chest space), chest leaned back,
+    a calmer look-around. pickup=True: the 0.35 s `carry_pickup` one-shot (knee dip + chest nod as a box lands),
+    starting and ending on the carry_idle t=0 pose."""
+    n = round(dur * FPS)
+    frames = []
+    for f in range(0, n + 1, step):
+        t = (f % n) / n if not pickup else 0.0
+        br = math.sin(2 * math.pi * 2 * t)
+        look = math.sin(2 * math.pi * t)
+        sway = 0.010 * math.sin(2 * math.pi * t + 0.6)
+        dip = 0.0
+        if pickup:
+            x = f / n
+            dip = ss(x / 0.4) if x < 0.4 else 1 - ss((x - 0.4) / 0.6)
+        hips_off = Vector((sway, 0, -0.012 + 0.004 * br - 0.045 * dip))
+        D = {'Hips': rz(2 * look) @ rx(5 * dip), 'Spine': rx(-2.5 - 0.6 * br + 3 * dip), 'Spine1': rx(-2.5 - 0.8 * br),
+             'Spine2': rx(-1.0 - 0.6 * br - 2 * dip),
+             'Neck': rz(3 * math.sin(2 * math.pi * t - 0.4)) @ rx(1.0 - 3 * dip),
+             'Head': rz(4 * math.sin(2 * math.pi * t - 0.7)) @ rx(-2.0 + 1.2 * br)}
+        arms = carry_arms(D, dip=0.02 * dip)
+        legs = {s: foot_pose(rig, s, 'ball', Vector((0, 0.0, 0)), 0.0) for s in ('Left', 'Right')}
+        rig.reach_err = 0.0
+        basis, _, _ = rig.pose(D, hips_off, legs, arms)
         frames.append((basis, hips_off, rig.reach_err))
     return frames, n
 
@@ -449,20 +620,56 @@ def sheet(arm, body, clips, out, threads):
     cam.data.type = 'ORTHO'
     cam.data.ortho_scale = 2.3
     tiles = []
+    proxy = bpy.data.objects.get('_stack_proxy')
     for name, act, n, views, picks in clips:
         arm.animation_data.action = act
+        boxes = name.startswith('carry')
+        if proxy:
+            proxy.hide_render = not boxes
+        close = name.endswith('_close')
+        cam.data.ortho_scale = 0.95 if close else 2.9 if boxes else 2.3
         for fi in picks:
             sc.frame_set(round(fi * n))
             for vi, ang in enumerate(views):
-                a = math.radians(ang)
-                cam.location = (4 * math.sin(a), -4 * math.cos(a), 0.95)
-                cam.rotation_euler = (math.radians(90), 0, a)
+                ang, el = ang if isinstance(ang, tuple) else (ang, 0)
+                a, e = math.radians(ang), math.radians(el)
+                zc = 0.85 if close else 1.15 if boxes else 0.95
+                cam.location = (4 * math.sin(a) * math.cos(e), -4 * math.cos(a) * math.cos(e), zc + 4 * math.sin(e))
+                cam.rotation_euler = (math.radians(90) - e, 0, a)
                 p = os.path.join(out, f'_t_{name}_{fi:.2f}_{vi}.png')
                 sc.render.filepath = p
                 bpy.ops.render.render(write_still=True)
-                tiles.append((name, fi, p))
+                tiles.append((name + ('' if not vi else f' v{ang}/{el}'), fi, p))
     arm.animation_data.action = None
     return tiles
+
+
+def stack_proxy(anchor, n):
+    """Preview only: n proxy boxes (CARRY['box']) stacked up from `player_carry` (its origin = bottom box centre)."""
+    w, h, d = CARRY['box']
+    me = bpy.data.meshes.new('_stack_proxy')
+    vs, fs = [], []
+    for k in range(n):
+        o = len(vs)
+        for x in (-w / 2, w / 2):
+            for y in (-d / 2, d / 2):
+                for z in (-h / 2 + 0.006, h / 2 - 0.006):
+                    vs.append((x, y, z + k * h))
+        fs += [(o + a, o + b, o + c, o + e) for a, b, c, e in
+               ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+    me.from_pydata(vs, [], fs)
+    me.update()
+    m = bpy.data.materials.new('_box')
+    m.diffuse_color = (0.85, 0.55, 0.25, 1)
+    m.use_nodes = True
+    m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.85, 0.5, 0.2, 1)
+    me.materials.append(m)
+    ob = bpy.data.objects.new('_stack_proxy', me)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.parent = anchor
+    ob.matrix_parent_inverse = Matrix.Identity(4)
+    ob.matrix_basis = Matrix.Identity(4)
+    return ob
 
 
 def main():
@@ -473,6 +680,12 @@ def main():
     rig.heel = {}
     for side, sg in (('Left', 1), ('Right', -1)):
         rig.heel[side] = max(v.co.y for v in body.data.vertices if v.co.z < ground + 0.03 and v.co.x * sg > 0.02) - 0.004
+    rig.mitt = {}  # rest mitten centre: vertices led by Hand or the forearm-child helpers (ForeArmB/C)
+    vgn = {g.index: g.name for g in body.vertex_groups}
+    for side in ('Left', 'Right'):
+        own = {side + 'Hand', side + 'ForeArmB', side + 'ForeArmC'}
+        pts = [v.co for v in body.data.vertices if v.groups and vgn[max(v.groups, key=lambda g: g.weight).group] in own]
+        rig.mitt[side] = sum(pts, Vector()) / len(pts)
     scale = HEIGHT_M / (top - ground)
     bpy.context.scene.render.fps = FPS
     report = {'scale': scale, 'ground_src': ground, 'top_src': top, 'tris': sum(len(p.vertices) - 2 for p in body.data.polygons),
@@ -490,16 +703,39 @@ def main():
         frames, n = fn(rig)
         acts[name] = (write_action(rig, name, frames, n, step=2), n)
         report['clips'][name] = {'duration': n / FPS, 'reach_err': round(max(f[2] for f in frames), 4)}
+    # carry set: same legs / timing / phase as walk and run (the runtime swaps sets on the shared stride phase)
+    leg_bones = [b for b in rig.order if any(k in b for k in ('UpLeg', 'Leg', 'Foot', 'Toe'))] + ['Hips']
     for name in ('walk', 'run'):
+        G = GAITS[name]
+        speed = (G['front'] + G['back']) / (G['beta'] * G['T'])
+        base, _ = gait_clip(rig, name, G, speed)
+        rig.arm_err = 0.0
+        frames, n = gait_clip(rig, name, G, speed, carry=True)
+        acts['carry_' + name] = (write_action(rig, 'carry_' + name, frames, n), n)
+        legdiff = max(math.degrees(fa[0][b].rotation_difference(fb[0][b]).angle) for fa, fb in zip(frames, base) for b in leg_bones)
+        hipdiff = max((fa[1] - fb[1]).length for fa, fb in zip(frames, base))
+        report['clips']['carry_' + name] = {'duration': n / FPS, 'speed_ms': round(speed * scale, 4),
+                                            'reach_err': round(max(f[2] for f in frames), 4),
+                                            'arm_reach_err': round(rig.arm_err, 4),
+                                            'legs_vs_' + name + '_deg': round(legdiff, 6), 'hips_vs_' + name + '_m': round(hipdiff * scale, 6)}
+    rig.arm_err = 0.0
+    frames, n = carry_idle_clip(rig)
+    acts['carry_idle'] = (write_action(rig, 'carry_idle', frames, n, step=2), n)
+    report['clips']['carry_idle'] = {'duration': n / FPS, 'reach_err': round(max(f[2] for f in frames), 4), 'arm_reach_err': round(rig.arm_err, 4)}
+    frames, n = carry_idle_clip(rig, dur=0.35, step=1, pickup=True)
+    acts['carry_pickup'] = (write_action(rig, 'carry_pickup', frames, n), n)
+    report['clips']['carry_pickup'] = {'duration': n / FPS, 'reach_err': round(max(f[2] for f in frames), 4)}
+    for name in ('walk', 'run', 'carry_walk', 'carry_run'):
         act, n = acts[name]
         sp = report['clips'][name]['speed_ms'] / scale
         slide, pen = check_slide(rig, body, act, n, sp)
         report['clips'][name]['slide_ms'] = round(slide * scale, 4)
         report['clips'][name]['penetration_m'] = round(pen * scale, 4)
         report['clips'][name]['toe_pin_err_ms'] = round(rig.toe_err * scale, 4)
-    slide, pen = check_slide(rig, body, acts['idle'][0], acts['idle'][1], 0.0)
-    report['clips']['idle']['slide_ms'] = round(slide * scale, 4)
-    report['clips']['idle']['penetration_m'] = round(pen * scale, 4)
+    for name in ('idle', 'carry_idle', 'carry_pickup'):
+        slide, pen = check_slide(rig, body, acts[name][0], acts[name][1], 0.0)
+        report['clips'][name]['slide_ms'] = round(slide * scale, 4)
+        report['clips'][name]['penetration_m'] = round(pen * scale, 4)
 
     # wrapper + head-top anchor; the rig is lifted so the soles stand on y = 0
     wrap = bpy.data.objects.new('player', None)
@@ -513,10 +749,30 @@ def main():
     ht.parent = arm
     ht.parent_type = 'BONE'
     ht.parent_bone = 'Head'
-    hb = arm.data.bones['Head']
-    # bone-parented objects sit at the bone tail; put it at the top of the hair over the head centre
+    # bone-parented objects sit at the bone tail; it is placed below (rest pose) at the top of the hair over the head
+    # stack anchor: centre of the bottom box, on the chest bone. Its rest rotation cancels the carry_idle chest
+    # lean, so while carrying +Y (three.js +y) is up and -Y (three.js +z) is forward.
+    arm.data.pose_position = 'REST'
+    bpy.context.view_layer.update()
+    carry_idle_clip(rig, dur=3.0, step=180)  # last pose solved = carry_idle t=0
+    Wc, Pc = rig.lastW, rig.lastP
+    base = Vector(CARRY['base'])
+    posed = Pc[CHEST] + Wc[CHEST] @ (base - rig.H[CHEST])  # carry_idle t=0 (armature space)
+    cr = bpy.data.objects.new('player_carry', None)
+    bpy.context.scene.collection.objects.link(cr)
+    cr.empty_display_type = 'ARROWS'
+    cr.parent = arm
+    cr.parent_type = 'BONE'
+    cr.parent_bone = CHEST
+    cr.matrix_world = arm.matrix_world @ Matrix.Translation(base) @ Wc[CHEST].inverted().to_matrix().to_4x4()
     want = Vector((rig.H['Head'].x, rig.H['Head'].y - 0.02, top))
     ht.matrix_world = arm.matrix_world @ Matrix.Translation(want)
+    arm.data.pose_position = 'POSE'
+    bpy.context.view_layer.update()
+    gy = lambda v: [round(v.x * scale, 4), round((v.z - ground) * scale, 4), round(-v.y * scale, 4)]  # three.js axes, m
+    report['carry'] = {'bone': CHEST, 'rest_pos_m': gy(base), 'carry_idle_pos_m': gy(posed),
+                       'rest_lean_deg': round(math.degrees(Wc[CHEST].angle), 2), 'box_m': CARRY['box'],
+                       'hands_m': [gy(Pc[s + 'Hand']) for s in ('Left', 'Right')]}
     report['speeds'] = {'walkSpeed': report['clips']['walk']['speed_ms'], 'runSpeed': report['clips']['run']['speed_ms']}
     print('[player]', json.dumps(report, indent=1))
     os.makedirs(BUILD, exist_ok=True)
@@ -535,16 +791,25 @@ def main():
         with open(meta, 'w') as fh:
             json.dump({'walkSpeed': report['speeds']['walkSpeed'], 'runSpeed': report['speeds']['runSpeed'],
                        'scale': scale, 'clips': {k: v['duration'] for k, v in report['clips'].items()},
-                       'loops': ['idle', 'walk', 'run']}, fh)
+                       'loops': ['idle', 'walk', 'run', 'carry_idle', 'carry_walk', 'carry_run'],
+                       'carry': report['carry']}, fh)
         subprocess.run(['node', os.path.join(ROOT, 'art', 'optimize_player_meshy.mjs'), raw, meta, OUT], check=True, cwd=ROOT)
 
     if args.sheet:
         os.makedirs(args.sheet, exist_ok=True)
+        stack_proxy(cr, 4)
         clips = [('idle', acts['idle'][0], acts['idle'][1], (0,), (0, 0.25, 0.5, 0.75)),
                  ('walk', acts['walk'][0], acts['walk'][1], (90,), (0, 0.125, 0.25, 0.375, 0.5, 0.625)),
                  ('run', acts['run'][0], acts['run'][1], (90,), (0, 0.125, 0.25, 0.375, 0.5, 0.625)),
                  ('run_front', acts['run'][0], acts['run'][1], (25,), (0.1, 0.35)),
                  ('cheer', acts['cheer'][0], acts['cheer'][1], (20,), (0.1, 0.3, 0.4, 0.55, 0.7, 0.8))]
+        if args.sheet_set == 'carry':
+            V = (90, 35, (200, 35))
+            clips = [('carry_idle', acts['carry_idle'][0], acts['carry_idle'][1], V, (0, 0.5)),
+                     ('carry_pickup', acts['carry_pickup'][0], acts['carry_pickup'][1], (90, 35), (0.0, 0.4, 0.7)),
+                     ('carry_walk', acts['carry_walk'][0], acts['carry_walk'][1], (90, 35), (0, 0.25, 0.5, 0.75)),
+                     ('carry_run', acts['carry_run'][0], acts['carry_run'][1], (90, 35), (0, 0.125, 0.25, 0.375, 0.5, 0.625)),
+                     ('carry_idle_close', acts['carry_idle'][0], acts['carry_idle'][1], (90, 35, -30, (150, 30), (0, 45)), (0,))]
         tiles = sheet(arm, body, clips, args.sheet, args.threads)
         from PIL import Image, ImageDraw
         cols = 6
@@ -557,7 +822,7 @@ def main():
             im.paste(Image.open(p), (x, y))
             dr.text((x + 6, y + 6), f'{name} {fi:.2f}', fill=(0, 0, 0))
             os.remove(p)
-        im.save(os.path.join(args.sheet, 'player_sheet.png'))
+        im.save(os.path.join(args.sheet, 'player_sheet.png' if args.sheet_set == 'all' else f'player_sheet_{args.sheet_set}.png'))
 
 
 main()

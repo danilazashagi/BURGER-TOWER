@@ -129,10 +129,18 @@
   "w_wave": {
    "duration": 1.2,
    "loop": true
+  },
+  "w_carry_walk": {
+   "duration": 0.72,
+   "loop": true
+  },
+  "w_carry_idle": {
+   "duration": 3.2,
+   "loop": true
   }
  },
  "walk_speed_u_per_s": 0.794,
- "_glb_kb": 569.1,
+ "_glb_kb": 587.0,
  "_tris_min_max": [
   2066,
   2500

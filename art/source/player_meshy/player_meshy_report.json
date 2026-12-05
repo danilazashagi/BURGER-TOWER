@@ -32,7 +32,73 @@
   "cheer": {
    "duration": 1.2,
    "reach_err": 0.0
+  },
+  "carry_walk": {
+   "duration": 0.7,
+   "speed_ms": 1.0,
+   "reach_err": 0.0,
+   "arm_reach_err": 0.0,
+   "legs_vs_walk_deg": 0.0,
+   "hips_vs_walk_m": 0.0,
+   "slide_ms": 0.5991,
+   "penetration_m": 0.0105,
+   "toe_pin_err_ms": 0.0002
+  },
+  "carry_run": {
+   "duration": 0.36666666666666664,
+   "speed_ms": 6.7993,
+   "reach_err": 0.0226,
+   "arm_reach_err": 0.0,
+   "legs_vs_run_deg": 0.0,
+   "hips_vs_run_m": 0.0,
+   "slide_ms": 0.6014,
+   "penetration_m": 0.0143,
+   "toe_pin_err_ms": 0.0618
+  },
+  "carry_idle": {
+   "duration": 3.0,
+   "reach_err": 0.0,
+   "arm_reach_err": 0.0,
+   "slide_ms": 0.0048,
+   "penetration_m": 0.0019
+  },
+  "carry_pickup": {
+   "duration": 0.35,
+   "reach_err": 0.0,
+   "slide_ms": 0.0353,
+   "penetration_m": 0.0032
   }
+ },
+ "carry": {
+  "bone": "Spine2",
+  "rest_pos_m": [
+   0.0,
+   1.01,
+   0.56
+  ],
+  "carry_idle_pos_m": [
+   0.0056,
+   1.0573,
+   0.5314
+  ],
+  "rest_lean_deg": 6.0,
+  "box_m": [
+   0.45,
+   0.3,
+   0.36
+  ],
+  "hands_m": [
+   [
+    0.2734,
+    0.8142,
+    0.3326
+   ],
+   [
+    -0.2568,
+    0.815,
+    0.3289
+   ]
+  ]
  },
  "speeds": {
   "walkSpeed": 1.0,

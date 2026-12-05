@@ -279,11 +279,9 @@ def c_idle(t):
     return P
 
 
-@clip('walk', 0.72, loop=True)
-def c_walk(t):
-    """In place. Planted foot slides back at WALK_SPEED: move the root forward at that speed."""
-    T = 0.72
-    P = Pose()
+def walk_lower(P, t, T=0.72):
+    """Walk legs, feet and hips (shared by `walk` and `w_carry_walk`, so both have the same stride and phase:
+    t = 0 is the left foot at its front contact)."""
     p = t / T
     stance = 0.56
     step = 0.16
@@ -307,6 +305,14 @@ def c_walk(t):
     a = TAU * p
     P.hips_loc = C(0.022 * math.sin(a), 0.0, -0.028 - 0.016 * math.cos(2 * a))
     P.hips = (3, -2.5 * math.sin(a), -8 * math.cos(a))
+    return a
+
+
+@clip('walk', 0.72, loop=True)
+def c_walk(t):
+    """In place. Planted foot slides back at WALK_SPEED: move the root forward at that speed."""
+    P = Pose()
+    a = walk_lower(P, t)
     P.spine = (4 + 1.0 * math.cos(2 * a), 2.0 * math.sin(a), 4 * math.cos(a))
     P.chest = (1, 0.8 * math.sin(a), 6 * math.cos(a))
     P.neck = (-2, 0, -1 * math.cos(a))
@@ -498,6 +504,53 @@ def c_w_wave(t):
     P.shrug['R'] = 12
     P.wrist['R'] = (-8, -18 * math.sin(2 * a - 0.8), 80)
     P.hand['L'] = C(0.07, 0.26, -0.24)
+    return P
+
+
+# ---------------------------------------------------------------------------- carrying (workers)
+# A stack of product boxes held in front of the chest (rig units; at the empire wrapper scale 0.68 a box of
+# 0.45 x 0.30 x 0.36 m is 0.66 x 0.44 x 0.53 u). Hands (palm centres) and the stack anchor `<id>_carry` (centre of
+# the bottom box) are both in chest space, so the stack rides with the chest and the hands stay under it. The back of
+# the stack is clear of every head (front <= 0.47 u) except the factory hard-hat brim (0.65 u).
+CARRY_BOX = (0.66, 0.44, 0.53)
+CARRY_BASE = C(0.0, 0.78, 0.19)          # bottom box centre, chest space (rest)
+CARRY_HAND = C(0.27, 0.56, -0.12)        # left palm centre, chest space (right = mirrored)
+CARRY_LEAN = (-2.0, -4.0)                # spine / chest pitch (deg, -: back) on top of the clip's own
+
+
+def carry_hold(P, dip=0.0):
+    for s, k in SIDES:
+        P.hand[s] = C(k * CARRY_HAND.x, -CARRY_HAND.y, CARRY_HAND.z - dip)
+        P.elbow[s] = C(k * 0.9, -1, -0.7)
+        P.wrist[s] = (-25, k * 20, k * -10)
+        P.shrug[s] = 3.0
+
+
+@clip('w_carry_walk', 0.72, loop=True)
+def c_w_carry_walk(t):
+    """`walk` legs / hips / timing (same WALK_SPEED, same phase) with the box-stack hold: no arm swing, the chest
+    twist cancelled, a slight backward lean."""
+    P = Pose()
+    a = walk_lower(P, t)
+    P.spine = (4 + CARRY_LEAN[0] + 1.0 * math.cos(2 * a), 2.0 * math.sin(a), 5 * math.cos(a))
+    P.chest = (-3 + CARRY_LEAN[1], 0.8 * math.sin(a), 3 * math.cos(a))
+    P.neck = (2, 0, 0)
+    P.head = (-2 - 1.0 * math.cos(2 * a + 0.6), -1.0 * math.sin(a), 0)
+    carry_hold(P)
+    return P
+
+
+@clip('w_carry_idle', 3.2, loop=True)
+def c_w_carry_idle(t):
+    """Standing with the stack (w_idle weight shift + breathing, arms holding, chest leaned back, small look)."""
+    P = Pose()
+    idle_base(P, t, 3.2, amp=0.7)
+    a = TAU * t / 3.2
+    P.spine = (CARRY_LEAN[0] + P.spine[0] - 1.0, P.spine[1], P.spine[2])
+    P.chest = (CARRY_LEAN[1] + P.chest[0], P.chest[1], 0)
+    P.neck = (2 + P.neck[0], P.neck[1], 0)
+    P.head = (-1 + P.head[0] - 2.0, P.head[1], 5.0 * math.sin(a + 1.0))
+    carry_hold(P)
     return P
 
 

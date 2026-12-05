@@ -71,7 +71,7 @@ scene.setExtras({ ...scene.getExtras(), walkSpeed: +A.walk_speed.toFixed(4), cli
 
 await doc.transform(
   dedup(),
-  prune(),
+  prune({ keepLeaves: true }), // keeps the `<id>_carry` anchor empties
   reorder({ encoder: MeshoptEncoder, target: 'size' }),
   quantize({ pattern: /^(NORMAL|TEXCOORD|COLOR)(_\d+)?$/, patternTargets: /^$/ }),
 );

@@ -30,7 +30,7 @@ BUILD = os.path.join(ROOT, 'art', 'build')
 SOURCE = os.path.join(ROOT, 'art', 'source')
 PUBLIC = os.path.join(ROOT, 'public', 'models')
 CUSTOMER_CLIPS = ['idle', 'walk', 'receive', 'cheer', 'pay']
-WORKER_CLIPS = ['w_idle', 'w_serve', 'w_present', 'w_wave']
+WORKER_CLIPS = ['w_idle', 'w_serve', 'w_present', 'w_wave', 'w_carry_idle', 'w_carry_walk']
 
 
 def parse():
@@ -105,6 +105,44 @@ def pose_rig(rig, q, loc):
         pb.location = loc if b == 'hips' else (0, 0, 0)
 
 
+def add_carry(name, rig, sk):
+    """`<id>_carry` empty on the chest bone at the bottom-box centre of the carried stack (R.CARRY_BASE, chest space).
+    Its rest rotation cancels the w_carry_idle chest lean, so while carrying +Y is up and +Z (glTF) is forward."""
+    q, _ = R.solve(R.CLIPS['w_carry_idle'][2](0.0))
+    Rc = q['hips'] @ q['spine'] @ q['chest']
+    e = bpy.data.objects.new(name + '_carry', None)
+    bpy.context.scene.collection.objects.link(e)
+    e.empty_display_type = 'ARROWS'
+    e.empty_display_size = 0.2
+    e.parent = rig
+    e.parent_type = 'BONE'
+    e.parent_bone = 'chest'
+    bpy.context.view_layer.update()
+    e.matrix_world = rig.matrix_world @ Matrix.Translation(sk['chest'] + R.CARRY_BASE) @ Rc.inverted().to_matrix().to_4x4()
+    return e
+
+
+def stack_proxy(col, M, n):
+    """Preview only: n boxes (R.CARRY_BOX) stacked up from a carry anchor matrix M (origin = bottom box centre)."""
+    w, h, d = R.CARRY_BOX
+    vs, fs = [], []
+    for k in range(n):
+        o = len(vs)
+        for x in (-w / 2, w / 2):
+            for y in (-d / 2, d / 2):
+                for z in (-h / 2 + 0.008, h / 2 - 0.008):
+                    vs.append((x, y, z + k * h))
+        fs += [(o + a, o + b, o + c, o + e) for a, b, c, e in
+               ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+    me = bpy.data.meshes.new('_boxes')
+    me.from_pydata(vs, [], fs)
+    me.materials.append(_mat('_box', (0.85, 0.5, 0.2, 1), 0.6))
+    o = bpy.data.objects.new('_boxes', me)
+    col.objects.link(o)
+    o.matrix_world = M
+    return o
+
+
 def build(spec, mat):
     wrap = bpy.data.objects.new(spec.name, None)
     bpy.context.scene.collection.objects.link(wrap)
@@ -114,6 +152,7 @@ def build(spec, mat):
     body.data.name = spec.name + '_body'
     rig = make_rig(spec.name, sk, wrap)
     body.parent = rig
+    add_carry(spec.name, rig, sk)
     mod = body.modifiers.new('rig', 'ARMATURE')
     mod.object = rig
     body.data.calc_loop_triangles()
@@ -134,7 +173,7 @@ def snapshot(rig, body, col, M):
 
 
 def render(cells, path, res, samples, labels=None, cols=None, spacing=(3.0, 4.2), yaw=-18, pitch=8, lens=60,
-           ground=(0.86, 0.9, 0.95)):
+           ground=(0.86, 0.9, 0.95), boxes=0):
     """cells: list of (rig, body, q, loc). Renders a grid of posed snapshots."""
     sc = bpy.context.scene
     col = bpy.data.collections.new('_preview')
@@ -150,7 +189,11 @@ def render(cells, path, res, samples, labels=None, cols=None, spacing=(3.0, 4.2)
         x = (c - (cols - 1) / 2) * spacing[0]
         z = -(r - (rows - 1) / 2) * spacing[1]
         pose_rig(rig, q, loc)
-        snapshot(rig, body, col, Matrix.Translation((x, 0, z)) @ Matrix.Rotation(math.radians(yaw), 4, 'Z'))
+        Mc = Matrix.Translation((x, 0, z)) @ Matrix.Rotation(math.radians(yaw), 4, 'Z')
+        snapshot(rig, body, col, Mc)
+        if boxes:
+            anchor = next(c for c in rig.children if c.name.endswith('_carry'))
+            stack_proxy(col, Mc @ anchor.matrix_world, boxes)
         # floor tile per cell
         bpy.ops.mesh.primitive_cylinder_add(radius=0.9, depth=0.06, location=(x, 0, z - 0.03))
         g = bpy.context.active_object
@@ -212,6 +255,8 @@ def render(cells, path, res, samples, labels=None, cols=None, spacing=(3.0, 4.2)
     sc.render.engine = 'CYCLES'
     sc.cycles.device = 'CPU'
     sc.cycles.samples = samples
+    sc.render.threads_mode = 'FIXED'
+    sc.render.threads = 2
     sc.cycles.use_denoising = True
     sc.render.resolution_percentage = 100
     try:
@@ -329,9 +374,11 @@ def main():
                 for q, loc, t in fr:
                     cells.append((chars[w][0], chars[w][1], q, loc))
                     labels.append(f'{clip} {t:.2f}s')
-            for yaw, tag in ((-10, ''), (-80, '_side')):
-                render(cells, os.path.join(BUILD, f'preview_people_{clip}{tag}.png'), S(2400, 1150), a.samples,
-                       labels=labels, cols=nfr, spacing=(1.6, 3.2), yaw=yaw, pitch=6)
+            carry = 3 if 'carry' in clip else 0
+            for yaw, tag in ((-10, ''), (-80, '_side')) if not carry else ((-35, ''), (-80, '_side')):
+                render(cells, os.path.join(BUILD, f'preview_people_{clip}{tag}.png'), S(2400, 1150 if not carry else 1500),
+                       a.samples, labels=labels, cols=nfr, spacing=(1.6 if not carry else 2.0, 3.2 if not carry else 4.4),
+                       yaw=yaw, pitch=6 if not carry else 12, boxes=carry)
         # reset pose
         for n in names:
             pose_rig(chars[n][0], {b: R.Quaternion() for b in R.NAMES}, Vector())

@@ -46,9 +46,9 @@ export const TOWN = {
   player: { speed: 7, accelTime: 0.12, radius: 0.4, height: 1.75 },
   /**
    * Pads: dwell before draining, full-price fill time T(c) = clamp(a + b·log10(c), min, max) s, coins/s flying from
-   * the player into the pad, trigger = pad rect + margin. Sizes: big 3.2 × 2.0, mini 2.4 × 1.5 (ECONOMY.md §4).
+   * the player into the pad, trigger = pad rect + margin. Sizes: big 4.2 × 3.0, mini 3.0 × 2.3 (plaza TA layout).
    */
-  pad: { dwell: 0.4, fillA: 0.5, fillB: 0.25, fillMin: 1.0, fillMax: 2.0, coinsPerSec: 14, margin: 0.3, big: [3.2, 2.0] as const, mini: [2.4, 1.5] as const },
+  pad: { dwell: 0.4, fillA: 0.5, fillB: 0.25, fillMin: 1.0, fillMax: 2.0, coinsPerSec: 14, margin: 0.3, big: [4.2, 3.0] as const, mini: [3.0, 2.3] as const },
   /** Coin sound: at most this many per second (pitch rises along the payment). */
   coinSfxPerSec: 9,
   /** Build moment: scaffold pop, then the stage rises with a squash / bounce. */

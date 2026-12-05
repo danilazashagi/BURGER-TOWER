@@ -25,8 +25,8 @@ export interface TownUIOpts {
   maxLevel: () => number;
   nextLevel: () => number;
   playStop: () => { x: number; z: number };
-  /** Gate / lock-board point of a closed zone (null = none). */
-  zoneBoard: (id: ZoneId) => { x: number; z: number } | null;
+  /** Gate of a closed zone, y = the lock tag height (null = none). */
+  zoneBoard: (id: ZoneId) => { x: number; y: number; z: number } | null;
   /** Visual top of a business (y) for the MAX tag. */
   plotHeight: (id: BusinessId) => number;
   touch: boolean;
@@ -200,7 +200,7 @@ export class TownUI {
         this.tagsBox.append(t.el);
         this.lockTags.set(z.id, t);
       }
-      o.project(s.x, 2.6, s.z, this.anchor);
+      o.project(s.x, s.y, s.z, this.anchor);
       const vis = this.anchor.on && this.anchor.x > -100 && this.anchor.x < W + 100 && this.anchor.y > topMin - 40 && this.anchor.y < H;
       t.el.classList.toggle('gone', !vis);
       if (vis) t.el.style.transform = `translate(${Math.round(this.anchor.x)}px, ${Math.round(Math.max(topMin, this.anchor.y))}px) translate(-50%, -100%)`;

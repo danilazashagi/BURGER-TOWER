@@ -401,7 +401,7 @@ export class Businesses {
       for (const s of stages) s.visible = false;
       // ghost of stage 1: its merged meshes with the ghost material
       const ghost = new THREE.Group();
-      stages[0].updateMatrixWorld(true);
+      v.root.updateMatrixWorld(true);
       const inv = new THREE.Matrix4().copy(v.root.matrixWorld).invert();
       stages[0].traverse((o) => {
         const m = o as THREE.Mesh;
@@ -585,7 +585,7 @@ export class Crowd {
       const hop = p.hop > 0 ? Math.sin(Math.min(1, p.hop) * Math.PI) * 0.35 : 0;
       const bob = Math.abs(Math.sin(t * 2.2 + p.phase)) * 0.03;
       tmpQ.setFromAxisAngle(UP, p.yaw + Math.sin(t * 0.7 + p.phase) * 0.12);
-      tmpM.compose(tmpP.set(p.x, bob + hop, p.z), tmpQ, tmpS);
+      tmpM.compose(tmpP.set(p.x, TOWN.lotY + bob + hop, p.z), tmpQ, tmpS); // queue spots stand on the lot plates
       const im = this.meshes[p.tpl];
       if (im.count < this.cap) im.setMatrixAt(im.count++, tmpM);
     }

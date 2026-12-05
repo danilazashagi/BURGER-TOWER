@@ -75,7 +75,7 @@ void main() {
 }`;
 
 export interface PadSlot {
-  x: number; z: number; w: number; d: number;
+  x: number; z: number; w: number; d: number; big?: boolean;
 }
 
 const tmpM = new THREE.Matrix4();
@@ -83,6 +83,8 @@ const tmpQ = new THREE.Quaternion();
 const tmpS = new THREE.Vector3();
 const tmpP = new THREE.Vector3();
 const tmpE = new THREE.Euler();
+const tmpBox = new THREE.Box3();
+const tmpSz = { w: 0, d: 0 };
 const FLAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
 export class PadDecals {
@@ -117,12 +119,23 @@ export class PadDecals {
   }
 
   private y: number;
+  /** Overlay mode: the GLB pads' fill track [w, d, ringWidth, depth] (big, mini) and the frame base y. */
+  private track: [number[] | null, number[] | null] = [null, null];
+  private frameY = 0;
+
+  private isBig(s: PadSlot): boolean { return s.big ?? s.w >= 3.6; }
+
+  /** Decal size: the pad + margin, or (overlay) so that the shader's frame band runs along the GLB fill track. */
+  private sizeOf(s: PadSlot, out: { w: number; d: number }): void {
+    const t = this.frames.length ? this.track[this.isBig(s) ? 0 : 1] : null;
+    if (t) { out.w = t[0] + 0.62; out.d = t[1] + 0.62; } else { out.w = s.w + 0.3; out.d = s.d + 0.3; }
+  }
 
   relayout(slots: PadSlot[]): void {
     this.slots = slots;
     for (let i = 0; i < this.n; i++) {
-      const s = slots[i];
-      this.size.setXY(i, s.w + 0.3, s.d + 0.3);
+      this.sizeOf(slots[i], tmpSz);
+      this.size.setXY(i, tmpSz.w, tmpSz.d);
       this.place(i);
     }
     this.size.needsUpdate = true;
@@ -133,17 +146,29 @@ export class PadDecals {
   private place(i: number): void {
     const s = this.slots[i];
     const k = 1 - this.squash[i] * 0.07;
-    tmpM.compose(tmpP.set(s.x, this.y, s.z), FLAT, tmpS.set((s.w + 0.3) * k, (s.d + 0.3) * k, 1));
+    this.sizeOf(s, tmpSz);
+    tmpM.compose(tmpP.set(s.x, this.y, s.z), FLAT, tmpS.set(tmpSz.w * k, tmpSz.d * k, 1));
     this.mesh.setMatrixAt(i, tmpM);
   }
 
   /** Instances plaza.glb pad frames (big / mini templates by pad size) under the decal; the decal turns overlay. */
-  useFrames(big: THREE.Object3D | null, mini: THREE.Object3D | null, parent: THREE.Object3D): void {
+  useFrames(big: THREE.Object3D | null, mini: THREE.Object3D | null, parent: THREE.Object3D, padY = 0.03): void {
     for (const f of this.frames) f.removeFromParent();
     this.frames = [];
+    this.frameY = padY;
+    let top = 0, depth = 0.1;
     const make = (tpl: THREE.Object3D | null, isBig: boolean) => {
       if (!tpl) return;
       tpl.updateMatrixWorld(true);
+      const tr = (tpl.userData as { track?: unknown }).track;
+      if (Array.isArray(tr) && tr.length >= 4 && tr.every((v) => Number.isFinite(Number(v)))) { this.track[isBig ? 0 : 1] = tr.map(Number); depth = Number(tr[3]); }
+      // the fill runs on the glowing track strip (glow primitive), just above it
+      tpl.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || Array.isArray(m.material) || !/glow/.test(m.material.name)) return;
+        tmpBox.setFromObject(m);
+        top = Math.max(top, tmpBox.max.y);
+      });
       tpl.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh || Array.isArray(m.material)) return;
@@ -158,6 +183,8 @@ export class PadDecals {
     make(big, true);
     make(mini, false);
     this.mat.uniforms.uOverlay.value = this.frames.length ? 1 : 0;
+    // the fill glows over the track strip
+    if (this.frames.length) { this.y = padY + (top > 0 ? top + 0.006 : 0.1 - depth + 0.02); this.relayout(this.slots); }
   }
 
   private placeFrames(im: THREE.InstancedMesh): void {
@@ -165,8 +192,8 @@ export class PadDecals {
     let c = 0;
     for (let i = 0; i < this.n; i++) {
       const s = this.slots[i];
-      if ((s.w >= 3) !== big) continue;
-      tmpM.makeTranslation(s.x, 0, s.z).multiply(local);
+      if (this.isBig(s) !== big) continue;
+      tmpM.makeTranslation(s.x, this.frameY, s.z).multiply(local);
       im.setMatrixAt(c++, tmpM);
     }
     im.count = c;

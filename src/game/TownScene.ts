@@ -263,18 +263,27 @@ export class TownScene {
       cb[0] = Math.min(cb[0], c[0]); cb[1] = Math.min(cb[1], c[1]); cb[2] = Math.max(cb[2], c[2]); cb[3] = Math.max(cb[3], c[3]);
     }
     if (Number.isFinite(cb[0])) this.camBounds = cb;
-    // sunk gate walls between two open zones become floor
-    for (const zl of PLAZA_LAYOUT.zones) {
-      if (!this.zoneOpen(zl.id)) continue;
-      for (const gt of zl.gates) {
-        if (!this.zoneOpen(gt.from)) continue;
-        const r = gt.run, t = TOWN.wall.t / 2 + 0.3;
-        if (r.z0 === r.z1) g.open(Math.min(r.x0, r.x1) + 0.8, r.z0 - t, Math.max(r.x0, r.x1) - 0.8, r.z0 + t);
-        else g.open(r.x0 - t, Math.min(r.z0, r.z1) + 0.8, r.x0 + t, Math.max(r.z0, r.z1) - 0.8);
+    // bridges / pier (usable once the zone they lead from is open; their mouths through the walls too)
+    const m = this.map;
+    for (const e of m.extras) {
+      const from = e.name === 'pier' ? 1 : (m.gateInfo.get(e.zone)?.from ?? e.zone);
+      if (!this.zoneOpen(from)) continue;
+      const r = e.rect, x = e.axis === 'x' ? 1.4 : 0, z = e.axis === 'z' ? 1.4 : 0;
+      g.open(r[0] - x, r[1] - z, r[2] + x, r[3] + z);
+    }
+    // an open zone's gate: the opening through its wall
+    for (const z of ZONES) {
+      const gi = m.gateInfo.get(z.id);
+      if (!gi || !this.zoneOpen(z.id)) continue;
+      const t = TOWN.wall.t / 2 + 0.4;
+      for (const c of m.gateColliders.get(z.id) ?? []) {
+        if (gi.axis === 'x') g.open(c[0], gi.z - t, c[2], gi.z + t);
+        else g.open(gi.x - t, c[1], gi.x + t, c[3]);
       }
     }
     for (const l of this.map.lots.values()) g.block(l.x - l.w / 2 + 0.35, l.z - l.d / 2 + 0.35, l.x + l.w / 2 - 0.35, l.z + l.d / 2 - 0.35);
     for (const c of this.map.colliders) g.block(c[0], c[1], c[2], c[3]);
+    for (const z of ZONES) if (!this.zoneOpen(z.id)) for (const c of m.gateColliders.get(z.id) ?? []) g.block(c[0], c[1], c[2], c[3]);
     g.compose([]);
   }
 
@@ -409,7 +418,7 @@ export class TownScene {
   private startMoment(ids: ZoneId[]): void {
     const id = ids[ids.length - 1];
     const b = this.map.boards.get(id)!;
-    const r = PLAZA_LAYOUT.zones[id - 1].rect;
+    const r = this.map.zoneBounds.get(id)!;
     // look a little into the new zone from its gate
     const cx = (r[0] + r[2]) / 2, cz = (r[1] + r[3]) / 2;
     const to = new THREE.Vector3(b.x + (cx - b.x) * 0.35, 0, b.z + (cz - b.z) * 0.35 + 3);
@@ -648,14 +657,24 @@ export class TownScene {
 
   /** Zone the player stands in. */
   currentZone(): ZoneId {
-    for (const zl of PLAZA_LAYOUT.zones) { const r = zl.rect; if (this.pos.x >= r[0] && this.pos.x <= r[2] && this.pos.z >= r[1] && this.pos.z <= r[3]) return zl.id; }
-    return 1;
+    let best: ZoneId = 1, bd = Infinity;
+    for (const [id, r] of this.map.zoneBounds) {
+      const dx = Math.max(r[0] - this.pos.x, 0, this.pos.x - r[2]), dz = Math.max(r[1] - this.pos.z, 0, this.pos.z - r[3]);
+      const d = dx + dz;
+      if (d < bd) { bd = d; best = id; }
+    }
+    return best;
   }
 
   playStopPos(out: THREE.Vector3): THREE.Vector3 { return out.set(this.map.playStop.x, 0, this.map.playStop.z); }
 
   /** Lock-board point of a zone (tag anchor). */
-  zoneBoard(id: ZoneId, out: THREE.Vector3): boolean { const b = this.map.boards.get(id); if (!b) return false; out.set(b.x, 0, b.z); return true; }
+  zoneBoard(id: ZoneId, out: THREE.Vector3): boolean {
+    const b = this.map.gateInfo.get(id);
+    if (!b) return false;
+    out.set(b.x, b.tagY, b.z);
+    return true;
+  }
 
   /** Height of a business's visible top (labels). */
   plotHeight(id: BusinessId): number { return this.biz.views.find((v) => v.id === id)!.height; }

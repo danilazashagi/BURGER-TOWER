@@ -1,15 +1,16 @@
-// Burger Plaza layout (game copy; the game never reads the art scratchpad). Same language as the approved concept
-// renders: 50 m wide zones on one island, low walls, a 7 m spine walkway and 6.5–8 m cross walkways, 12 × 12 m
-// big lots and 5 × 5 m mini lots on light rounded plates, the buy pad on the walkway in front (south, camera side)
-// of each lot. Zones sit in a 3 × 2 grid around zone 1 so no lot is more than ≈ 75 m from the spawn:
+// Burger Plaza layout (game copy of the plaza TA's LAYOUT.json, generated from art/blender/bt/plaza_layout.py;
+// the game never reads the art scratchpad). Six walled zones on calm water joined by bridges, the arrival pier and
+// the Play stop south of zone 1. 1 u = 1 m, +z = south = camera side, the camera looks north:
 //
-//        x: −75 … −25      −25 … 25       25 … 75
-//   z −64…−25:  zone 5      zone 2         zone 6
-//   z −25… 17:  zone 3      zone 1 (spawn) zone 4
+//                 zone 6 Grand Pier (0, −146)
+//                 zone 5 Skyline    (0, −96)
+//   zone 4 (−58, −46)  zone 2 Diner Blvd (0, −46)  zone 3 (58, −46)
+//                 zone 1 Burger Street (0, −4)
+//                 pier + Play stop (z 17 … 25.6)
 //
-// A wall between two zones belongs to the higher zone (its gate segments sink when it opens), so the plaza becomes
-// one open square as zones open. plaza.glb empties (`lot_<id>`, `pad_<id>`, `queue_<id>_<k>`, `zone<n>_bounds`,
-// `zone<n>_camera`, `spawn`, `play_stop`) override these values at runtime.
+// Each zone after the first opens through one gate in its wall toward `from` (zone 2: the whole shared wall with
+// zone 1). plaza.glb empties (`lot_<id>`, `pad_<id>`, `queue_<id>_<k>`, `zone<n>_bounds` / `_camera` / `_gate`,
+// `bridge_<n>`, `pier`, `spawn`, `play_stop`) and root extras (colliders, gateColliders, walkExtra) override these.
 
 import { BUSINESSES, type BusinessId, type BusinessKind } from './economy';
 import { TOWN, type ZoneId } from './town';
@@ -20,126 +21,179 @@ export interface LotSpec { id: BusinessId; zone: ZoneId; kind: BusinessKind; x: 
 export interface PadSpec { x: number; z: number; w: number; d: number }
 export interface WallRun { zone: ZoneId; x0: number; z0: number; x1: number; z1: number }
 export interface DecorSpec { zone: ZoneId; kind: 'planter' | 'garden'; x: number; z: number; r: number }
+/** Gate of a zone: centre on the wall line, `axis` = the direction the wall runs, `half` = half the opening. */
+export interface GateSpec { x: number; z: number; axis: 'x' | 'z'; half: number; from: ZoneId; run: WallRun; board: { x: number; z: number }; tagY: number }
+/** Walkable rect over the water (bridge / pier); usable once `zone`'s source zone is open (pier: zone 1). */
+export interface WalkExtra { name: string; zone: ZoneId; rect: Rect; axis: 'x' | 'z' }
 
 export interface ZoneLayout {
   id: ZoneId;
+  /** Outer rect (bounds + the wall). */
   rect: Rect;
   /** Walkable rect (inside the wall faces). */
   bounds: Rect;
   /** Camera focus clamp. */
   camera: Rect;
-  /** Walkways [rects] (placeholder paving). */
-  walks: Rect[];
-  /** Zones this one shares a wall with that open before it (the gate edges sink when this one opens). */
-  gates: Array<{ from: ZoneId; run: WallRun }>;
-  /** Lock board point (gate centre toward the earlier zone). */
-  board: { x: number; z: number };
+  gate: GateSpec | null;
 }
 
-const W = 50;
+const ZONE_DATA: ReadonlyArray<{ id: ZoneId; from: ZoneId | 0; bounds: Rect; camera: Rect }> = [
+  { id: 1, from: 0, bounds: [-24.35, -24.35, 24.35, 16.35], camera: [-16.35, -22.35, 16.35, 22.35] },
+  { id: 2, from: 1, bounds: [-24.35, -66.35, 24.35, -25.65], camera: [-16.35, -64.35, 16.35, -23.65] },
+  { id: 3, from: 2, bounds: [33.65, -66.35, 82.35, -25.65], camera: [41.65, -64.35, 74.35, -23.65] },
+  { id: 4, from: 2, bounds: [-82.35, -66.35, -33.65, -25.65], camera: [-74.35, -64.35, -41.65, -23.65] },
+  { id: 5, from: 2, bounds: [-24.35, -116.35, 24.35, -75.65], camera: [-16.35, -114.35, 16.35, -73.65] },
+  { id: 6, from: 5, bounds: [-24.35, -166.35, 24.35, -125.65], camera: [-16.35, -164.35, 16.35, -123.65] },
+];
+const GATES: Partial<Record<ZoneId, { x: number; z: number; axis: 'x' | 'z'; half: number }>> = {
+  2: { x: 0, z: -25, axis: 'x', half: 4.15 },
+  3: { x: 33, z: -49.25, axis: 'z', half: 3.9 },
+  4: { x: -33, z: -49.25, axis: 'z', half: 3.9 },
+  5: { x: 0, z: -75, axis: 'x', half: 4.15 },
+  6: { x: 0, z: -125, axis: 'x', half: 4.15 },
+};
+const EXTRAS: ReadonlyArray<{ name: string; zone: ZoneId; rect: Rect }> = [
+  { name: 'bridge_3', zone: 3, rect: [25, -52.5, 33, -46] },
+  { name: 'bridge_4', zone: 4, rect: [-33, -52.5, -25, -46] },
+  { name: 'bridge_5', zone: 5, rect: [-3.25, -75, 3.25, -67] },
+  { name: 'bridge_6', zone: 6, rect: [-3.25, -125, 3.25, -117] },
+  { name: 'pier', zone: 1, rect: [-4.5, 17, 4.5, 25.6] },
+];
+/** lot [x, z, w, d] (root at lot top y 0.16, facing +z), pad [x, z, w, d], queue points (customers face north). */
+const LOTS: Record<BusinessId, { lot: [number, number, number, number]; pad: [number, number, number, number]; queue: Array<[number, number]> }> = {
+  stand: { lot: [-11, 2.5, 12, 12], pad: [-11, 10.8, 4.2, 3], queue: [[-11, 3.4], [-10.65, 4.3], [-11.25, 5.2]] },
+  truck: { lot: [11, 2.5, 12, 12], pad: [11, 10.8, 4.2, 3], queue: [[11, 3.4], [11.35, 4.3], [10.75, 5.2]] },
+  burgerJoint: { lot: [-11, -17, 12, 12], pad: [-11, -8.7, 4.2, 3], queue: [[-11, -16.1], [-10.65, -15.2], [-11.25, -14.3]] },
+  soda: { lot: [-21, 6, 5, 5], pad: [-21, 10.35, 3, 2.3], queue: [[-21.75, 7], [-21.95, 7.75], [-21.65, 8.45]] },
+  hotdog: { lot: [21, 6, 5, 5], pad: [21, 10.35, 3, 2.3], queue: [[20.25, 7], [20.05, 7.75], [20.35, 8.45]] },
+  popcorn: { lot: [-21, -13.5, 5, 5], pad: [-21, -9.15, 3, 2.3], queue: [[-21.75, -12.5], [-21.95, -11.75], [-21.65, -11.05]] },
+  icecream: { lot: [21, -13.5, 5, 5], pad: [21, -9.15, 3, 2.3], queue: [[20.25, -12.5], [20.05, -11.75], [20.35, -11.05]] },
+  fastFood: { lot: [-11, -39.5, 12, 12], pad: [-11, -31.2, 4.2, 3], queue: [[-11, -38.6], [-10.65, -37.7], [-11.25, -36.8]] },
+  cafe: { lot: [11, -39.5, 12, 12], pad: [11, -31.2, 4.2, 3], queue: [[11, -38.6], [11.35, -37.7], [10.75, -36.8]] },
+  driveThru: { lot: [-11, -59, 12, 12], pad: [-11, -50.7, 4.2, 3], queue: [[-11, -58.1], [-10.65, -57.2], [-11.25, -56.3]] },
+  coffee: { lot: [-21, -36, 5, 5], pad: [-21, -31.65, 3, 2.3], queue: [[-21.75, -35], [-21.95, -34.25], [-21.65, -33.55]] },
+  shake: { lot: [21, -36, 5, 5], pad: [21, -31.65, 3, 2.3], queue: [[20.25, -35], [20.05, -34.25], [20.35, -33.55]] },
+  donut: { lot: [-21, -55.5, 5, 5], pad: [-21, -51.15, 3, 2.3], queue: [[-21.75, -54.5], [-21.95, -53.75], [-21.65, -53.05]] },
+  cotton: { lot: [21, -55.5, 5, 5], pad: [21, -51.15, 3, 2.3], queue: [[20.25, -54.5], [20.05, -53.75], [20.35, -53.05]] },
+  premiumHouse: { lot: [47, -59, 12, 12], pad: [47, -50.7, 4.2, 3], queue: [[47, -58.1], [47.35, -57.2], [46.75, -56.3]] },
+  pizza: { lot: [47, -39.5, 12, 12], pad: [47, -31.2, 4.2, 3], queue: [[47, -38.6], [47.35, -37.7], [46.75, -36.8]] },
+  bakery: { lot: [69, -59, 12, 12], pad: [69, -50.7, 4.2, 3], queue: [[69, -58.1], [69.35, -57.2], [68.75, -56.3]] },
+  juice: { lot: [37, -55.5, 5, 5], pad: [37, -51.15, 3, 2.3], queue: [[36.25, -54.5], [36.05, -53.75], [36.35, -53.05]] },
+  gelato: { lot: [37, -36, 5, 5], pad: [37, -31.65, 3, 2.3], queue: [[36.25, -35], [36.05, -34.25], [36.35, -33.55]] },
+  pretzel: { lot: [79, -55.5, 5, 5], pad: [79, -51.15, 3, 2.3], queue: [[78.25, -54.5], [78.05, -53.75], [78.35, -53.05]] },
+  factory: { lot: [-47, -59, 12, 12], pad: [-47, -50.7, 4.2, 3], queue: [[-47, -58.1], [-46.65, -57.2], [-47.25, -56.3]] },
+  noodle: { lot: [-47, -39.5, 12, 12], pad: [-47, -31.2, 4.2, 3], queue: [[-47, -38.6], [-46.65, -37.7], [-47.25, -36.8]] },
+  taco: { lot: [-69, -59, 12, 12], pad: [-69, -50.7, 4.2, 3], queue: [[-69, -58.1], [-68.65, -57.2], [-69.25, -56.3]] },
+  fries: { lot: [-37, -55.5, 5, 5], pad: [-37, -51.15, 3, 2.3], queue: [[-37.75, -54.5], [-37.95, -53.75], [-37.65, -53.05]] },
+  smoothie: { lot: [-37, -36, 5, 5], pad: [-37, -31.65, 3, 2.3], queue: [[-37.75, -35], [-37.95, -34.25], [-37.65, -33.55]] },
+  churro: { lot: [-79, -55.5, 5, 5], pad: [-79, -51.15, 3, 2.3], queue: [[-79.75, -54.5], [-79.95, -53.75], [-79.65, -53.05]] },
+  franchise: { lot: [-11, -109, 12, 12], pad: [-11, -100.7, 4.2, 3], queue: [[-11, -108.1], [-10.65, -107.2], [-11.25, -106.3]] },
+  skyLounge: { lot: [11, -109, 12, 12], pad: [11, -100.7, 4.2, 3], queue: [[11, -108.1], [11.35, -107.2], [10.75, -106.3]] },
+  bubbletea: { lot: [-21, -86, 5, 5], pad: [-21, -81.65, 3, 2.3], queue: [[-21.75, -85], [-21.95, -84.25], [-21.65, -83.55]] },
+  roboVend: { lot: [21, -86, 5, 5], pad: [21, -81.65, 3, 2.3], queue: [[20.25, -85], [20.05, -84.25], [20.35, -83.55]] },
+  froyo: { lot: [-21, -105.5, 5, 5], pad: [-21, -101.15, 3, 2.3], queue: [[-21.75, -104.5], [-21.95, -103.75], [-21.65, -103.05]] },
+  burgerPier: { lot: [-11, -159, 12, 12], pad: [-11, -150.7, 4.2, 3], queue: [[-11, -158.1], [-10.65, -157.2], [-11.25, -156.3]] },
+  goldTower: { lot: [11, -159, 12, 12], pad: [11, -150.7, 4.2, 3], queue: [[11, -158.1], [11.35, -157.2], [10.75, -156.3]] },
+  waffle: { lot: [-21, -136, 5, 5], pad: [-21, -131.65, 3, 2.3], queue: [[-21.75, -135], [-21.95, -134.25], [-21.65, -133.55]] },
+  candyApple: { lot: [21, -136, 5, 5], pad: [21, -131.65, 3, 2.3], queue: [[20.25, -135], [20.05, -134.25], [20.35, -133.55]] },
+  lemonade: { lot: [-21, -155.5, 5, 5], pad: [-21, -151.15, 3, 2.3], queue: [[-21.75, -154.5], [-21.95, -153.75], [-21.65, -153.05]] },
+};
+/** Unused slots: [zone, kind, x, z] (gardens). */
+const GARDENS: ReadonlyArray<[ZoneId, 'big' | 'mini', number, number]> = [
+  [1, 'big', 11, -17],
+  [2, 'big', 11, -59],
+  [3, 'big', 69, -39.5],
+  [3, 'mini', 79, -36],
+  [4, 'big', -69, -39.5],
+  [4, 'mini', -79, -36],
+  [5, 'big', -11, -89.5],
+  [5, 'big', 11, -89.5],
+  [5, 'mini', 21, -105.5],
+  [6, 'big', -11, -139.5],
+  [6, 'big', 11, -139.5],
+  [6, 'mini', 21, -155.5],
+];
+
 const HALF_T = TOWN.wall.t / 2;
-/** Zone grid: column centre x, row band (0 = south). */
-const GRID: Record<ZoneId, { cx: number; row: 0 | 1 }> = {
-  1: { cx: 0, row: 0 }, 2: { cx: 0, row: 1 }, 3: { cx: -50, row: 0 }, 4: { cx: 50, row: 0 }, 5: { cx: -50, row: 1 }, 6: { cx: 50, row: 1 },
-};
-/** Row bands: south / north edge, lot row centres (c1 south, c2 north), walkways W1 (south) and W2. */
-const BANDS = [
-  { zS: 17, zN: -25, c1: 2.5, c2: -17, w1: [9, 17], w2: [-10.5, -4] },
-  { zS: -25, zN: -64, c1: -38, c2: -57.5, w1: [-31.5, -25], w2: [-51, -44.5] },
-] as const;
-
-type Slot = 'B1' | 'B2' | 'B3' | 'B4' | 'M1' | 'M2' | 'M3' | 'M4';
-/** Business → lot slot. B = big (cx ∓ 11, c1 / c2), M = mini (cx ∓ 21.5, the south half of the row). Earliest unlocks sit nearest the gate. */
-const SLOTS: Record<BusinessId, Slot> = {
-  stand: 'B1', truck: 'B2', burgerJoint: 'B3', soda: 'M1', hotdog: 'M2', popcorn: 'M3', icecream: 'M4',
-  fastFood: 'B1', cafe: 'B2', driveThru: 'B3', coffee: 'M1', shake: 'M2', donut: 'M3', cotton: 'M4',
-  premiumHouse: 'B2', pizza: 'B4', bakery: 'B1', juice: 'M2', gelato: 'M4', pretzel: 'M1',
-  factory: 'B1', noodle: 'B3', taco: 'B2', fries: 'M1', smoothie: 'M3', churro: 'M2',
-  franchise: 'B2', skyLounge: 'B1', bubbletea: 'M2', roboVend: 'M4', froyo: 'M1',
-  burgerPier: 'B1', goldTower: 'B3', waffle: 'M1', candyApple: 'M3', lemonade: 'M2',
-};
-
-function slotPos(zone: ZoneId, slot: Slot): { x: number; z: number; kind: BusinessKind } {
-  const g = GRID[zone], b = BANDS[g.row];
-  const left = slot.endsWith('1') || slot.endsWith('3');
-  const south = slot.endsWith('1') || slot.endsWith('2');
-  const c = south ? b.c1 : b.c2;
-  if (slot[0] === 'B') return { x: g.cx + (left ? -11 : 11), z: c, kind: 'big' };
-  return { x: g.cx + (left ? -21.5 : 21.5), z: c + 3.5, kind: 'mini' };
-}
 
 function buildLayout() {
   const zones: ZoneLayout[] = [];
-  const rectOf = (id: ZoneId): Rect => { const g = GRID[id], b = BANDS[g.row]; return [g.cx - W / 2, b.zN, g.cx + W / 2, b.zS]; };
-  const ids: ZoneId[] = [1, 2, 3, 4, 5, 6];
   const walls: WallRun[] = [];
-  for (const id of ids) {
-    const r = rectOf(id), g = GRID[id], b = BANDS[g.row];
-    const gates: ZoneLayout['gates'] = [];
-    // edges: N, S, W, E — shared with a lower zone = this zone's gate; shared with a higher zone = that zone's gate;
-    // no neighbour = this zone's static outer wall
-    const edges: Array<{ run: WallRun; other: ZoneId | null }> = [];
-    const find = (x: number, z: number): ZoneId | null => ids.find((o) => { const q = rectOf(o); return x > q[0] && x < q[2] && z > q[1] && z < q[3]; }) ?? null;
-    const cx = (r[0] + r[2]) / 2, cz = (r[1] + r[3]) / 2;
-    edges.push({ run: { zone: id, x0: r[0], z0: r[1], x1: r[2], z1: r[1] }, other: find(cx, r[1] - 1) });
-    edges.push({ run: { zone: id, x0: r[0], z0: r[3], x1: r[2], z1: r[3] }, other: find(cx, r[3] + 1) });
-    edges.push({ run: { zone: id, x0: r[0], z0: r[1], x1: r[0], z1: r[3] }, other: find(r[0] - 1, cz) });
-    edges.push({ run: { zone: id, x0: r[2], z0: r[1], x1: r[2], z1: r[3] }, other: find(r[2] + 1, cz) });
-    for (const e of edges) {
-      if (e.other === null) walls.push(e.run);
-      else if (e.other < id) gates.push({ from: e.other, run: e.run });
+  const extras: WalkExtra[] = EXTRAS.map((e) => ({ ...e, rect: [...e.rect] as Rect, axis: e.name === 'pier' ? 'z' : e.rect[2] - e.rect[0] > e.rect[3] - e.rect[1] ? 'x' : 'z' }));
+  for (const zd of ZONE_DATA) {
+    const b = zd.bounds;
+    const rect: Rect = [b[0] - HALF_T * 2, b[1] - HALF_T * 2, b[2] + HALF_T * 2, b[3] + HALF_T * 2];
+    const g = GATES[zd.id];
+    let gate: GateSpec | null = null;
+    if (g && zd.from) {
+      // zone 2: the whole shared wall with zone 1 is its gate
+      const whole = zd.id === 2;
+      const run: WallRun = g.axis === 'x'
+        ? { zone: zd.id, x0: whole ? rect[0] + 0.05 : g.x - g.half - 0.35, z0: g.z, x1: whole ? rect[2] - 0.05 : g.x + g.half + 0.35, z1: g.z }
+        : { zone: zd.id, x0: g.x, z0: g.z - g.half - 0.35, x1: g.x, z1: g.z + g.half + 0.35 };
+      // board on the side of the zone it opens from
+      const src = ZONE_DATA[zd.from - 1].bounds;
+      const sx = (src[0] + src[2]) / 2, sz = (src[1] + src[3]) / 2;
+      const board = g.axis === 'x' ? { x: g.x, z: g.z + Math.sign(sz - g.z) * 0.55 } : { x: g.x + Math.sign(sx - g.x) * 0.55, z: g.z };
+      gate = { ...g, from: zd.from, run, board, tagY: g.axis === 'x' ? 3.8 : 3.4 };
     }
-    gates.sort((a, c) => a.from - c.from);
-    const primary = gates.length ? gates[gates.length - 1] : null; // the gate toward the zone that opened last before it
-    const pr = primary?.run;
-    const board = pr ? { x: (pr.x0 + pr.x1) / 2, z: (pr.z0 + pr.z1) / 2 } : { x: cx, z: cz };
-    const bounds: Rect = [r[0] + HALF_T + 0.1, r[1] + HALF_T + 0.1, r[2] - HALF_T - 0.1, r[3] - HALF_T - 0.1];
-    const walks: Rect[] = [
-      [g.cx - 3.5, r[1] + HALF_T, g.cx + 3.5, r[3] - HALF_T],
-      [r[0] + HALF_T, b.w1[0], r[2] - HALF_T, b.w1[1] - (g.row === 1 ? 0 : HALF_T)],
-      [r[0] + HALF_T, b.w2[0], r[2] - HALF_T, b.w2[1]],
+    zones.push({ id: zd.id, rect, bounds: [...b] as Rect, camera: [...zd.camera] as Rect, gate });
+  }
+  // static walls: each zone's perimeter on the wall centre line, minus its gate, the bridge / pier mouths and the
+  // north wall of zone 1 (zone 2's gate)
+  const holes = (zone: ZoneId, run: WallRun): Array<[number, number]> => {
+    const along = run.z0 === run.z1 ? 'x' : 'z';
+    const line = along === 'x' ? run.z0 : run.x0;
+    const out: Array<[number, number]> = [];
+    for (const e of extras) {
+      const r = e.rect;
+      if (along === 'x' && e.axis === 'z' && (Math.abs(r[1] - line) < 1.4 || Math.abs(r[3] - line) < 1.4)) out.push([r[0] - 0.35, r[2] + 0.35]);
+      if (along === 'z' && e.axis === 'x' && (Math.abs(r[0] - line) < 1.4 || Math.abs(r[2] - line) < 1.4)) out.push([r[1] - 0.35, r[3] + 0.35]);
+    }
+    const g = zones[zone - 1].gate;
+    if (g && g.axis === along && Math.abs((along === 'x' ? g.z : g.x) - line) < 0.5) out.push(along === 'x' ? [g.run.x0, g.run.x1] : [g.run.z0, g.run.z1]);
+    return out.sort((a, b) => a[0] - b[0]);
+  };
+  for (const z of zones) {
+    const r = z.rect, c = HALF_T;
+    const edges: WallRun[] = [
+      { zone: z.id, x0: r[0] + c, z0: r[1] + c, x1: r[2] - c, z1: r[1] + c },
+      { zone: z.id, x0: r[0] + c, z0: r[3] - c, x1: r[2] - c, z1: r[3] - c },
+      { zone: z.id, x0: r[0] + c, z0: r[1] + c, x1: r[0] + c, z1: r[3] - c },
+      { zone: z.id, x0: r[2] - c, z0: r[1] + c, x1: r[2] - c, z1: r[3] - c },
     ];
-    zones.push({ id, rect: r, bounds, camera: [r[0] + 6, r[1] + 4, r[2] - 6, r[3] - 1], walks, gates, board });
+    if (z.id === 1) edges.shift(); // zone 1's north wall = zone 2's gate
+    for (const e of edges) {
+      const along = e.z0 === e.z1 ? 'x' : 'z';
+      let a = along === 'x' ? e.x0 : e.z0;
+      const end = along === 'x' ? e.x1 : e.z1;
+      for (const [h0, h1] of holes(z.id, e)) {
+        if (h0 > a + 0.3) walls.push(along === 'x' ? { zone: z.id, x0: a, z0: e.z0, x1: h0, z1: e.z0 } : { zone: z.id, x0: e.x0, z0: a, x1: e.x0, z1: h0 });
+        a = Math.max(a, h1);
+      }
+      if (end > a + 0.3) walls.push(along === 'x' ? { zone: z.id, x0: a, z0: e.z0, x1: end, z1: e.z0 } : { zone: z.id, x0: e.x0, z0: a, x1: e.x0, z1: end });
+    }
   }
   const lots = {} as Record<BusinessId, LotSpec>;
   const pads = {} as Record<BusinessId, PadSpec>;
   const queues = {} as Record<BusinessId, Array<[number, number]>>;
-  const used = new Set<string>();
   for (const b of BUSINESSES) {
-    const zone = b.zone as ZoneId;
-    const s = slotPos(zone, SLOTS[b.id]);
-    if (s.kind !== b.kind) throw new Error(`plaza layout: ${b.id} is ${b.kind} but slot ${SLOTS[b.id]} is ${s.kind}`);
-    used.add(`${zone}${SLOTS[b.id]}`);
-    const size = b.kind === 'big' ? 12 : 5;
-    lots[b.id] = { id: b.id, zone, kind: b.kind, x: s.x, z: s.z, w: size, d: size };
-    const south = s.z + size / 2;
-    const [pw, pd] = b.kind === 'big' ? TOWN.pad.big : TOWN.pad.mini;
-    const pz = south + (b.kind === 'big' ? 2.1 : 1.4);
-    pads[b.id] = { x: s.x, z: pz, w: pw, d: pd };
-    // queue on the walkway beside the pad, toward the spine; customers face the building (north)
-    const cx = GRID[zone].cx;
-    const dir = s.x > cx ? -1 : 1;
-    const q: Array<[number, number]> = [];
-    for (let k = 0; k < 3; k++) q.push([s.x + dir * (pw / 2 + 0.9 + k * 0.85), south + 0.8 + k * 0.12]);
-    queues[b.id] = q;
+    const L = LOTS[b.id];
+    lots[b.id] = { id: b.id, zone: b.zone as ZoneId, kind: b.kind, x: L.lot[0], z: L.lot[1], w: L.lot[2], d: L.lot[3] };
+    pads[b.id] = { x: L.pad[0], z: L.pad[1], w: L.pad[2], d: L.pad[3] };
+    queues[b.id] = L.queue.map((q) => [q[0], q[1]] as [number, number]);
   }
-  // decor: planters in the zone corners, a garden on every unused big slot
-  const decor: DecorSpec[] = [];
+  const decor: DecorSpec[] = GARDENS.map(([zone, kind, x, z]) => ({ zone, kind: 'garden', x, z, r: kind === 'big' ? 4.2 : 1.8 }));
   for (const z of zones) {
-    const r = z.rect;
-    for (const [x, zz] of [[r[0] + 2.4, r[1] + 2.4], [r[2] - 2.4, r[1] + 2.4], [r[0] + 2.4, r[3] - 2.4], [r[2] - 2.4, r[3] - 2.4]]) decor.push({ zone: z.id, kind: 'planter', x, z: zz, r: 0.8 });
-    for (const sl of ['B1', 'B2', 'B3', 'B4'] as Slot[]) {
-      if (used.has(`${z.id}${sl}`)) continue;
-      const p = slotPos(z.id, sl);
-      decor.push({ zone: z.id, kind: 'garden', x: p.x, z: p.z, r: 4.2 });
-    }
+    const r = z.bounds;
+    for (const [x, zz] of [[r[0] + 1.8, r[1] + 1.8], [r[2] - 1.8, r[1] + 1.8], [r[0] + 1.8, r[3] - 1.8], [r[2] - 1.8, r[3] - 1.8]]) decor.push({ zone: z.id, kind: 'planter', x, z: zz, r: 0.8 });
   }
   return {
-    zones, walls, lots, pads, queues, decor,
-    spawn: { x: 0, z: 12 },
-    playStop: { x: 0, z: 15.1 },
+    zones, walls, extras, lots, pads, queues, decor,
+    spawn: { x: 0, z: 12.5 },
+    playStop: { x: 0, z: 21.6 },
     /** Whole map [x0, z0, x1, z1] incl. a water margin (collision grid, water plane). */
-    world: [-78, -67, 78, 20] as Rect,
+    world: [-92, -176, 92, 34] as Rect,
   };
 }
 

@@ -7,7 +7,7 @@
 // flip in tile by tile from the gate during the opening moment. No allocations per frame.
 
 import * as THREE from 'three';
-import { PLAZA_LAYOUT, type LotSpec, type PadSpec, type Rect, type WallRun } from '../../config/plazaLayout';
+import { PLAZA_LAYOUT, type LotSpec, type PadSpec, type Rect, type WalkExtra, type WallRun } from '../../config/plazaLayout';
 import { TOWN, ZONES, LOCKED_TINT, type ZoneId } from '../../config/town';
 import type { BusinessId } from '../../config/economy';
 import { canvasTexture, merge, paint } from '../../render/geo';
@@ -190,7 +190,14 @@ export class PlazaMap {
   readonly queues = new Map<BusinessId, Array<[number, number]>>();
   readonly zoneBounds = new Map<ZoneId, Rect>();
   readonly zoneCamera = new Map<ZoneId, Rect>();
+  /** Gate centre of each closed-able zone (tag anchor, opening wave centre). */
   readonly boards = new Map<ZoneId, { x: number; z: number }>();
+  /** Gate details (axis = wall direction, half = half opening, tagY = lock tag height). */
+  readonly gateInfo = new Map<ZoneId, { x: number; z: number; axis: 'x' | 'z'; half: number; tagY: number; from: ZoneId }>();
+  /** Gate wall AABBs: blocked while the zone is closed (plaza.glb `gateColliders`). */
+  readonly gateColliders = new Map<ZoneId, Rect[]>();
+  /** Walkable rects over the water (bridges, pier). */
+  extras: WalkExtra[] = [];
   spawn = { ...PLAZA_LAYOUT.spawn };
   playStop = { ...PLAZA_LAYOUT.playStop };
   /** Static collision rects (decor, boards, GLB colliders); lots are added by the scene. */
@@ -250,8 +257,8 @@ export class PlazaMap {
     this.buildProcedural();
     // gate blocks (instanced)
     for (const zl of PLAZA_LAYOUT.zones) {
-      for (const g of zl.gates) {
-        const blocks = wallBlocks(g.run, 0.65, 0.65);
+      for (const g of zl.gate ? [zl.gate] : []) {
+        const blocks = wallBlocks(g.run, 0.05, 0.05);
         const b = this.boards.get(zl.id)!;
         let i = 0;
         for (const [x, z, len, yaw] of blocks) {
@@ -300,8 +307,14 @@ export class PlazaMap {
     for (const z of L.zones) {
       this.zoneBounds.set(z.id, [...z.bounds] as Rect);
       this.zoneCamera.set(z.id, [...z.camera] as Rect);
-      this.boards.set(z.id, { ...z.board });
+      const g = z.gate;
+      if (!g) continue;
+      this.boards.set(z.id, { x: g.x, z: g.z });
+      this.gateInfo.set(z.id, { x: g.x, z: g.z, axis: g.axis, half: g.half, tagY: g.tagY, from: g.from });
+      const r = g.run, t = WALL_T / 2;
+      this.gateColliders.set(z.id, [r.z0 === r.z1 ? [Math.min(r.x0, r.x1), r.z0 - t, Math.max(r.x0, r.x1), r.z0 + t] : [r.x0 - t, Math.min(r.z0, r.z1), r.x0 + t, Math.max(r.z0, r.z1)]]);
     }
+    this.extras = L.extras.map((e) => ({ ...e, rect: [...e.rect] as Rect }));
   }
 
   // ------------------------------------------------------------ procedural placeholder
@@ -316,11 +329,18 @@ export class PlazaMap {
       // island slab (its top hides under the floor) + paving
       parts.push(pt(rrSlab((r[0] + r[2]) / 2, (r[1] + r[3]) / 2, r[2] - r[0] + 1.4, r[3] - r[1] + 1.4, 1.6, -1.1, 1.08), '#f3e6cf'));
       parts.push(pt(flat(r[0], r[1], r[2], r[3], 0), T.floor, 1));
-      for (const w of zl.walks) {
-        parts.push(pt(flat(w[0], w[1], w[2], w[3], 0.012), T.walk, 2));
-        const e = 0.22;
-        parts.push(pt(flat(w[0], w[1], w[2], w[1] + e, 0.016), T.rim));
-        parts.push(pt(flat(w[0], w[3] - e, w[2], w[3], 0.016), T.rim));
+      // bridges / pier leading into this zone: plank deck + rails
+      for (const e of L.extras) {
+        if (e.zone !== zl.id) continue;
+        const b = e.rect;
+        parts.push(pt(rrSlab((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[2] - b[0], b[3] - b[1], 0.3, -0.5, 0.5), '#d9b48a', 0));
+        parts.push(pt(flat(b[0] + 0.3, b[1], b[2] - 0.3, b[3], 0.005), T.walk, 1));
+        for (const side of [0, 1]) {
+          const rail = e.axis === 'x'
+            ? new THREE.BoxGeometry(b[2] - b[0], 0.7, 0.22).translate((b[0] + b[2]) / 2, 0.35, side ? b[3] - 0.11 : b[1] + 0.11)
+            : new THREE.BoxGeometry(0.22, 0.7, b[3] - b[1]).translate(side ? b[2] - 0.11 : b[0] + 0.11, 0.35, (b[1] + b[3]) / 2);
+          parts.push(pt(rail, T.cap));
+        }
       }
       // lot plates
       for (const lot of Object.values(L.lots)) {
@@ -358,17 +378,18 @@ export class PlazaMap {
       mesh.castShadow = true;
       this.procedural.add(mesh);
       this.zoneMeshes.set(zl.id, [mesh]);
-      // lock board (zones 2..6)
-      if (zl.id > 1) {
-        const b = zl.board;
+      // lock board (zones 2..6), on the gate facing the zone it opens from
+      if (zl.gate) {
+        const b = zl.gate.board;
         const bp: THREE.BufferGeometry[] = [];
-        boardParts(bp, b.x, b.z + 1.4);
+        boardParts(bp, 0, 0);
         const bm = new THREE.Mesh(merge(bp), mat);
+        bm.position.set(b.x, 0, b.z);
+        bm.rotation.y = Math.atan2(b.x - zl.gate.x, b.z - zl.gate.z);
         bm.castShadow = true;
         bm.name = `zone${zl.id}_lockboard`;
         this.procedural.add(bm);
         this.boardsObj.set(zl.id, bm);
-        this.boards.set(zl.id, { x: b.x, z: b.z + 1.4 });
       }
     }
   }
@@ -382,7 +403,8 @@ export class PlazaMap {
     const found = (n: string) => root.getObjectByName(n) ?? null;
     const wp = (o: THREE.Object3D) => o.getWorldPosition(tmpP);
     // templates (prop_* roots at the origin)
-    for (const c of [...root.children]) if (c.name.startsWith('prop_')) { this.templates.set(c.name, c); c.removeFromParent(); }
+    const holders = [root, ...root.children.filter((c) => c.name === 'plaza')];
+    for (const h of holders) for (const c of [...h.children]) if (c.name.startsWith('prop_')) { this.templates.set(c.name, c); c.removeFromParent(); }
     // layout overrides from empties
     for (const id of this.lots.keys()) {
       const lot = found(`lot_${id}`);
@@ -415,9 +437,10 @@ export class PlazaMap {
     }
     const sp = found('spawn'); if (sp) { const p = wp(sp); this.spawn = { x: p.x, z: p.z }; }
     const ps = found('play_stop'); if (ps) { const p = wp(ps); this.playStop = { x: p.x, z: p.z }; }
-    // colliders on the root (AABB list in any of the common shapes)
+    // colliders on the root node (AABB list in any of the common shapes)
+    const extrasNode = root.getObjectByName('plaza') ?? root;
     const cols: Rect[] = [];
-    const raw = (root.userData as { colliders?: unknown }).colliders;
+    const raw = (extrasNode.userData as { colliders?: unknown }).colliders;
     if (Array.isArray(raw)) for (const c of raw) {
       let r: number[] | null = null;
       if (Array.isArray(c) && c.length >= 4) r = c.map(Number);
@@ -429,6 +452,32 @@ export class PlazaMap {
       if (r && r.slice(0, 4).every(Number.isFinite)) cols.push([Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])]);
     }
     this.colliders = cols;
+    const rects = (v: unknown): Rect[] => {
+      const out: Rect[] = [];
+      if (Array.isArray(v)) for (const c of v) if (Array.isArray(c) && c.length >= 4 && c.slice(0, 4).every((n) => Number.isFinite(Number(n)))) {
+        const n = c.map(Number);
+        out.push([Math.min(n[0], n[2]), Math.min(n[1], n[3]), Math.max(n[0], n[2]), Math.max(n[1], n[3])]);
+      }
+      return out;
+    };
+    const gc = (extrasNode.userData as { gateColliders?: Record<string, unknown> }).gateColliders;
+    if (gc && typeof gc === 'object') for (const z of ZONES) { const r = rects(gc[String(z.id)]); if (r.length) this.gateColliders.set(z.id, r); }
+    const we = (extrasNode.userData as { walkExtra?: Record<string, unknown> }).walkExtra;
+    if (we && typeof we === 'object') {
+      for (const e of this.extras) { const r = rects([we[e.name]]); if (r.length) e.rect = r[0]; }
+    }
+    for (const e of this.extras) { const r = rectOf(found(e.name)); if (r) e.rect = r; }
+    for (const z of ZONES) {
+      const g = found(`zone${z.id}_gate`);
+      const gi = this.gateInfo.get(z.id);
+      if (!g || !gi) continue;
+      const p = wp(g), u = g.userData as { axis?: string; half?: number; tagY?: number };
+      gi.x = p.x; gi.z = p.z;
+      if (u.axis === 'x' || u.axis === 'z') gi.axis = u.axis;
+      if (Number(u.half) > 0) gi.half = Number(u.half);
+      if (Number(u.tagY) > 0) gi.tagY = Number(u.tagY);
+      this.boards.set(z.id, { x: p.x, z: p.z });
+    }
     // zone meshes: reveal material clones per zone (one program for all zones)
     this.zoneMeshes.clear();
     this.glbGates = [];
@@ -453,7 +502,7 @@ export class PlazaMap {
     for (const z of ZONES) {
       for (const suffix of ['_ground', '_wall', '_decor']) { const o = found(`zone${z.id}${suffix}`); if (o) reveal(o, z.id); }
       const board = found(`zone${z.id}_lockboard`);
-      if (board) { this.boardsObj.get(z.id)?.removeFromParent(); this.boardsObj.set(z.id, board); const p = wp(board); this.boards.set(z.id, { x: p.x, z: p.z }); }
+      if (board) { this.boardsObj.get(z.id)?.removeFromParent(); this.boardsObj.set(z.id, board); }
       for (let k = 0; ; k++) {
         const g = found(`zone${z.id}_gate_seg_${k}`);
         if (!g) break;
@@ -472,7 +521,8 @@ export class PlazaMap {
 
     this.group.add(root);
     this.playStopMesh.position.set(this.playStop.x, 0.05, this.playStop.z);
-    this.playStopMesh.visible = !this.templates.has('prop_playstop');
+    // the Play stop is baked into zone1_ground
+    this.playStopMesh.visible = false;
     this.source = 'glb';
     return true;
   }
@@ -498,7 +548,7 @@ export class PlazaMap {
   /** Starts the opening animation of a zone (gates sink in a wave from its board, tiles flip in). */
   startOpening(zone: ZoneId): void {
     const b = this.boards.get(zone)!;
-    const r = PLAZA_LAYOUT.zones[zone - 1].rect;
+    const r = this.zoneBounds.get(zone)!;
     const maxR = Math.max(...[[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]].map(([x, z]) => Math.hypot(x - b.x, z - b.z))) + 4;
     this.opening.set(zone, { t: 0, cx: b.x, cz: b.z, reveal: 0, maxR });
     const u = this.uniforms.get(zone)!;
@@ -507,7 +557,7 @@ export class PlazaMap {
     u.uRevealR.value = -1;
     for (const g of this.gates) if (g.zone === zone) { g.sink = 0; g.dust = false; }
     for (const g of this.glbGates) if (g.zone === zone) { g.sink = 0; g.dust = false; }
-    const zr = PLAZA_LAYOUT.zones[zone - 1].rect;
+    const zr = this.zoneBounds.get(zone)!;
     this.flipCells = new Uint8Array(Math.ceil((zr[2] - zr[0]) / 2) * Math.ceil((zr[3] - zr[1]) / 2));
   }
 
@@ -531,7 +581,7 @@ export class PlazaMap {
   get isOpening(): boolean { return this.opening.size > 0; }
 
   private placeGlbGate(g: { o: THREE.Object3D; y0: number; sink: number }): void {
-    g.o.position.y = g.y0 - sinkCurve(g.sink) * (WALL_H + 0.6);
+    g.o.position.y = g.y0 - sinkCurve(g.sink) * 1.35;
     g.o.visible = g.sink < 1;
   }
 
@@ -622,7 +672,7 @@ export class PlazaMap {
   private spawnFlips(zone: ZoneId, o: { cx: number; cz: number }, R: number): void {
     const cells = this.flipCells;
     if (!cells) return;
-    const r = PLAZA_LAYOUT.zones[zone - 1].rect;
+    const r = this.zoneBounds.get(zone)!;
     const nx = Math.ceil((r[2] - r[0]) / 2), nz = Math.ceil((r[3] - r[1]) / 2);
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const idx = j * nx + i;

@@ -1,81 +1,74 @@
-// Burger Town (user-approved 2026-12-04, variant B): the walkable map that replaced the Empire screen.
-// Layout (metres, 1 u = 1 m, north = -z, the camera looks north) mirrors the town.glb node contract; the GLB's
-// empties override these points when present. Economy numbers (stage costs, $/min) stay in economy.ts.
+// Burger Plaza (Empire v2, user-approved 2026-12-05; replaces the Burger Town map): an island plaza on calm water,
+// 6 zones (≈ the 5 kitchens + endless) behind low toy walls. Zones open free with their level; a zone's gate wall
+// sinks on the first visit after it opens. Metres, 1 u = 1 m, north = −z, the camera looks north.
+// Positions (lots, pads, queues, walls) live in plazaLayout.ts; plaza.glb empties override them when loaded.
+// Economy numbers (stage costs, $/min) stay in economy.ts.
 
-import type { BusinessId } from './economy';
+export type ZoneId = 1 | 2 | 3 | 4 | 5 | 6;
 
-export type DistrictId = 'oldtown' | 'diner' | 'riverside' | 'docks' | 'skyline';
-
-export interface DistrictSpec {
-  id: DistrictId;
-  name: string;
-  /** 1-based level at which it opens (free, with its kitchen). Old Town opens the whole town. */
-  openLevel: number;
-  /** Chunk area [minX, minZ, maxX, maxZ] (town.glb `d<n>`; camera bounds once open). */
-  rect: readonly [number, number, number, number];
-  /** Area blocked while locked: inside the fence line (Main Street and the avenues stay walkable). */
-  lock: readonly [number, number, number, number];
-  /** Paving colour of the placeholder ground (the kitchen palette). */
-  pave: string;
+export interface ZoneTheme {
+  wall: string;
+  wallDark: string;
+  cap: string;
+  floor: string;
+  walk: string;
+  lot: string;
+  lotField: string;
+  rim: string;
+  /** Banner / strip accent. */
   accent: string;
 }
 
-export const DISTRICTS: readonly DistrictSpec[] = [
-  { id: 'oldtown', name: 'Old Town', openLevel: 5, rect: [-20, -20, 20, 20], lock: [-16.2, -20, 16.2, 16.2], pave: '#e9d2b0', accent: '#e5322b' },
-  { id: 'diner', name: 'Diner Boulevard', openLevel: 21, rect: [20, -20, 60, 20], lock: [23.9, -20, 60, 16.2], pave: '#d6efe9', accent: '#14a3a3' },
-  { id: 'riverside', name: 'Riverside', openLevel: 41, rect: [-20, -60, 20, -20], lock: [-16.2, -60, 16.2, -26.5], pave: '#d9c3a6', accent: '#8a5a3a' },
-  { id: 'docks', name: 'The Docks', openLevel: 61, rect: [-60, -20, -20, 20], lock: [-60, -20, -23.9, 16.2], pave: '#c9ced6', accent: '#f2b705' },
-  { id: 'skyline', name: 'Skyline', openLevel: 81, rect: [20, -60, 60, -20], lock: [23.9, -60, 60, -26.5], pave: '#dde6f2', accent: '#1fb6ff' },
-];
-
-export interface PlotSpec {
-  district: DistrictId;
-  /** Plot centre (front = +z). */
-  x: number;
-  z: number;
-  /** Footprint (m). */
-  w: number;
-  d: number;
-  /** Pad centre on the ground. */
-  padX: number;
-  padZ: number;
-  /** Placeholder: empire.glb stage scale (its plots are 6 x 6). */
-  scale: number;
+export interface ZoneSpec {
+  id: ZoneId;
+  name: string;
+  /** 1-based level at which it opens (free). Zone 1 opens the plaza. Save bit = id − 1 (v3 districts 0..4 = zones 1..5). */
+  openLevel: number;
+  /** Kitchen icon for the HUD strip. */
+  icon: string;
+  theme: ZoneTheme;
 }
 
-export const PLOTS: Readonly<Record<BusinessId, PlotSpec>> = {
-  stand: { district: 'oldtown', x: -9, z: -5, w: 8, d: 8, padX: -9, padZ: 2.6, scale: 1.33 },
-  truck: { district: 'oldtown', x: 9, z: -5, w: 10, d: 8, padX: 9, padZ: 2.6, scale: 1.33 },
-  fastFood: { district: 'diner', x: 32, z: -5, w: 12, d: 12, padX: 32, padZ: 4.6, scale: 2 },
-  driveThru: { district: 'diner', x: 49, z: -4, w: 14, d: 16, padX: 46.5, padZ: 7.6, scale: 2.3 },
-  factory: { district: 'docks', x: -38, z: -4, w: 20, d: 18, padX: -38, padZ: 8.6, scale: 3 },
-  premiumHouse: { district: 'riverside', x: 0, z: -41, w: 14, d: 14, padX: 0, padZ: -30.6, scale: 2.3 },
-  franchise: { district: 'skyline', x: 40, z: -41, w: 16, d: 16, padX: 40, padZ: -29.6, scale: 2.6 },
-};
+export const ZONES: readonly ZoneSpec[] = [
+  { id: 1, name: 'Burger Street', openLevel: 5, icon: 'k_classic', theme: { wall: '#f2553f', wallDark: '#e04431', cap: '#ff8c70', floor: '#ffdcb8', walk: '#fff4e3', lot: '#fffaf2', lotField: '#ffe9cf', rim: '#f7d6b4', accent: '#e5322b' } },
+  { id: 2, name: 'Diner Boulevard', openLevel: 21, icon: 'k_diner', theme: { wall: '#26c2b0', wallDark: '#1aae9e', cap: '#6fe0d0', floor: '#a6e8d6', walk: '#f0fbf7', lot: '#f8fffd', lotField: '#d8f6ee', rim: '#bfe9de', accent: '#14a3a3' } },
+  { id: 3, name: 'Piazza', openLevel: 41, icon: 'k_premium', theme: { wall: '#e07a4a', wallDark: '#c9673a', cap: '#ffb38a', floor: '#f6d2b0', walk: '#fff6ea', lot: '#fffaf4', lotField: '#fbe4cc', rim: '#efcfb0', accent: '#c0582e' } },
+  { id: 4, name: 'Harbour Market', openLevel: 61, icon: 'k_factory', theme: { wall: '#4f7fc4', wallDark: '#3f6db0', cap: '#ffd23f', floor: '#c7d8ee', walk: '#f2f6fc', lot: '#f9fbff', lotField: '#dde8f6', rim: '#c3d3ea', accent: '#2f6fd1' } },
+  { id: 5, name: 'Skyline', openLevel: 81, icon: 'k_future', theme: { wall: '#3cc8e8', wallDark: '#26b2d4', cap: '#e9fbff', floor: '#d3eef6', walk: '#f6fdff', lot: '#fbfeff', lotField: '#e0f4fa', rim: '#c6e6f0', accent: '#1fb6ff' } },
+  { id: 6, name: 'Grand Pier', openLevel: 101, icon: 'k_future', theme: { wall: '#b78ae0', wallDark: '#a274d0', cap: '#ffd76a', floor: '#e8dcf6', walk: '#fdfaff', lot: '#fffdff', lotField: '#efe6fa', rim: '#dccdee', accent: '#9a5bd6' } },
+];
+
+/** Grey palette of a zone that is still locked (floor, walls, lots); its colours flip in when it opens. */
+export const LOCKED_TINT = '#d5d8df';
 
 export const TOWN = {
-  /** Walkable bounds [minX, minZ, maxX, maxZ]. */
-  bounds: [-60, -60, 60, 27] as const,
-  playStop: { x: 0, z: 7.2, radius: 1.5 },
-  spawn: { x: 0, z: 10.2 },
-  fountain: { x: 0, z: -4.5, radius: 2.6 },
-  /** Main Street: road z 16.5..23.5 (2 lanes), sidewalks either side; avenues at x = ±20; zebra crossings. */
-  street: { z0: 16.5, z1: 23.5, walk: 2.5, crossX: [-26.5, -13.5, 0, 13.5, 26.5] as readonly number[], crossStreetX: [-20, 20] as readonly number[] },
-  canal: { z0: -26, z1: -20, bridges: [[-25.3, -14.7], [-1.6, 1.6], [14.7, 25.3]] as ReadonlyArray<readonly [number, number]> },
-  /** Raised blocks (sidewalks, plazas, plots) sit one curb step up: the player and walkers stand on it. */
-  blockTop: 0.12,
   /** Kinematic controller. */
   player: { speed: 7, accelTime: 0.12, radius: 0.4, height: 1.75 },
-  /** Pads: trigger radius, dwell before draining, full-price fill time T(c) = clamp(a + b·log10(c), min, max) s. */
-  pad: { radius: 1.4, dwell: 0.4, fillA: 0.5, fillB: 0.25, fillMin: 1.0, fillMax: 2.0, coinsPerSec: 14 },
-  /** Build moment: scaffold pop, then the stage rises (easeOutBack). */
+  /**
+   * Pads: dwell before draining, full-price fill time T(c) = clamp(a + b·log10(c), min, max) s, coins/s flying from
+   * the player into the pad, trigger = pad rect + margin. Sizes: big 3.2 × 2.0, mini 2.4 × 1.5 (ECONOMY.md §4).
+   */
+  pad: { dwell: 0.4, fillA: 0.5, fillB: 0.25, fillMin: 1.0, fillMax: 2.0, coinsPerSec: 14, margin: 0.3, big: [3.2, 2.0] as const, mini: [2.4, 1.5] as const },
+  /** Coin sound: at most this many per second (pitch rises along the payment). */
+  coinSfxPerSec: 9,
+  /** Build moment: scaffold pop, then the stage rises with a squash / bounce. */
   build: { scaffold: 0.3, rise: 0.6 },
-  /** District opening moment on the first visit after its unlock (skippable). */
-  openMoment: 1.5,
-  /** Follow camera: fixed yaw, pitch, damped follow (critically damped spring time); `lead` aims this far north of the player. */
-  camera: { pitch: 50, fovDesktop: 40, fovPortrait: 50, distDesktop: 19, distPortrait: 17, follow: 0.25, lookAhead: 0.35, lead: 2.5 },
-  /** Life: pedestrians per open district, cars on Main Street. */
-  life: { pedsPerDistrict: 6, cars: 7, carSpeed: 7, crossingStopDist: 4.5 },
+  /** Zone opening moment (first visit after it opens; skippable): camera ease, wall wave, tile flip, banner. */
+  openMoment: { camIn: 0.6, wave: 1.2, reveal: 1.6, hold: 2.6, camOut: 0.6 },
+  /** Play stop radius. */
+  playStopRadius: 1.5,
+  /**
+   * Follow camera: fixed yaw, pitch, damped follow (critically damped spring time); `lead` aims this far north of the
+   * player. The distance fits `viewWidth*` metres across the screen at the focus (phones see a narrower strip),
+   * clamped to [distMin, distMax].
+   */
+  camera: { pitch: 50, fovDesktop: 40, fovPortrait: 55, viewWidthDesktop: 32, viewWidthPortrait: 14.5, distMin: 18, distMax: 34, follow: 0.25, lookAhead: 0.35, lead: 2.5 },
+  /** Queue: customers per owned business = min(stage, max) (+ one staff figure). */
+  queue: { max: 3 },
+  wall: { h: 0.8, t: 1.3, block: 2.4 },
+  /** Lot plate height (the businesses stand on it). */
+  lotY: 0.16,
+  waterY: -0.55,
 } as const;
 
 /** Full-price fill time for a cost c (s). */
@@ -85,9 +78,9 @@ export function padFillTime(cost: number): number {
   return Math.max(P.fillMin, Math.min(P.fillMax, t));
 }
 
-export function districtOf(id: BusinessId): DistrictSpec {
-  return DISTRICTS.find((d) => d.id === PLOTS[id].district)!;
+export function zoneSpec(id: number): ZoneSpec {
+  return ZONES[Math.max(0, Math.min(ZONES.length - 1, id - 1))];
 }
 
-/** The town itself opens with Old Town. */
-export const TOWN_OPEN_LEVEL = DISTRICTS[0].openLevel;
+/** The plaza itself opens with zone 1. */
+export const TOWN_OPEN_LEVEL = ZONES[0].openLevel;

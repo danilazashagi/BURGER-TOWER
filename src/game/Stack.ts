@@ -118,6 +118,13 @@ const WHITE = new THREE.Color(1, 1, 1);
 const SPOILED_TINT = new THREE.Color(0.62, 0.95, 0.45);
 const CHAR_TINT = new THREE.Color(0.28, 0.24, 0.22);
 const TRAIL = new THREE.Color('#fff3c4');
+/** Kind-tinted trail colours (TRAIL lerped toward KIND_FX_COLOR), built once per kind. */
+const trailColors = new Map<Kind, THREE.Color>();
+function trailColor(kind: Kind): THREE.Color {
+  let c = trailColors.get(kind);
+  if (!c) { c = TRAIL.clone().lerp(new THREE.Color(KIND_FX_COLOR[kind]), FEEL.juice.trailTint); trailColors.set(kind, c); }
+  return c;
+}
 const TOAST_TINT = new THREE.Color('#e9b27a');
 const SUPPLY_COOKED: Partial<Record<Kind, number>> = { patty: S.beef, chicken: S.chicken, wagyu: S.wagyu, plant: S.plant };
 const SUPPLY_PLAIN: Partial<Record<Kind, number>> = {
@@ -982,7 +989,7 @@ export class Stack {
       const ft = f.t / f.dur;
       if (this.fx && trail > 0 && ft > 0.12 && ft < 0.9 && Math.random() < dt * FEEL.flight.trailRate) {
         trail--;
-        this.fx.glow.emitRaw(f.pos.x, f.pos.y + 0.1, f.pos.z, (Math.random() - 0.5) * 0.6, 0.3, (Math.random() - 0.5) * 0.6, 0.045, TRAIL, 0.26, 0, 2);
+        this.fx.glow.emitRaw(f.pos.x, f.pos.y + 0.1, f.pos.z, (Math.random() - 0.5) * 0.6, 0.3, (Math.random() - 0.5) * 0.6, 0.045, trailColor(f.kind), 0.26, 0, 2);
       }
       // land in order of arrival (an item that arrived never waits behind a slower one: no landing bursts)
       if (f.t >= f.dur) {
@@ -995,7 +1002,7 @@ export class Stack {
         const l = f.absorb ? null : this.addLayer(f.kind, f.cook, f.drop);
         if (!l) { this.absorbItem(f.kind, f.cook); continue; }
         l.rotY = f.rotY + f.spin * f.dur;
-        this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.visualHeight / 8)) * 9;
+        this.squashVel -= S.squashImpulse * (1 + Math.min(1, this.visualHeight / 8)) * FEEL.juice.landImpulse;
         const amp = f.drop ? FEEL.land.finishAmp : FEEL.land.rippleAmp * (0.6 + l.h * 2.5);
         // a new landing restarts the ripple; keep the stronger of the two if one is still ringing
         this.landAmp = this.landT < 0.15 ? Math.max(this.landAmp, amp) : amp;
@@ -1026,7 +1033,7 @@ export class Stack {
       this.sway *= k; this.sway2 *= k; this.sway2Vel *= k;
     }
     // squash spring
-    this.squashVel += (-this.squash * 260 - this.squashVel * 14) * dt;
+    this.squashVel += (-this.squash * FEEL.juice.springK - this.squashVel * FEEL.juice.springDamp) * dt;
     this.squash += this.squashVel * dt;
     this.squash = Math.max(-0.12, Math.min(0.1, this.squash));
     // per-layer timers, transformation reveals, lingering steam/smoke

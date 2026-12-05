@@ -28,6 +28,10 @@ export const UNLOCK_SEED_ID = '_seeded';
 const KITCHEN_EMOJI: Record<string, string> = { classic: '🍔', diner: '🥤', premium: '🍷', factory: '🏭', future: '🚀' };
 export const BUSINESS_EMOJI: Record<string, string> = {
   stand: '🍔', truck: '🚚', fastFood: '🍟', driveThru: '🚗', premiumHouse: '🎩', factory: '🏭', franchise: '🌍',
+  soda: '🥤', hotdog: '🌭', popcorn: '🍿', burgerJoint: '🍔', icecream: '🍦', coffee: '☕', shake: '🥛', cafe: '🧁',
+  donut: '🍩', cotton: '🍭', juice: '🍊', pizza: '🍕', gelato: '🍨', bakery: '🎂', pretzel: '🥨', fries: '🍟',
+  noodle: '🍜', smoothie: '🍓', taco: '🌮', churro: '🥖', bubbletea: '🧋', skyLounge: '🍸', roboVend: '🤖', froyo: '🍦',
+  waffle: '🧇', burgerPier: '🎡', candyApple: '🍎', lemonade: '🍋', goldTower: '👑',
 };
 const STATION_EMOJI: Record<string, string> = {
   grill: '🔥', hotgrill: '🔥', sauce: '🍅', cheese: '🧀', dispenser: '📦', doubleGrill: '🔥', toaster: '🍞', slicer: '🥬',
@@ -60,7 +64,7 @@ export function allUnlocks(): readonly UnlockEntry[] {
   }
   for (const b of BUSINESSES) {
     if (b.ownedAtStart || b.unlockLevel <= 1) continue;
-    out.push({ id: `b:${b.id}`, kind: 'business', name: b.name, level: b.unlockLevel, emoji: BUSINESS_EMOJI[b.id] ?? '🏪', text: 'Build it in Burger Town.' });
+    out.push({ id: `b:${b.id}`, kind: 'business', name: b.name, level: b.unlockLevel, emoji: BUSINESS_EMOJI[b.id] ?? '🏪', text: b.kind === 'mini' ? 'A new mini business on Burger Plaza.' : 'Build it on Burger Plaza.' });
   }
   for (const i of INGREDIENTS_V2) {
     if (i.unlockLevel <= 1) continue;

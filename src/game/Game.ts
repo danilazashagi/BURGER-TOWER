@@ -25,7 +25,7 @@ import { IngredientRenderer } from '../render/IngredientRenderer';
 import { buildPlate, PLATE_TOP } from '../render/IngredientModels';
 import { Materials } from '../render/Materials';
 import { warmGpu } from '../render/geo';
-import { Particles } from '../render/Particles';
+import { Particles, col } from '../render/Particles';
 import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
 import { loadEmpireAssets, loadFinishAssets } from '../render/Assets';
@@ -33,8 +33,8 @@ import { FinishProps } from '../render/FinishProps';
 import { UI, fmt, type ResultRow, type VolumeSetting } from '../ui/UI';
 import { TownUI } from '../ui/TownUI';
 import { UiIcons } from '../render/UiIcons';
-import { TownScene, prefetchTownModels } from './TownScene';
-import { TOWN, TOWN_OPEN_LEVEL, padFillTime } from '../config/town';
+import { TownScene, prefetchTownModels, type TownSfx } from './TownScene';
+import { TOWN_OPEN_LEVEL, ZONES, padFillTime } from '../config/town';
 import { Stack, type Layer } from './Stack';
 import { Finale, customersFor } from './Finale';
 import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, type Pickup, type Station } from './World';
@@ -90,6 +90,8 @@ export interface SimResult {
 }
 
 /** Ingredient-specific pickup sound layered under the generic collect "plop". */
+/** Plaza sounds missing from the manifest fall back to these (money_tick stays silent). */
+const TOWN_SFX_FALLBACK: Record<TownSfx, SfxId | null> = { pad_coin: 'coin', pad_done: 'cash', build: 'build', zone_open: 'unlock', money_tick: null, click: 'click', error: 'error' };
 const COLLECT_SFX: Record<Kind, SfxId> = {
   bunBottom: 'collect_bun', bunTop: 'collect_bun', patty: 'collect_meat', cheese: 'collect_cheese',
   lettuce: 'collect_veg', tomato: 'collect_veg', pickle: 'collect_veg', bacon: 'collect_bacon',
@@ -109,6 +111,10 @@ const tmpV4 = new THREE.Vector3();
 const tmpSpout2 = new THREE.Vector3();
 const FOG_NEAR = 55, FOG_FAR = 170;
 const UP_COLORS = ['#ffe066', '#fff3a0', '#ffffff'];
+/** Juice: kinds that drip + glint when they land (FEEL.juice.wetDrips). */
+const WET_KINDS: ReadonlySet<Kind> = new Set<Kind>(['tomato', 'cheese', 'swiss', 'egg', 'pickle', 'jalapeno']);
+const PATTY_KINDS: ReadonlySet<Kind> = new Set<Kind>(['patty', 'chicken', 'wagyu', 'plant']);
+const isPattyKind = (k: Kind): boolean => PATTY_KINDS.has(k);
 /** Runs `fn` when the browser is idle (Safari has no requestIdleCallback: short timeout instead). */
 const idle = (fn: () => void): void => {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 1500 });
@@ -444,12 +450,10 @@ export class Game {
   /** Burger Town scene (built on first use or in results idle time). Pads pay through `townMeta`. */
   private ensureTown(): TownScene {
     if (this.town) return this.town;
-    const g = this.ing.geometries;
     const m = () => this.townMeta;
     this.town = new TownScene({
       renderer: this.renderer,
       environment: this.scene.environment,
-      standModel: (tier) => this.props.kiosk(tier, { top: g.bunTop, patty: g.pattyCooked, bottom: g.bunBottom, cheese: g.cheese, lettuce: g.lettuce }, this.ing.matMatte),
       info: (id) => m().empire.info(id),
       money: () => m().save.data.money,
       maxLevel: () => m().save.data.maxLevelReached,
@@ -458,7 +462,7 @@ export class Game {
       canDrain: () => m().lock(),
       districtsSeen: () => m().save.data.town.districtsSeen,
       markDistrictsSeen: (mask) => { m().save.data.town.districtsSeen = mask; m().save.write(); },
-      sfx: (id) => { if (this.state === 'town') this.audio.play(id); },
+      sfx: (id, step) => { if (this.state === 'town') this.townSfx(id, step); },
       onBuilt: (id, stage) => this.onTownBuilt(id, stage),
       onDrain: () => { if (m().save === this.save) this.ui.setMoney(this.save.data.money, false); },
       onPlayStop: () => this.leaveTown(),
@@ -479,7 +483,7 @@ export class Game {
     if (this.state !== 'ready' && this.state !== 'results') return false;
     if (this.save.data.maxLevelReached < TOWN_OPEN_LEVEL) {
       this.audio.play('error');
-      this.ui.toastTip(`Burger Town opens at level ${TOWN_OPEN_LEVEL}`, 'ui_empire');
+      this.ui.toastTip(`Burger Plaza opens at level ${TOWN_OPEN_LEVEL}`, 'ui_empire');
       return false;
     }
     this.townFrom = this.state;
@@ -503,17 +507,17 @@ export class Game {
       pads: () => t.pads,
       project: (x, y, z, out) => t.project(x, y, z, out),
       stick: t.controls.stick,
-      district: () => t.currentDistrict(),
+      zone: () => t.currentZone(),
       maxLevel: () => this.save.data.maxLevelReached,
       nextLevel: () => this.townFrom === 'results' ? this.levelIndex + 2 : this.levelIndex + 1,
       playStop: () => t.playStopPos(tmpV),
-      fenceSign: (id) => t.fenceSign(id, tmpV) ? tmpV : null,
+      zoneBoard: (id) => t.zoneBoard(id, tmpV) ? tmpV : null,
       plotHeight: (id) => t.plotHeight(id),
       touch,
       firstVisit: !td.firstVisitDone,
       onPlay: () => { this.audio.unlock(); this.leaveTown(); },
     });
-    if (fresh.length) this.townUI.districtOpen(fresh);
+    if (fresh.length) this.townUI.zoneOpen(fresh);
     if (!td.firstVisitDone) { td.firstVisitDone = true; this.save.write(); }
     return true;
   }
@@ -552,7 +556,14 @@ export class Game {
     this.ui.setMoney(this.save.data.money);
     this.townUI.built();
     this.ui.toastTip(stage === 1 ? `${name} opened!` : `${name}: stage ${stage}!`, `biz_${id}`);
-    if (this.empire.ownedCount() === 2 && stage === 1 && this.economy.isUnlocked('businessIncome')) this.ui.toastTip('New upgrade: Business Income', 'up_income');
+    if (stage === 1 && this.empire.spec(id).kind === 'big' && this.economy.bigOwned() === 3 && this.economy.isUnlocked('businessIncome')) this.ui.toastTip('New upgrade: Business Income', 'up_income');
+  }
+
+  /** Plaza sounds: new manifest events with fallbacks to existing ones while the audio pass is pending. */
+  private townSfx(id: TownSfx, step = 0): void {
+    if (this.audio.has(id)) { this.audio.play(id, step); return; }
+    const fb = TOWN_SFX_FALLBACK[id];
+    if (fb) this.audio.play(fb);
   }
 
   // ------------------------------------------------------------ level flow
@@ -1026,13 +1037,19 @@ export class Game {
     this.audio.play('collect', Math.min(10, this.combo - 1));
     this.audio.play(COLLECT_SFX[p.kind], Math.min(10, this.combo - 1));
     this.particles.sparkle(from.x, 0.6, from.z, KIND_COLOR[p.kind], 6, 2);
+    // anticipation pop: a quick kind-tinted glow ring where the item leaves the belt
+    if (!this.simulating) this.particles.ring(from.x, 0.5, from.z, KIND_COLOR[p.kind], FEEL.juice.pickupRing, FEEL.juice.pickupRingSpeed, 0.06);
     const s = this.toScreen(from.x, 1.2, from.z);
     const v = INGREDIENTS[p.kind].value;
     const val = Array.isArray(v) ? v[p.cook] : v;
     this.ui.float(s.x, s.y, bonus ? `+$${val} x2!` : `+$${val}`, bonus ? '#ffe066' : '#ffffff', bonus ? 22 : 18, 0.7);
     if (this.combo >= 5 && this.combo % 5 === 0) {
       const t = this.toScreen(this.x, this.stack.visualHeight + 1.5, -this.d);
-      this.ui.float(t.x, t.y - 30, `COMBO x${this.combo}!`, '#ffd23f', 26 + Math.min(14, this.combo), 1.0);
+      this.ui.float(t.x, t.y - 30, `COMBO x${this.combo}!`, '#ffd23f', 26 + Math.min(14, this.combo), 1.0, true);
+      if (!this.simulating) {
+        const top = this.stack.topWorld(tmpV);
+        this.particles.ring(top.x, top.y + 0.2, top.z, '#ffd23f', FEEL.juice.comboRing, 4.2, 0.09);
+      }
     }
   }
 
@@ -1056,6 +1073,15 @@ export class Game {
     this.particles.crumbs(p.x, y, p.z, KIND_COLOR[l.kind], 3 + Math.round(w * 14) + (big ? 2 : 0), 1.8 + w * 4, 0.04 + w * 0.06);
     if (w >= 0.1) this.particles.dust(p.x, y, p.z, '#fff4e0', 4 + Math.round(w * 8), 0.55, 0.07 + w * 0.2);
     if (big) this.particles.sparkle(p.x, p.y + l.h, p.z, UP_COLORS[this.combo % 3], 5, 2.5);
+    // per-kind splat: wet layers drip and glint, cooked patties spit a little grease
+    if (!this.simulating) {
+      if (WET_KINDS.has(l.kind)) {
+        this.particles.drips(p.x, p.y + l.h, p.z, KIND_COLOR[l.kind], FEEL.juice.wetDrips, 0.7, 0.045);
+        this.particles.sparkle(p.x, p.y + l.h + 0.05, p.z, '#ffffff', 2, 1.4);
+      } else if (l.cook === 1 && isPattyKind(l.kind)) {
+        this.particles.grease(p.x, p.y + l.h, p.z, '#ffc25a', FEEL.juice.pattySpits, 2.2, 0.6);
+      }
+    }
     if (isTopBun(l.kind) && this.state === 'finishing') {
       // the "ding": ring + fountain of sparkles, warm screen glow, a tiny freeze and a downward kick
       this.particles.ring(p.x, p.y + 0.4, p.z, '#fff3a0', 22, 5.5, 0.1);
@@ -1067,6 +1093,25 @@ export class Game {
       this.kick(0, -1.4);
       this.audio.play('recipe');
     }
+  }
+
+  /** Juice: ember fountain off the grill bed + a steam burst rolling up the tower base (visual only). */
+  private grillJuice(hot: boolean): void {
+    if (this.simulating) return;
+    const P = this.particles, c = col(hot ? '#ff6a1a' : '#ffb347');
+    for (let i = 0; i < FEEL.juice.grillSparks; i++) {
+      const a = Math.random() * Math.PI * 2, r = 0.5 + Math.random() * 0.5;
+      P.glow.emitRaw(this.x + Math.cos(a) * r, 0.35, -this.d + Math.sin(a) * r, Math.cos(a) * 0.8, 3.5 + Math.random() * 3, Math.sin(a) * 0.8,
+        0.03 + Math.random() * 0.03, c, 0.45 + Math.random() * 0.3, 9, 1.2);
+    }
+    P.steam(this.x, 0.5, -this.d, FEEL.juice.grillSteam, 0.24, 0.9);
+  }
+
+  /** Juice: a flat splat ring of sauce drops at the top of the tower (ketchup / BBQ). */
+  private sauceSplat(top: THREE.Vector3, color: string): void {
+    if (this.simulating) return;
+    this.particles.crumbs(top.x, top.y + 0.05, top.z, color, FEEL.juice.sauceSplat, 2.8, 0.06);
+    this.particles.sparkle(top.x, top.y + 0.1, top.z, '#ffffff', 2, 1.2);
   }
 
   private kick(x: number, y: number): void {
@@ -1092,6 +1137,7 @@ export class Game {
         this.particles.sparkle(this.x, 0.4, -this.d, '#ff9a2a', 14, 3);
         this.particles.grease(this.x, 0.35, -this.d, s.type === 'hotgrill' ? '#ff5a1a' : '#ffb347', 10, 3.5, 0.8);
         if (r.burnt) this.particles.darkSmoke(this.x, 0.5, -this.d, 4, 0.25, 0.8);
+        this.grillJuice(s.type === 'hotgrill');
         if (r.burnt) this.stackFloat(`BURNT x${r.burnt}!`, '#ff5a3a');
         else if (r.cooked) this.stackFloat(`COOKED x${r.cooked}!`, '#ffcf6a');
         if (r.burnt) this.audio.play('gate_bad');
@@ -1105,6 +1151,11 @@ export class Game {
         }
         this.audio.play('cheese');
         for (let i = 0; i < 18; i++) this.particles.solid.emit({ x: this.x + (Math.random() - 0.5), y: top.y + 2 + Math.random(), z: -this.d, vy: -4, size: 0.07, color: '#ffc21f', life: 0.5, gravity: 10 });
+        if (!this.simulating) {
+          // cheese shine: a gold glint ring around the top + a few bright glints down the tower
+          this.particles.ring(top.x, top.y + 0.1, top.z, '#ffe27a', FEEL.juice.cheeseShine, 2.4, 0.07);
+          this.particles.sparkle(top.x, top.y * 0.6, top.z, '#fff6c0', 4, 1.6);
+        }
         this.stackFloat(`MELTED x${n}!`, '#ffd23f');
         break;
       }
@@ -1119,6 +1170,7 @@ export class Game {
           stream.scale.y = Math.max(0.2, nozzleY - top.y);
         }
         for (let i = 0; i < 16; i++) this.particles.solid.emit({ x: top.x + (Math.random() - 0.5) * 0.8, y: top.y + 0.1, z: top.z + (Math.random() - 0.5) * 0.8, vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, size: 0.07, color: '#d9261a', life: 0.6, gravity: 14 });
+        this.sauceSplat(top, '#d9261a');
         this.stackFloat(`SAUCE +${Math.round(BALANCE.stations.sauceMultiplier * 100)}%${n ? '' : ''}`, '#ff6a5a');
         break;
       }
@@ -1180,6 +1232,7 @@ export class Game {
         this.audio.play('sizzle');
         this.particles.sparkle(this.x, 0.4, -this.d, '#ff9a2a', 18, 3.5);
         this.particles.grease(this.x, 0.35, -this.d, '#ffb347', 12, 3.5, 0.8);
+        this.grillJuice(false);
         this.stackFloat(r.cooked ? `COOKED x${r.cooked}${bonus ? ` +${bonus}!` : '!'}` : 'GRILL x2', '#ffcf6a', 30);
         break;
       }
@@ -1188,6 +1241,7 @@ export class Game {
         this.audio.play('toaster');
         for (let i = 0; i < 6; i++) this.particles.puff(this.x + (Math.random() - 0.5), 0.6 + Math.random() * 2, -this.d, '#f4e2c8', 1, 0.25);
         this.particles.sparkle(top.x, top.y, top.z, '#ffcf7a', 14, 3);
+        if (!this.simulating) this.particles.grease(this.x, 0.6, -this.d, '#ff9a3a', FEEL.juice.toastEmbers, 2.4, 0.9);
         this.stackFloat(n ? `TOASTED +${Math.round(KS.toasterValue * 100)}%!` : 'ALREADY TOASTED', '#ffcf7a', 28);
         break;
       }
@@ -1195,6 +1249,7 @@ export class Game {
         const n = this.stack.slice();
         this.audio.play('mechanism');
         this.particles.sparkle(top.x, top.y, top.z, '#9cff6a', 16, 3);
+        if (n && !this.simulating) this.particles.burst(top.x, top.y * 0.6, top.z, '#8fe35a', FEEL.juice.slicerChips, 2.6, 0.06);
         this.stackFloat(n ? `SLICED +${n}!` : 'NO VEGGIES', n ? '#9cff6a' : '#ffffff', 28);
         break;
       }
@@ -1204,6 +1259,7 @@ export class Game {
         const stream = s.props.stream;
         if (stream) stream.scale.y = Math.max(0.2, (TALL ? partWorld(stream, tmpV3).y : 2.6 + lift) - top.y);
         for (let i = 0; i < 16; i++) this.particles.solid.emit({ x: top.x + (Math.random() - 0.5) * 0.8, y: top.y + 0.1, z: top.z + (Math.random() - 0.5) * 0.8, vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, size: 0.07, color: '#5a2412', life: 0.6, gravity: 14 });
+        this.sauceSplat(top, '#5a2412');
         this.stackFloat(`BBQ +${Math.round(KS.bbqMultiplier * 100)}%`, '#e08a5a');
         break;
       }
@@ -2204,6 +2260,33 @@ export class Game {
   debugTownMove(x: number | null, z = 0): void { if (this.town) this.town.moveOverride = x === null ? null : { x, z }; }
   debugTownTeleport(x: number, z: number): void { this.town?.debugTeleport(x, z); }
   debugTownInfo(): Record<string, unknown> | null { return this.town ? { state: this.state, ...this.town.debugInfo() } : null; }
+  /**
+   * Dev (screenshots): WRITES THE REAL SAVE. Sets the reached level (1-based), optionally every unlocked business to
+   * `ownAll` = 'max' | a stage count, money, and `moment` = replay the opening moment of the newest open zone; then
+   * opens the plaza at 'home'. Needs the ready or results screen.
+   */
+  debugPlaza(level: number, ownAll: 'max' | number | false = false, money?: number, moment = false): boolean {
+    if (this.state === 'town') this.leaveTown();
+    const d = this.save.data;
+    d.maxLevelReached = Math.max(1, Math.floor(level));
+    if (ownAll !== false) {
+      for (const b of this.empire.infos()) {
+        if (!b.unlocked) continue;
+        d.businesses[b.id] = ownAll === 'max' ? b.maxStage : Math.min(b.maxStage, Math.max(b.id === 'stand' ? 1 : 0, ownAll));
+        d.town.deposits[b.id] = 0;
+      }
+    }
+    if (money !== undefined) d.money = money;
+    if (moment) {
+      let top = 0;
+      for (const z of ZONES) if (z.openLevel <= d.maxLevelReached) top = z.id;
+      if (top > 1) d.town.districtsSeen &= ~(1 << (top - 1));
+    }
+    this.save.write();
+    this.town?.syncState();
+    this.ui.setMoney(d.money);
+    return this.openTown('home');
+  }
 
   /**
    * Dev: pad credit-once check on scratch saves (the real save is untouched). Drives the town scene at dt 1/60:
@@ -2216,11 +2299,12 @@ export class Game {
     const t = this.ensureTown();
     const real = this.townMeta;
     const cases: Array<{ name: string; ok: boolean; detail: string }> = [];
-    const id: BusinessId = 'stand';
-    const pad = t.pads.find((p) => p.id === id)!;
+    let id: BusinessId = 'stand';
+    let pad = t.pads.find((p) => p.id === id)!;
+    const use = (b: BusinessId) => { id = b; pad = t.pads.find((p) => p.id === b)!; };
     const step = (sec: number) => { for (let i = 0, n = Math.round(sec * 60); i < n; i++) t.update(1 / 60); };
     const on = () => t.debugTeleport(pad.x, pad.z);
-    const off = () => t.debugTeleport(pad.x, pad.z + 4.5);
+    const off = () => t.debugTeleport(pad.x, pad.z + pad.d * 0.5 + 2.5);
     const run = (name: string, startStage: number, money: number, body: (x: { emp: Empire; save: Save; disk: () => { money: number; dep: number; stage: number }; lock: (v: boolean) => void; cost: number }) => string | null) => {
       const mem = new Map<string, string>();
       const save = new Save({ getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v); } });
@@ -2318,10 +2402,30 @@ export class Game {
         save.data.maxLevelReached = 100;
         return r.paid === 0 && save.data.money === 99999 ? null : 'locked deposit accepted';
       });
+      // mini business pad (smaller trigger rect)
+      use('soda');
+      run('mini pad: full drain buys once', 0, 5000, ({ emp, save, cost }) => {
+        on(); step(0.4 + padFillTime(cost) + 0.8);
+        if (emp.stage(id) !== 1 || save.data.money !== 5000 - cost) return `stage ${emp.stage(id)} money ${save.data.money}`;
+        step(2);
+        return emp.stage(id) === 1 ? null : 'second drain without stepping off';
+      });
+      run('mini pad: partial + step off', 0, 120, ({ emp, save }) => {
+        on(); step(3); off(); step(0.5);
+        return save.data.money === 0 && save.data.town.deposits[id] === 120 && emp.stage(id) === 0 ? null : `money ${save.data.money} dep ${save.data.town.deposits[id]}`;
+      });
+      // a business in a closed zone (Grand Pier opens at L101): the pad shows locked and never drains
+      use('waffle');
+      run('closed zone pad never drains', 0, 99999, ({ emp, save }) => {
+        t.syncState();
+        if (pad.state !== 'locked') return `pad state ${pad.state}`;
+        on(); step(3);
+        return save.data.money === 99999 && emp.stage(id) === 0 ? null : 'closed-zone pad took money';
+      });
     } finally {
       this.townMeta = real;
       t.syncState();
-      t.debugTeleport(TOWN.spawn.x, TOWN.spawn.z);
+      t.debugTeleport(t.map.spawn.x, t.map.spawn.z);
     }
     return { ok: cases.every((c) => c.ok), cases };
   }

@@ -1,4 +1,4 @@
-// Meta-progression tests (Save v3, Economy, Empire + town deposits, Passive). Dependency-free runner.
+// Meta-progression tests (Save v4, Economy, Empire + town deposits, Passive). Dependency-free runner.
 // Run: npm run test   (node --experimental-strip-types with tests/ts-resolve.mjs)
 
 import { Save, SAVE_KEYS, defaultSave, v1KioskTier } from '../src/core/Save';
@@ -60,7 +60,7 @@ test('v1 -> v2 migration (fields, kiosk tier -> stand stage, tips folded)', () =
   const v1Raw = st.getItem(SAVE_KEYS.v1);
   const s = new Save(st);
   eq(s.loadedFrom, 'v1');
-  eq(s.data.version, 3);
+  eq(s.data.version, 4);
   eq(s.data.level, 7);
   eq(s.data.maxLevelReached, 8);
   eq(s.data.money, 1234);
@@ -98,7 +98,7 @@ test('garbage JSON, no backup -> defaults (and repaired on disk)', () => {
   const s = new Save(st);
   eq(s.loadedFrom, 'defaults');
   eq(s.data.money, 0);
-  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 3);
+  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 4);
 });
 
 test('garbage JSON with backup -> backup', () => {
@@ -233,7 +233,7 @@ test('first purchases affordable with $280 (careless L1 run)', () => {
   ok(!e.buy('multiplier'), 'cannot afford third');
 });
 
-test('unlock conditions: protection L3, businessIncome with N businesses', () => {
+test('unlock conditions: protection L3, businessIncome with N big businesses', () => {
   const s = new Save(new MemStore());
   const e = new Economy(s);
   s.data.money = 1e6;
@@ -242,9 +242,14 @@ test('unlock conditions: protection L3, businessIncome with N businesses', () =>
   s.data.maxLevelReached = 3;
   ok(e.buy('protection'));
   ok(!e.isUnlocked('businessIncome'));
-  const need = (BI.unlock as { businessesOwned?: number }).businessesOwned ?? 2;
-  const others = ['truck', 'fastFood', 'driveThru', 'premiumHouse', 'factory', 'franchise'] as const;
-  for (let i = 0; i < need - 1; i++) s.data.businesses[others[i]] = 1;
+  const need = (BI.unlock as { bigOwned?: number }).bigOwned ?? 3;
+  // minis never count
+  for (const b of BUSINESSES) if (b.kind === 'mini') s.data.businesses[b.id] = 1;
+  ok(!e.isUnlocked('businessIncome'), 'minis do not count');
+  const bigs = BUSINESSES.filter((b) => b.kind === 'big' && b.id !== 'stand');
+  for (let i = 0; i < need - 2; i++) s.data.businesses[bigs[i].id] = 1;
+  ok(!e.isUnlocked('businessIncome'), `${need - 1} big owned`);
+  s.data.businesses[bigs[need - 2].id] = 1;
   ok(e.isUnlocked('businessIncome'));
   ok(e.buy('businessIncome'));
   near(e.businessIncomeMultiplier(), 1 + BI.perLevel, 1e-12);
@@ -372,8 +377,11 @@ test('nextGoal: unlock vs purchase vs kitchen', () => {
   eq(g.kind, 'unlock', 'no purchase goal before the town opens (L5)');
   s.data.level = 4; s.data.maxLevelReached = 5;
   g = em.nextGoal(100)!;
-  eq(g.kind, 'stage');
+  eq(g.kind, 'business', 'the $200 Soda Vending (mini, L5) is the cheapest goal');
   eq(g.runs, 0);
+  s.data.businesses.soda = biz('soda').stages.length;
+  g = em.nextGoal(100)!;
+  eq(g.kind, 'stage');
   eq(g.label, 'Burger Stand stage 2');
   s.data.money = 0;
   g = em.nextGoal(100)!;  // 4 runs vs next level unlock (L5 Mega Burger)
@@ -411,17 +419,48 @@ test('v2 -> v3 migration is lossless; open districts seeded as seen; v2 key unto
   st.setItem(SAVE_KEYS.v2, raw);
   const s = new Save(st);
   eq(s.loadedFrom, 'v2');
-  eq(s.data.version, 3);
+  eq(s.data.version, 4);
   const d = s.data as unknown as Record<string, unknown>;
   for (const k of ['level', 'maxLevelReached', 'money', 'totalEarned', 'sound', 'music']) eq(d[k], v2[k], k);
-  for (const k of ['upgrades', 'businesses', 'settings', 'passive', 'seenUnlocks', 'tips', 'stats']) eq(JSON.stringify(d[k]), JSON.stringify(v2[k]), k);
-  eq(JSON.stringify(s.data.town.deposits), JSON.stringify({ stand: 0, truck: 0, fastFood: 0, driveThru: 0, premiumHouse: 0, factory: 0, franchise: 0 }));
+  for (const k of ['upgrades', 'settings', 'passive', 'tips', 'stats']) eq(JSON.stringify(d[k]), JSON.stringify(v2[k]), k);
+  for (const [k, v] of Object.entries(v2.businesses as Record<string, number>)) eq(s.data.businesses[k as 'stand'], v, k);
+  for (const u of v2.seenUnlocks as string[]) ok(s.data.seenUnlocks.includes(u), u);
+  eq(Object.keys(s.data.town.deposits).length, BUSINESSES.length);
+  ok(Object.values(s.data.town.deposits).every((v) => v === 0), 'all deposits 0');
   eq(s.data.town.districtsSeen, 0b111, 'oldtown, diner, riverside open at L45');
   eq(s.data.town.pos, null);
   eq(st.getItem(SAVE_KEYS.v2), raw, 'v2 key untouched');
-  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 3, 'v3 written');
+  ok(JSON.parse(st.getItem(SAVE_KEYS.main)!).version === 4, 'v4 written');
   // next load reads v3, not v2 again
   s.data.town.deposits.truck = 0; s.data.money = 5; s.write();
+  eq(new Save(st).loadedFrom, 'main');
+});
+
+test('v3 -> v4 migration: lossless, new businesses at 0, zone bit 5 clear, pos reset, v3 key untouched', () => {
+  const st = new MemStore();
+  const v3 = { ...defaultSave(), version: 3 } as Record<string, unknown>;
+  const old = { stand: 5, truck: 3, fastFood: 4, driveThru: 2, premiumHouse: 1, factory: 1, franchise: 0 };
+  const deps = { stand: 0, truck: 500, fastFood: 0, driveThru: 1234, premiumHouse: 0, factory: 77, franchise: 0 };
+  Object.assign(v3, {
+    level: 70, maxLevelReached: 71, money: 987654, totalEarned: 5e6,
+    businesses: old, town: { deposits: deps, districtsSeen: 0b1111, firstVisitDone: true, pos: [12.5, -40] },
+    seenUnlocks: ['k:factory', '_seeded'],
+  });
+  const raw = JSON.stringify(v3);
+  st.setItem(SAVE_KEYS.v3, raw);
+  const s = new Save(st);
+  eq(s.loadedFrom, 'v3');
+  eq(s.data.version, 4);
+  eq(s.data.money, 987654); eq(s.data.maxLevelReached, 71); eq(s.data.level, 70);
+  for (const [k, v] of Object.entries(old)) eq(s.data.businesses[k as 'stand'], v, `stage ${k}`);
+  for (const [k, v] of Object.entries(deps)) eq(s.data.town.deposits[k as 'stand'], v, `deposit ${k}`);
+  for (const b of BUSINESSES) if (!(b.id in old)) { eq(s.data.businesses[b.id], 0, b.id); eq(s.data.town.deposits[b.id], 0, b.id); }
+  eq(s.data.town.districtsSeen, 0b1111, 'zones 1-4 seen, bit 5 (Grand Pier) clear');
+  eq(s.data.town.firstVisitDone, true);
+  eq(s.data.town.pos, null, 'old map position reset');
+  ok(s.data.seenUnlocks.includes('b:soda'), 'already passed mini unlocks are not announced');
+  ok(!s.data.seenUnlocks.includes('b:waffle'), 'future unlocks still announced');
+  eq(st.getItem(SAVE_KEYS.v3), raw, 'v3 key untouched');
   eq(new Save(st).loadedFrom, 'main');
 });
 
@@ -448,7 +487,7 @@ test('v3 town validation: deposits clamped to [0, cost-1], bad values -> corrupt
   eq(s.loadedFrom, 'main');
   eq(s.data.town.deposits.stand, biz('stand').stages[1].cost - 1);
   eq(s.data.town.deposits.truck, 10);
-  eq(s.data.town.districtsSeen, 31, 'clamped to the 5 district bits');
+  eq(s.data.town.districtsSeen, 63, 'clamped to the 6 zone bits');
   eq(JSON.stringify(s.data.town.pos), '[3.5,-2]');
   // maxed business keeps no deposit
   const m = defaultSave(); m.businesses.stand = 5; (m.town.deposits as Record<string, number>).stand = 50;
@@ -485,6 +524,7 @@ test('town: partial deposit is kept and saved; remaining + nextGoal use it; comp
   eq(s2.data.money, 0);
   // nextGoal counts the remaining part
   s.data.money = cost - 150;
+  s.data.businesses.soda = biz('soda').stages.length; // the cheaper L5 mini would be the goal otherwise
   let g = em.nextGoal(100)!;
   eq(g.kind, 'stage'); eq(g.remaining, cost - 150); eq(g.runs, 0);
   // drain in small steps: exactly one purchase, deposit resets, total spent = cost

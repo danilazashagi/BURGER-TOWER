@@ -1,37 +1,39 @@
-// Burger Town (replaces the Empire screen): a walkable town with one pad per business. Own THREE.Scene + camera on
-// the shared renderer, light rig matching the run (hemisphere + one shadowed sun) so shared material kinds reuse
-// their programs. The player walks (kinematic, grid collision), stands on a pad, and after a short dwell the
-// balance drains into the business's next stage (partial pay is kept as a saved deposit). Districts open with
-// their kitchen level and play a one-time barrier-fold moment on the first visit. Models: town.glb / player.glb
-// when loaded (lazy), else empire.glb stages scaled up + people.glb stand-in, else procedural placeholders.
+// Burger Plaza (Empire v2, replaces Burger Town): a walkable island plaza with one buy pad per business. Own
+// THREE.Scene + camera on the shared renderer, light rig like the run (hemisphere + one shadowed sun following the
+// focus). The player walks (kinematic, grid collision), stands on a pad, and after a short dwell the balance
+// drains into the business's next stage in small portions (coins fly from the player into the pad; a partial pay is
+// kept as a saved deposit). Zones open with their level; the first visit after that plays a skippable opening
+// (gate walls sink in a wave, tiles flip in, banner). Models: plaza.glb / mini.glb / biz_<z>.glb / player.glb when
+// loaded (lazy, applied on idle screens or while nothing is paying), else procedural placeholders.
 
 import * as THREE from 'three';
 import { BUSINESSES, type BusinessId } from '../config/economy';
-import { DISTRICTS, PLOTS, TOWN, padFillTime, type DistrictId } from '../config/town';
+import { PLAZA_LAYOUT, type Rect } from '../config/plazaLayout';
+import { TOWN, ZONES, padFillTime, type ZoneId } from '../config/town';
 import type { BusinessInfo } from '../meta/Empire';
-import { Assets, loadEmpireAssets, loadFinishAssets, loadTownAssets, type GltfLite } from '../render/Assets';
-import { canvasTexture, warmGpu } from '../render/geo';
+import { loadFinishAssets, type GltfLite } from '../render/Assets';
+import { warmGpu } from '../render/geo';
 import { Particles } from '../render/Particles';
-import { Batcher } from './town/Batcher';
+import { Businesses, Crowd } from './town/Biz';
 import { Controls } from './town/Controls';
 import { Grid } from './town/Grid';
-import { buildGround, type GroundBuild, type Rect } from './town/Ground';
-import { parseTownGlb, updateChunkLod, type FenceApi, type TownGlbData } from './town/TownGlb';
+import { PadCoins, PadDecals } from './town/PadDecals';
+import { PlazaMap } from './town/PlazaMap';
+import { loadPlayerFile, loadPlazaFile, plazaFileOrder } from './town/PlazaLoad';
+import { Player } from './town/Player';
 import { fitShadow, viewRectRel } from './town/TownView';
 
 const SUN_OFFSET = new THREE.Vector3(16, 34, 14);
-import { Life } from './town/Life';
-import { Player } from './town/Player';
-import { Plots } from './town/Plots';
-import type { SfxId } from '../audio/Audio';
+
+/** Town sound events (new CC0 names; Game falls back to existing events when the manifest lacks them). */
+export type TownSfx = 'pad_coin' | 'pad_done' | 'build' | 'zone_open' | 'money_tick' | 'click' | 'error';
 
 export interface TownHost {
   renderer: THREE.WebGLRenderer;
   environment: THREE.Texture | null;
-  standModel: (tier: number) => THREE.Object3D;
   info: (id: BusinessId) => BusinessInfo;
   money: () => number;
-  /** 1-based highest level reached (district gates). */
+  /** 1-based highest level reached (zone gates). */
   maxLevel: () => number;
   /** Moves up to `amount` from money into the pad of `id`; returns what moved and the new stage (0 = none). */
   pay: (id: BusinessId, amount: number) => { paid: number; stage: number };
@@ -41,13 +43,14 @@ export interface TownHost {
   canDrain: () => boolean;
   districtsSeen: () => number;
   markDistrictsSeen: (mask: number) => void;
-  sfx: (id: SfxId) => void;
+  /** `step` = rising-pitch index (pad_coin). */
+  sfx: (id: TownSfx, step?: number) => void;
   /** A stage was bought on the map (after the deposit completed). */
   onBuilt: (id: BusinessId, stage: number) => void;
   /** The money changed by a drain step (HUD count-down). */
   onDrain: (id: BusinessId, paid: number) => void;
   onPlayStop: () => void;
-  /** A lazily loaded model arrived while the town is closed: prepare() it on the next idle screen. */
+  /** A lazily loaded model arrived while the plaza is closed: prepare() it on the next idle screen. */
   modelsArrived?: () => void;
 }
 
@@ -55,8 +58,14 @@ export type PadState = 'locked' | 'max' | 'ready' | 'partial' | 'broke';
 
 export interface PadView {
   id: BusinessId;
+  /** Decal instance index. */
+  i: number;
+  zone: ZoneId;
+  big: boolean;
   x: number;
   z: number;
+  w: number;
+  d: number;
   state: PadState;
   info: BusinessInfo;
   /** Player inside the trigger. */
@@ -69,76 +78,31 @@ export interface PadView {
   /** Must step off before it drains again (after a purchase / spawn on it). */
   rearm: boolean;
   budget: number;
-  mat: THREE.ShaderMaterial;
-  mesh: THREE.Mesh;
   flowT: number;
+  coinT: number;
+  /** Time the pad was last paid into (tag pulse). */
+  payT: number;
 }
 
 const tmpV = new THREE.Vector3();
 const tmpMove = { x: 0, z: 0 };
 
-// ---------------------------------------------------------------- pad decal shader (one program, a material per pad)
-
-const PAD_VS = /* glsl */`
-varying vec2 vUv;
-void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const PAD_FS = /* glsl */`
-uniform vec3 uRing; uniform vec3 uArcCol; uniform float uArc; uniform float uDwell; uniform float uLocked; uniform float uTime; uniform float uPulse; uniform float uAlpha;
-varying vec2 vUv;
-const float PI = 3.14159265;
-void main() {
-  float r = length(vUv);
-  if (r > 1.0) discard;
-  float a = atan(vUv.x, vUv.y); // 0 at the top (screen up = north), clockwise
-  float u = fract(a / (2.0 * PI) + 1.0);
-  float aa = fwidth(r) * 1.5;
-  float ring = smoothstep(0.70 - aa, 0.70 + aa, r) * (1.0 - smoothstep(0.96 - aa, 0.96 + aa, r));
-  float inner = 1.0 - smoothstep(0.62 - aa, 0.62 + aa, r);
-  vec3 col = vec3(1.0);
-  float alpha = 0.0;
-  if (uLocked > 0.5) {
-    float dash = step(0.5, fract(u * 18.0));
-    col = vec3(0.16, 0.18, 0.22);
-    alpha = ring * dash * 0.85 + inner * 0.35;
-  } else {
-    float pulse = 1.0 + uPulse * 0.08 * sin(uTime * 4.0);
-    float arc = step(u, uArc) * ring;
-    col = mix(uRing, uArcCol, arc);
-    alpha = ring * 0.92 * pulse;
-    // dwell: a white band closing just inside the ring
-    float band = smoothstep(0.62 - aa, 0.62 + aa, r) * (1.0 - smoothstep(0.69 - aa, 0.69 + aa, r)) * step(u, uDwell);
-    col = mix(col, vec3(1.0), band);
-    alpha = max(alpha, band);
-    // inner disc: soft white with a coin dot
-    float dot = 1.0 - smoothstep(0.24 - aa, 0.24 + aa, r);
-    col = mix(col, mix(vec3(1.0), vec3(1.0, 0.82, 0.25), dot), inner * (1.0 - ring));
-    alpha = max(alpha, inner * (0.42 + dot * 0.5));
-  }
-  gl_FragColor = vec4(col, alpha * uAlpha);
-}`;
-
-function padMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    vertexShader: PAD_VS, fragmentShader: PAD_FS, transparent: true, depthWrite: false,
-    uniforms: {
-      uRing: { value: new THREE.Color('#43c35a') }, uArcCol: { value: new THREE.Color('#ffc21f') }, uArc: { value: 0 }, uDwell: { value: 0 },
-      uLocked: { value: 0 }, uTime: { value: 0 }, uPulse: { value: 0 }, uAlpha: { value: 1 },
-    },
-  });
-}
-
-const COL_READY = new THREE.Color('#43c35a');
-const COL_PARTIAL = new THREE.Color('#ffffff');
-const COL_GOLD = new THREE.Color('#ffc21f');
-const COL_DRAIN = new THREE.Color('#2fd65a');
-
-/** Town models that have arrived (module-level so a prefetch before the scene exists is applied at its first open). */
-const GOT: { empire: THREE.Object3D | null; people: GltfLite | null; town: GltfLite | null; player: GltfLite | null } = { empire: null, people: null, town: null, player: null };
-/** Starts the lazy town model loads (idempotent: the loaders cache their promises). */
-export function prefetchTownModels(done?: () => void): void {
-  void loadEmpireAssets().then((root) => { GOT.empire = root; done?.(); });
-  void loadFinishAssets().then(({ people }) => { GOT.people = people; done?.(); });
-  void loadTownAssets().then(({ town, player }) => { GOT.town = town; GOT.player = player; done?.(); });
+/** Plaza models that have arrived (module level: a prefetch before the scene exists is applied at its first open). */
+const GOT = new Map<string, GltfLite>();
+let gotPeople: GltfLite | null = null;
+let prefetching = false;
+/** Starts the lazy plaza model loads one after another (idempotent). `openZones` = zones open now (order). */
+export function prefetchTownModels(done?: () => void, openZones = 1): void {
+  void loadPlayerFile().then((g) => { if (g) { GOT.set('player.glb', g); done?.(); } });
+  void loadFinishAssets().then(({ people }) => { if (people) { gotPeople = people; done?.(); } });
+  if (prefetching) return;
+  prefetching = true;
+  const order = plazaFileOrder(openZones);
+  const next = (i: number): void => {
+    if (i >= order.length) return;
+    void loadPlazaFile(order[i]).then((g) => { if (g) { GOT.set(order[i], g); done?.(); } next(i + 1); });
+  };
+  next(0);
 }
 
 export class TownScene {
@@ -147,55 +111,48 @@ export class TownScene {
   readonly pads: PadView[] = [];
   readonly player = new Player();
   readonly controls: Controls;
-  readonly pos = { x: TOWN.spawn.x, z: TOWN.spawn.z };
+  readonly pos = { x: PLAZA_LAYOUT.spawn.x, z: PLAZA_LAYOUT.spawn.z };
   /** Dev/test steering override (world direction, magnitude 0..1); null = real input. */
   moveOverride: { x: number; z: number } | null = null;
-  /** District opening moment in progress (input frozen, skippable). */
-  moment: { ids: DistrictId[]; t: number; from: THREE.Vector3; to: THREE.Vector3 } | null = null;
+  /** Zone opening moment in progress (input frozen, skippable). */
+  moment: { ids: ZoneId[]; t: number; started: boolean; from: THREE.Vector3; to: THREE.Vector3 } | null = null;
   /** Ground speed (m/s), for the HUD / tests. */
   speed = 0;
   private host: TownHost;
-  private ground: GroundBuild;
-  private plots: Plots;
-  private life: Life;
-  private batcher: Batcher;
+  readonly map: PlazaMap;
+  private biz: Businesses;
+  private crowd: Crowd;
+  private decals: PadDecals;
+  private coins: PadCoins;
   private particles: Particles;
   private grid: Grid;
   private sun: THREE.DirectionalLight;
-  private playStop: THREE.Mesh;
   private playArmed = false;
   private vx = 0;
   private vz = 0;
   private yaw = 0;
   private focus = new THREE.Vector3();
   private focusV = new THREE.Vector3();
-  private dist: number = TOWN.camera.distDesktop;
+  private dist: number = 26;
   private portrait = false;
   private time = 0;
   private active = false;
   private warmed = false;
   private writeT = 0;
-  private glb = { empire: false, town: false, player: false, people: false };
-  private colliders: Rect[] = [];
-  /** Fences in use (procedural until town.glb replaces them). */
-  private fences: FenceApi;
-  private glbData: TownGlbData | null = null;
+  private coinSfxT = 0;
+  private applied = new Set<string>();
+  private camBounds: Rect = [-20, -20, 20, 17];
   /** Ground rect the camera sees, relative to the focus (recomputed when the camera pose changes). */
   private viewRel = [-20, -30, 20, 12];
   private viewDirty = true;
-  /** Raised block rects (town.glb): the player stands on blockTop there. */
-  private blocks: Rect[] = [];
-  private blockTop = 0;
-  private py = 0;
-  private spawnAt = { x: TOWN.spawn.x as number, z: TOWN.spawn.z as number };
-  private bounds = { x0: -20, z0: -20, x1: 20, z1: 25 };
   private rt: THREE.WebGLRenderTarget | null = null;
+  private applyT = 0;
 
   constructor(host: TownHost) {
     this.host = host;
     const sky = new THREE.Color('#bfe6fb');
     this.scene.background = sky;
-    this.scene.fog = new THREE.Fog(sky, 70, 170);
+    this.scene.fog = new THREE.Fog(sky, 75, 190);
     this.scene.environment = host.environment;
     this.scene.environmentIntensity = 0.4;
     this.scene.add(new THREE.HemisphereLight('#fff3e0', '#8fb6dc', 1.05));
@@ -205,184 +162,127 @@ export class TownScene {
     this.sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.05;
-    const sc = this.sun.shadow.camera;
-    sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 140;
     this.scene.add(this.sun, this.sun.target);
     this.particles = new Particles(this.scene);
 
-    this.ground = buildGround();
-    this.scene.add(this.ground.group);
-    this.fences = this.ground.fences;
-    this.plots = new Plots({ standModel: host.standModel });
-    this.plots.onRise = (v) => this.riseFx(v.id);
-    this.scene.add(this.plots.group);
-    this.life = new Life();
-    this.scene.add(this.life.group);
+    this.map = new PlazaMap();
+    this.map.fx = {
+      dust: (x, z, c) => { this.particles.dust(x, 0.3, z, c, 5, 1.0, 0.16); this.particles.puff(x, 0.4, z, '#f4efe6', 1, 0.35); },
+      confetti: (x, z) => this.particles.confettiBurst(x, 2, z, 70, 9),
+    };
+    this.scene.add(this.map.group);
+    this.biz = new Businesses(this.map.lots);
+    this.biz.onRise = (v) => this.riseFx(v.id);
+    this.scene.add(this.biz.group);
+    this.crowd = new Crowd();
+    this.scene.add(this.crowd.group);
     this.scene.add(this.player.root);
-    this.batcher = new Batcher(this.scene);
-
-    // pads + Play stop
-    for (const b of BUSINESSES) {
-      const P = PLOTS[b.id];
-      const mat = padMaterial();
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(TOWN.pad.radius * 2.2, TOWN.pad.radius * 2.2), mat);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(P.padX, 0.13, P.padZ);
-      mesh.renderOrder = 2;
-      this.scene.add(mesh);
-      this.pads.push({ id: b.id, x: P.padX, z: P.padZ, state: 'locked', info: host.info(b.id), inside: false, dwell: 0, draining: false, flowing: false, rearm: false, budget: 0, mat, mesh, flowT: 0 });
-    }
-    const stopTex = canvasTexture(256, 256, (c) => {
-      c.beginPath(); c.arc(128, 128, 124, 0, Math.PI * 2); c.fillStyle = '#ffffff'; c.fill();
-      c.beginPath(); c.arc(128, 128, 104, 0, Math.PI * 2); c.fillStyle = '#2fbf4f'; c.fill();
-      c.beginPath(); c.arc(128, 128, 92, 0, Math.PI * 2); c.fillStyle = '#43c35a'; c.fill();
-      c.beginPath(); c.moveTo(102, 78); c.lineTo(102, 178); c.lineTo(184, 128); c.closePath(); c.fillStyle = '#ffffff'; c.fill();
+    BUSINESSES.forEach((b, i) => {
+      const s = this.map.pads.get(b.id)!;
+      this.pads.push({ id: b.id, i, zone: b.zone as ZoneId, big: b.kind === 'big', x: s.x, z: s.z, w: s.w, d: s.d, state: 'locked', info: host.info(b.id), inside: false, dwell: 0, draining: false, flowing: false, rearm: false, budget: 0, flowT: 0, coinT: 0, payT: -9 });
     });
-    this.playStop = new THREE.Mesh(new THREE.CircleGeometry(TOWN.playStop.radius, 40), new THREE.MeshBasicMaterial({ map: stopTex, transparent: true, depthWrite: false }));
-    this.playStop.rotation.x = -Math.PI / 2;
-    this.playStop.position.set(TOWN.playStop.x, 0.14, TOWN.playStop.z);
-    this.playStop.renderOrder = 2;
-    this.scene.add(this.playStop);
+    this.decals = new PadDecals(this.pads, 0.035);
+    this.scene.add(this.decals.mesh);
+    this.coins = new PadCoins();
+    this.coins.onLand = (i, x, z) => {
+      this.decals.kick(i, 0.55, 0.22);
+      if (Math.random() < 0.5) this.particles.sparkle(x, 0.25, z, '#ffe066', 2, 1.6);
+    };
+    this.scene.add(this.coins.mesh);
 
-    this.grid = new Grid(TOWN.bounds);
+    const W = PLAZA_LAYOUT.world;
+    this.grid = new Grid(W);
     this.controls = new Controls(host.renderer.domElement);
     this.controls.onAnyInput = () => { if (this.moment && this.moment.t > 0.15) this.endMoment(); };
-    this.rebuildColliders();
-    if (Assets.empire) GOT.empire = Assets.empire;
-    this.applyPending();
-    this.registerCrowd();
+    this.applyPending(true);
+    this.syncState();
   }
 
   // ------------------------------------------------------------ assets
 
-  /** Starts / applies the lazy town models (safe to call repeatedly; applies whatever has arrived). */
+  /** Starts the lazy plaza models (safe to call repeatedly). Arrivals are applied on idle screens only. */
   loadModels(): void {
-    // arrivals are only applied in prepare() / open() (idle screens), never from the promise (it may land mid-run)
-    prefetchTownModels(() => { if (this.pendingModels()) this.host.modelsArrived?.(); });
+    prefetchTownModels(() => { if (this.pendingModels() && !this.active) this.host.modelsArrived?.(); }, this.openZoneCount());
   }
 
-  /** True if a loaded model has not been applied yet. */
+  private openZoneCount(): number { let n = 0; for (const z of ZONES) if (this.zoneOpen(z.id)) n++; return Math.max(1, n); }
+
   private pendingModels(): boolean {
-    const g = GOT;
-    return (!!g.town && !this.glb.town) || (!!g.player && !this.glb.player) || (!!g.empire && !this.glb.empire && !this.glb.town) || (!!g.people && !this.glb.people && !this.glb.player);
+    for (const k of GOT.keys()) if (!this.applied.has(k)) return true;
+    return !!gotPeople && !this.applied.has('people') && !this.applied.has('player.glb');
   }
 
-  private applyPending(): void {
-    if (this.active) return;
-    const g = GOT;
+  /** Applies arrived models. `force` = an idle screen; in the plaza only when nothing is paying / building. */
+  private applyPending(force = false): void {
+    if (!force && this.active && (this.moment || this.pads.some((p) => p.draining || p.dwell > 0) || this.biz.views.some((v) => v.buildT >= 0))) return;
     let changed = false;
-    if (g.town && !this.glb.town) { this.applyTown(g.town); changed = true; }
-    if (g.empire && !this.glb.empire && !this.glb.town) { this.applyEmpire(g.empire); changed = true; }
-    if (g.player && !this.glb.player && this.player.applyGlb(g.player, null)) { this.glb.player = true; changed = true; }
-    if (g.people && !this.glb.people && !this.glb.player && this.player.applyGlb(null, g.people)) { this.glb.people = true; changed = true; }
-    if (changed) this.afterGlb();
-  }
-
-  private afterGlb(): void {
-    this.registerCrowd();
-    this.syncState();
-    this.warmed = false;
-  }
-
-  private applyEmpire(root: THREE.Object3D): void {
-    this.glb.empire = true;
-    this.plots.applyGlb(root, 'empire');
-    const figs: THREE.Object3D[] = [], cars: THREE.Object3D[] = [];
-    root.traverse((o) => {
-      if (/^prop_customer_[a-z]$/.test(o.name)) figs.push(o);
-      else if (/^prop_car_/.test(o.name) && o.name !== 'prop_car_delivery') cars.push(o);
-    });
-    if (!this.glb.town) this.life.setTemplates(figs, cars, 2, 3.4);
-  }
-
-  private applyTown(g: GltfLite): void {
-    const d = parseTownGlb(g.scene);
-    if (!d) { console.info('town.glb: not in the expected format, keeping the procedural town'); this.glb.town = true; return; }
-    this.glb.town = true;
-    this.glbData = d;
-    const root = g.scene;
-    this.plots.applyGlb(root, 'town');
-    const scaffold = d.templates.get('prop_scaffold');
-    if (scaffold) this.plots.setScaffold(scaffold);
-    const figs: THREE.Object3D[] = [], cars: THREE.Object3D[] = [];
-    for (const [k, o] of d.templates) {
-      if (/^prop_ped_[a-z]$/.test(k)) figs.push(o);
-      else if (/^prop_car_[a-z]+$/.test(k)) cars.push(o);
+    const plaza = GOT.get('plaza.glb');
+    if (plaza && !this.applied.has('plaza.glb')) {
+      this.applied.add('plaza.glb');
+      if (this.map.applyGlb(plaza.scene)) {
+        changed = true;
+        // the GLB layout may move lots / pads
+        for (const p of this.pads) { const s = this.map.pads.get(p.id)!; p.x = s.x; p.z = s.z; p.w = s.w; p.d = s.d; }
+        for (const v of this.biz.views) { const l = this.map.lots.get(v.id)!; v.root.position.set(l.x, TOWN.lotY, l.z); }
+        this.decals.relayout(this.pads);
+        const T = this.map.templates;
+        if (T.has('prop_pad_big') || T.has('prop_pad_mini')) this.decals.useFrames(T.get('prop_pad_big') ?? null, T.get('prop_pad_mini') ?? null, this.scene);
+        const coin = T.get('prop_coin'); if (coin) this.coins.useTemplate(coin);
+        const sc = T.get('prop_scaffold'); if (sc) this.biz.setScaffold(sc);
+        const peds = [...T.keys()].filter((k) => /^prop_customer_/.test(k)).sort().map((k) => T.get(k)!);
+        if (peds.length) this.crowd.useTemplates(peds);
+      }
     }
-    this.life.setTemplates(figs, cars, 1, 1);
-    this.life.applyGlb(d.walks, d.queues, d.crossX);
-    // the GLB map replaces the whole procedural ground (lawn, paving, decor, fences, water)
-    this.ground.group.visible = false;
-    this.ground.fences.setLocked(() => false);
-    this.scene.add(d.group);
-    this.fences = d.fences;
-    this.blocks = d.blocks;
-    this.blockTop = d.blockTop;
-    if (d.playStop) { this.playStop.position.set(d.playStop.x, d.blockTop + 0.02, d.playStop.z); this.playStop.visible = !d.templates.has('prop_playstop'); }
-    if (d.spawn) { this.spawnAt.x = d.spawn.x; this.spawnAt.z = d.spawn.z; }
-    for (const p of this.pads) {
-      const e = d.pads.get(p.id);
-      if (e) { p.x = e.x; p.z = e.z; p.mesh.position.set(e.x, d.blockTop + 0.155, e.z); p.mesh.scale.setScalar(0.93); } // ring on prop_pad's track (r 1.0-1.35)
+    for (const f of ['mini.glb', 'biz_1.glb', 'biz_2.glb', 'biz_3.glb', 'biz_4.glb', 'biz_5.glb', 'biz_6.glb']) {
+      const g = GOT.get(f);
+      if (!g || this.applied.has(f)) continue;
+      this.applied.add(f);
+      if (this.biz.applyGlb(g.scene).length) changed = true;
+      if (!force) break; // one file per call in the plaza (spread the merge cost)
     }
-    // collision: the chunks' colliders, water outside the bridges (plots are added in rebuildColliders)
-    const extra: Rect[] = [...d.colliders];
-    for (const w of d.water) {
-      // split each water rect along x around the bridges that cross it
-      let x = w[0];
-      const cuts = d.bridges.filter((b) => b[0] < w[2] && b[2] > w[0] && b[1] < w[3] && b[3] > w[1]).sort((a, b) => a[0] - b[0]);
-      for (const b of cuts) { if (b[0] > x) extra.push([x, w[1], b[0], w[3]]); x = Math.max(x, b[2]); }
-      if (x < w[2]) extra.push([x, w[1], w[2], w[3]]);
-    }
-    this.rebuildColliders(extra, false);
+    const pl = GOT.get('player.glb');
+    if (pl && !this.applied.has('player.glb') && this.player.applyGlb(pl, null)) { this.applied.add('player.glb'); changed = true; }
+    if (gotPeople && !this.applied.has('player.glb') && !this.applied.has('people') && this.player.applyGlb(null, gotPeople)) { this.applied.add('people'); changed = true; }
+    if (changed) { this.syncState(); this.warmed = false; }
   }
 
-  private registerCrowd(): void {
-    this.batcher.dispose();
-    for (const v of this.plots.views) for (const c of v.crowd) this.batcher.add(c.node, c.node, c.idle);
-    this.life.register(this.batcher);
-    this.batcher.build();
-  }
+  // ------------------------------------------------------------ layout / state
 
-  // ------------------------------------------------------------ layout
-
-  private rebuildColliders(extra: Rect[] = [], procedural = true): void {
-    this.colliders = procedural ? [...this.ground.colliders, ...extra] : extra;
-    for (const v of this.plots.views) {
-      const x = v.root.position.x, z = v.root.position.z;
-      this.colliders.push([x - v.hw + 0.3, z - v.hd + 0.3, x + v.hw - 0.3, z + v.hd - 0.3]);
-    }
-    this.grid.clear();
-    for (const r of this.colliders) this.grid.block(r[0], r[1], r[2], r[3]);
-    // pads and the Play stop always stay reachable
-    for (const p of this.pads) this.grid.open(p.x - 1.6, p.z - 1.6, p.x + 1.6, p.z + 1.6);
-    const ps = this.playStop.position;
-    this.grid.open(ps.x - 2, ps.z - 2, ps.x + 2, ps.z + 2);
-    this.composeGrid();
-  }
-
-  private districtOpen(d: (typeof DISTRICTS)[number]): boolean { return this.host.maxLevel() >= d.openLevel; }
+  private zoneOpen(z: ZoneId): boolean { return this.host.maxLevel() >= ZONES[z - 1].openLevel; }
 
   private composeGrid(): void {
-    const locked: Rect[] = [];
-    const b = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: TOWN.bounds[3] };
-    for (const d of DISTRICTS) {
-      if (!this.districtOpen(d)) { locked.push([d.lock[0] - 0.6, d.lock[1] - 0.6, d.lock[2] + 0.6, d.lock[3] + 0.6]); continue; }
-      b.x0 = Math.min(b.x0, d.rect[0]); b.z0 = Math.min(b.z0, d.rect[1]); b.x1 = Math.max(b.x1, d.rect[2]);
+    const g = this.grid, W = PLAZA_LAYOUT.world;
+    g.clear();
+    g.block(W[0], W[1], W[2], W[3]);
+    const cb: Rect = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const z of ZONES) {
+      if (!this.zoneOpen(z.id)) continue;
+      const b = this.map.zoneBounds.get(z.id)!;
+      g.open(b[0], b[1], b[2], b[3]);
+      const c = this.map.zoneCamera.get(z.id)!;
+      cb[0] = Math.min(cb[0], c[0]); cb[1] = Math.min(cb[1], c[1]); cb[2] = Math.max(cb[2], c[2]); cb[3] = Math.max(cb[3], c[3]);
     }
-    if (!Number.isFinite(b.x0)) { b.x0 = -16; b.z0 = -20; b.x1 = 16; }
-    this.bounds = b;
-    this.grid.compose(locked);
+    if (Number.isFinite(cb[0])) this.camBounds = cb;
+    // sunk gate walls between two open zones become floor
+    for (const zl of PLAZA_LAYOUT.zones) {
+      if (!this.zoneOpen(zl.id)) continue;
+      for (const gt of zl.gates) {
+        if (!this.zoneOpen(gt.from)) continue;
+        const r = gt.run, t = TOWN.wall.t / 2 + 0.3;
+        if (r.z0 === r.z1) g.open(Math.min(r.x0, r.x1) + 0.8, r.z0 - t, Math.max(r.x0, r.x1) - 0.8, r.z0 + t);
+        else g.open(r.x0 - t, Math.min(r.z0, r.z1) + 0.8, r.x0 + t, Math.max(r.z0, r.z1) - 0.8);
+      }
+    }
+    for (const l of this.map.lots.values()) g.block(l.x - l.w / 2 + 0.35, l.z - l.d / 2 + 0.35, l.x + l.w / 2 - 0.35, l.z + l.d / 2 - 0.35);
+    for (const c of this.map.colliders) g.block(c[0], c[1], c[2], c[3]);
+    g.compose([]);
   }
 
-  /** Re-reads stages, district gates and pad states (after a purchase, an external reload, a level-up). */
+  /** Re-reads stages, zone gates and pad states (after a purchase, an external reload, a level-up). */
   syncState(): void {
-    this.plots.setStages((id) => this.host.info(id).stage);
-    this.fences.setLocked((id) => {
-      const d = DISTRICTS.find((x) => x.id === id)!;
-      return !this.districtOpen(d) || (this.moment?.ids.includes(id) ?? false);
-    });
-    if (this.moment) for (const id of this.moment.ids) this.fences.fold(id);
-    this.life.setState((id) => this.districtOpen(DISTRICTS.find((x) => x.id === id)!), (id) => this.host.info(id).stage);
+    this.biz.setStages((id) => this.host.info(id).stage);
+    this.map.setZones((z) => this.zoneOpen(z) && !(this.moment && !this.moment.started && this.moment.ids.includes(z)));
+    this.crowd.set(this.biz.views, this.map.queues);
     this.composeGrid();
     this.refreshPads();
   }
@@ -393,14 +293,10 @@ export class TownScene {
     const money = this.host.money();
     this.lastMoney = money;
     for (const p of this.pads) {
-      if (only && p !== only) { this.padState(p, money); continue; }
-      p.info = this.host.info(p.id);
-      this.padState(p, money);
+      if (!only || p === only) p.info = this.host.info(p.id);
+      const i = p.info;
+      p.state = !i.unlocked ? 'locked' : i.remaining === null ? 'max' : money >= i.remaining ? 'ready' : money > 0 ? 'partial' : 'broke';
     }
-  }
-  private padState(p: PadView, money: number): void {
-    const info = p.info;
-    p.state = !info.unlocked ? 'locked' : info.remaining === null ? 'max' : money >= info.remaining ? 'ready' : money > 0 ? 'partial' : 'broke';
   }
 
   // ------------------------------------------------------------ lifecycle
@@ -408,14 +304,11 @@ export class TownScene {
   /** Builds GPU state ahead of the first open (results idle): programs incl. shadow depth + textures. */
   prepare(): void {
     this.loadModels();
-    this.applyPending();
+    this.applyPending(true);
     if (this.warmed) return;
     this.syncState();
     this.placeCamera(true);
-    this.glbData?.culler.showAll();
-    this.batcher.setWindow(-Infinity, -Infinity, Infinity, Infinity);
     this.scene.updateMatrixWorld();
-    this.batcher.update(this.time);
     warmGpu(this.host.renderer, this.scene, this.camera);
     // renderer.compile() builds no shadow-depth programs: render once into a tiny target with everything visible
     const r = this.host.renderer;
@@ -428,59 +321,61 @@ export class TownScene {
     r.setRenderTarget(prev);
     for (const o of hidden) o.visible = false;
     this.syncState();
-    this.cullView(true);
     this.warmed = true;
   }
 
   /**
-   * Shows the town. `spawn`: a business id (spawn beside its pad, facing it), 'saved' (last position) or 'home'
-   * (beside the Play stop). Returns the districts whose opening moment starts now.
+   * Shows the plaza. `spawn`: a business id (spawn in front of its pad, facing it), 'saved' (last position) or 'home'
+   * (beside the Play stop). Returns the zones whose opening moment starts now.
    */
-  open(spawn: BusinessId | 'saved' | 'home', saved: [number, number] | null): DistrictId[] {
-    this.applyPending();
+  open(spawn: BusinessId | 'saved' | 'home', saved: [number, number] | null): ZoneId[] {
+    this.applyPending(true);
     this.active = true;
     this.controls.active = true;
     this.controls.reset();
     this.moveOverride = null;
     this.particles.clear();
+    this.coins.clear();
     if (!this.warmed) this.prepare();
     this.syncState();
-    // spawn
-    let sx = this.spawnAt.x, sz = this.spawnAt.z, face = Math.PI;
+    let sx = this.map.spawn.x, sz = this.map.spawn.z, face = Math.PI;
+    const ps = this.map.playStop;
     if (spawn !== 'saved' && spawn !== 'home') {
       const p = this.pads.find((x) => x.id === spawn)!;
-      sx = p.x; sz = p.z + TOWN.pad.radius + 1.9; face = Math.PI;
-    } else if (spawn === 'saved' && saved && Math.hypot(saved[0] - this.playStop.position.x, saved[1] - this.playStop.position.z) > TOWN.playStop.radius + 1.2) { sx = saved[0]; sz = saved[1]; face = Math.PI; }
+      sx = p.x; sz = p.z + p.d / 2 + 1.7;
+    } else if (spawn === 'saved' && saved && Math.hypot(saved[0] - ps.x, saved[1] - ps.z) > TOWN.playStopRadius + 1.2 && !this.grid.blocked(saved[0], saved[1], TOWN.player.radius)) {
+      sx = saved[0]; sz = saved[1];
+    }
     this.grid.nearestFree(sx, sz, TOWN.player.radius, this.pos);
     this.vx = this.vz = 0;
     this.speed = 0;
     this.yaw = face;
-    this.py = this.groundY(this.pos.x, this.pos.z);
-    this.player.root.position.set(this.pos.x, this.py, this.pos.z);
+    this.player.root.position.set(this.pos.x, 0, this.pos.z);
     this.player.root.rotation.y = this.yaw;
     for (const p of this.pads) { p.dwell = 0; p.draining = false; p.budget = 0; p.inside = this.insidePad(p); p.rearm = p.inside; }
     this.playArmed = !this.onStop();
     this.placeCamera(true);
-    this.cullView(true);
-    // district opening moments: newly opened districts not yet seen
+    // zone opening moments: newly opened zones not yet seen (zone 1 opens the plaza without a moment)
     const seen = this.host.districtsSeen();
-    const fresh: DistrictId[] = [];
+    const fresh: ZoneId[] = [];
     let mask = seen;
-    DISTRICTS.forEach((d, i) => {
-      if (!this.districtOpen(d) || seen & (1 << i)) return;
-      mask |= 1 << i;
-      if (d.id !== 'oldtown') fresh.push(d.id);
-    });
+    for (const z of ZONES) {
+      const bit = 1 << (z.id - 1);
+      if (!this.zoneOpen(z.id) || seen & bit) continue;
+      mask |= bit;
+      if (z.id !== 1) fresh.push(z.id);
+    }
     if (mask !== seen) this.host.markDistrictsSeen(mask);
     if (fresh.length) this.startMoment(fresh);
     return fresh;
   }
 
-  /** Hides the town: stops any drain (writes the deposit), finishes build moments. Returns the player position. */
+  /** Hides the plaza: stops any drain (writes the deposit), finishes build moments. Returns the player position. */
   close(): [number, number] {
     this.stopAllDrains();
-    this.plots.finishAll();
+    this.biz.finishAll();
     if (this.moment) this.endMoment();
+    this.coins.clear();
     this.active = false;
     this.controls.active = false;
     this.controls.reset();
@@ -496,37 +391,45 @@ export class TownScene {
     if (any) this.host.write();
   }
 
-  /** Coin pop over every owned business (one per passive credit tick). */
+  /** Passive income tick: customers cheer, a coin sparkle over each owned business in view, `money_tick`. */
   coinTick(): void {
-    for (const v of this.plots.views) {
-      if (v.shownStage <= 0) continue;
-      this.life.coinPop(v.root.position.x, v.height + 0.6, v.root.position.z + 1);
+    this.crowd.cheer();
+    const v = this.viewRel, fx = this.focus.x, fz = this.focus.z;
+    for (const b of this.biz.views) {
+      if (b.shownStage <= 0) continue;
+      const x = b.root.position.x, z = b.root.position.z;
+      if (x < fx + v[0] || x > fx + v[2] || z < fz + v[1] || z > fz + v[3] + 4) continue;
+      this.particles.sparkle(x, b.height + 0.8, z, '#ffe066', 6, 2.2);
     }
+    this.host.sfx('money_tick');
   }
 
   // ------------------------------------------------------------ moments & FX
 
-  private startMoment(ids: DistrictId[]): void {
+  private startMoment(ids: ZoneId[]): void {
     const id = ids[ids.length - 1];
-    const to = new THREE.Vector3();
-    this.fences.signPos(id, to);
-    this.moment = { ids, t: 0, from: this.focus.clone(), to };
+    const b = this.map.boards.get(id)!;
+    const r = PLAZA_LAYOUT.zones[id - 1].rect;
+    // look a little into the new zone from its gate
+    const cx = (r[0] + r[2]) / 2, cz = (r[1] + r[3]) / 2;
+    const to = new THREE.Vector3(b.x + (cx - b.x) * 0.35, 0, b.z + (cz - b.z) * 0.35 + 3);
+    this.moment = { ids, t: 0, started: false, from: this.focus.clone(), to };
     this.syncState();
-    this.host.sfx('unlock');
   }
 
-  /** Ends (or skips) the district moment: fences down, camera back to the player. */
+  /** Ends (or skips) the zone moment: walls down, colours in, camera back to the player. */
   endMoment(): void {
     if (!this.moment) return;
+    if (!this.moment.started) for (const z of this.moment.ids) this.map.startOpening(z);
     this.moment = null;
-    this.fences.finish();
+    this.map.finishOpenings();
     this.syncState();
   }
 
   private riseFx(id: BusinessId): void {
-    const v = this.plots.views.find((x) => x.id === id)!;
+    const v = this.biz.views.find((x) => x.id === id)!;
     const x = v.root.position.x, z = v.root.position.z;
-    const s = PLOTS[id].scale;
+    const s = v.spec.kind === 'big' ? 1.6 : 0.8;
     this.particles.dust(x, 0.4, z, '#efe3cf', 30, 3.2 * s, 0.5);
     this.particles.burst(x, 1.0, z, '#c8a27a', 22, 6, 0.18);
     this.particles.confettiBurst(x, v.height + 1.5, z + 1, 90, 9);
@@ -534,6 +437,7 @@ export class TownScene {
     this.particles.ring(x, 0.5, z, '#ffffff', 30, 9, 0.12);
     this.host.sfx('build');
     this.player.cheer();
+    this.crowd.set(this.biz.views, this.map.queues);
   }
 
   // ------------------------------------------------------------ frame
@@ -543,7 +447,9 @@ export class TownScene {
     this.portrait = this.camera.aspect < 1;
     const C = TOWN.camera;
     this.camera.fov = this.portrait ? C.fovPortrait : C.fovDesktop;
-    this.dist = this.portrait ? C.distPortrait : C.distDesktop;
+    const halfW = (this.portrait ? C.viewWidthPortrait : C.viewWidthDesktop) / 2;
+    const tanH = Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect;
+    this.dist = Math.max(C.distMin, Math.min(C.distMax, halfW / tanH));
     this.camera.updateProjectionMatrix();
     this.viewDirty = true;
   }
@@ -551,7 +457,7 @@ export class TownScene {
   update(dt: number): void {
     this.time += dt;
     const P = TOWN.player;
-    // ---- input -> velocity (frozen during the district moment)
+    // ---- input -> velocity (frozen during the zone moment)
     if (this.moment) { tmpMove.x = 0; tmpMove.z = 0; }
     else if (this.moveOverride) { tmpMove.x = this.moveOverride.x; tmpMove.z = this.moveOverride.z; }
     else this.controls.read(tmpMove);
@@ -570,9 +476,7 @@ export class TownScene {
       d = Math.atan2(Math.sin(d), Math.cos(d));
       this.yaw += d * (1 - Math.exp(-dt / 0.05));
     }
-    // curb steps: ease the feet onto the block top (dt-based)
-    this.py += (this.groundY(this.pos.x, this.pos.z) - this.py) * (1 - Math.exp(-dt / 0.04));
-    this.player.root.position.set(this.pos.x, this.py, this.pos.z);
+    this.player.root.position.set(this.pos.x, 0, this.pos.z);
     this.player.root.rotation.y = this.yaw;
 
     // ---- pads
@@ -583,32 +487,41 @@ export class TownScene {
     else if (this.playArmed && !this.moment) { this.playArmed = false; this.stopAllDrains(); this.host.onPlayStop(); }
     this.player.update(dt, this.speed, anyDrain, on);
 
-    // ---- district moment
+    // ---- zone moment
     if (this.moment) {
-      this.moment.t += dt;
-      if (this.moment.t >= TOWN.openMoment + 0.5) this.endMoment();
+      const m = this.moment, MO = TOWN.openMoment;
+      m.t += dt;
+      if (!m.started && m.t >= MO.camIn) {
+        m.started = true;
+        for (const z of m.ids) this.map.startOpening(z);
+        this.host.sfx('zone_open');
+      }
+      if (m.t >= MO.hold + MO.camOut) this.endMoment();
     }
-    this.fences.update(dt, TOWN.openMoment);
-    if (!this.glbData) this.ground.water.offset.x = (this.time * 0.02) % 1;
+    this.map.update(dt, this.time);
 
-    // ---- life, plots, particles, camera
-    this.life.update(dt, this.pos);
-    this.plots.update(dt, this.time);
+    // ---- businesses, crowd, particles, camera
+    this.biz.update(dt, this.time);
+    this.crowd.update(dt, this.time);
+    this.coins.update(dt);
+    this.decals.update(dt, this.time);
     this.particles.update(dt);
     this.placeCamera(false, dt);
-    this.cullView(false);
-    if (this.glbData) for (const o of this.glbData.occluders) o.update(dt, this.camera.position, this.pos.x, this.pos.z);
-    for (const p of this.pads) p.mat.uniforms.uTime.value = this.time;
+    // lazily arrived models: at most one file per second, never mid-payment
+    this.applyT -= dt;
+    if (this.applyT <= 0) { this.applyT = 1; if (this.pendingModels()) this.applyPending(false); }
     this.scene.updateMatrixWorld();
-    this.batcher.update(this.time);
     // controls: the player's screen position (mouse steering)
     tmpV.set(this.pos.x, 0.9, this.pos.z).project(this.camera);
     this.controls.playerX = (tmpV.x * 0.5 + 0.5) * window.innerWidth;
     this.controls.playerY = (-tmpV.y * 0.5 + 0.5) * window.innerHeight;
   }
 
-  private insidePad(p: PadView): boolean { return Math.hypot(this.pos.x - p.x, this.pos.z - p.z) < TOWN.pad.radius; }
-  private onStop(): boolean { return Math.hypot(this.pos.x - this.playStop.position.x, this.pos.z - this.playStop.position.z) < TOWN.playStop.radius; }
+  private insidePad(p: PadView): boolean {
+    const m = TOWN.pad.margin;
+    return Math.abs(this.pos.x - p.x) < p.w / 2 + m && Math.abs(this.pos.z - p.z) < p.d / 2 + m;
+  }
+  private onStop(): boolean { const s = this.map.playStop; return Math.hypot(this.pos.x - s.x, this.pos.z - s.z) < TOWN.playStopRadius; }
 
   /** Pad state machine: idle → dwell (0.4 s) → drain at cost / T(cost) $/s → bought. Returns true while draining. */
   private updatePads(dt: number): boolean {
@@ -616,9 +529,12 @@ export class TownScene {
     let draining = false;
     let wrote = false;
     if (this.host.money() !== this.lastMoney) this.refreshPads(this.pads.find((p) => p.draining)); // passive ticks / drains
+    this.coinSfxT = Math.max(0, this.coinSfxT - dt);
     for (const p of this.pads) {
+      const was = p.inside;
       const inside = !this.moment && this.insidePad(p);
       p.inside = inside;
+      if (inside && !was) this.decals.kick(p.i, 0.25, p.state === 'locked' ? 0.3 : 0.9);
       p.flowT = Math.max(0, p.flowT - dt);
       p.flowing = p.flowT > 0;
       if (!inside) {
@@ -627,20 +543,36 @@ export class TownScene {
       } else if (!p.rearm && (p.state === 'ready' || p.state === 'partial') && this.host.canDrain()) {
         p.dwell = Math.min(D.dwell, p.dwell + dt);
         if (p.dwell >= D.dwell) {
-          if (!p.draining) { p.draining = true; p.budget = 0; this.writeT = 0; }
+          if (!p.draining) { p.draining = true; p.budget = 0; this.writeT = 0; p.coinT = 0; }
           const cost = p.info.nextCost!;
           p.budget += (cost / padFillTime(cost)) * dt;
           const whole = Math.floor(p.budget);
           if (whole > 0) {
             const r = this.host.pay(p.id, whole);
             p.budget -= whole;
-            if (r.paid > 0) { p.flowT = 0.25; this.refreshPads(p); this.host.onDrain(p.id, r.paid); }
+            if (r.paid > 0) { p.flowT = 0.25; p.payT = this.time; this.refreshPads(p); this.host.onDrain(p.id, r.paid); }
             if (r.paid < whole) p.budget = 0; // out of money (or the stage completed)
             if (r.stage > 0) {
               p.draining = false; p.dwell = 0; p.rearm = true; p.budget = 0;
-              this.plots.playBuild(p.id, r.stage);
+              this.host.sfx('pad_done');
+              this.decals.kick(p.i, 1, 1.2);
+              this.particles.ring(p.x, 0.2, p.z, '#ffe066', 24, 5, 0.1);
+              this.biz.playBuild(p.id, r.stage);
               this.host.onBuilt(p.id, r.stage);
               this.syncState();
+            }
+          }
+          // coins fly from the player into the pad (14/s), pitched coin sound throttled
+          if (p.flowing) {
+            p.coinT -= dt;
+            while (p.coinT <= 0) {
+              p.coinT += 1 / D.coinsPerSec;
+              this.coins.launch(this.pos.x, 1.25, this.pos.z, p.x, p.z, p.i);
+            }
+            if (this.coinSfxT <= 0) {
+              this.coinSfxT = 1 / TOWN.coinSfxPerSec;
+              const prog = p.info.nextCost ? p.info.deposit / p.info.nextCost : 0;
+              this.host.sfx('pad_coin', Math.round(prog * 28));
             }
           }
           this.writeT += dt;
@@ -652,38 +584,32 @@ export class TownScene {
         p.draining = false; p.dwell = 0; p.budget = 0;
       }
       if (p.draining) draining = true;
-      this.styleRing(p);
+      this.styleDecal(p);
     }
     return draining;
   }
 
-  private styleRing(p: PadView): void {
-    const u = p.mat.uniforms;
+  private styleDecal(p: PadView): void {
     const i = p.info;
-    p.mesh.visible = p.state !== 'max';
-    u.uLocked.value = p.state === 'locked' ? 1 : 0;
     const cost = i.nextCost ?? 1;
-    u.uArc.value = cost > 0 ? i.deposit / cost : 0;
-    (u.uRing.value as THREE.Color).copy(p.state === 'ready' ? COL_READY : COL_PARTIAL);
-    (u.uArcCol.value as THREE.Color).copy(p.draining ? COL_DRAIN : COL_GOLD);
-    u.uDwell.value = p.inside && !p.draining && !p.rearm && p.state !== 'locked' && p.state !== 'broke' ? p.dwell / TOWN.pad.dwell : 0;
-    u.uPulse.value = p.state === 'ready' && !p.inside ? 1 : 0;
+    const mode = p.state === 'max' ? 4 : p.state === 'locked' ? 2 : p.state === 'ready' ? 0 : p.state === 'broke' ? 3 : 1;
+    const dwell = p.inside && !p.draining && !p.rearm && mode < 2 ? p.dwell / TOWN.pad.dwell : p.draining ? 1 : 0;
+    this.decals.set(p.i, cost > 0 ? i.deposit / cost : 0, dwell, mode);
   }
 
   private placeCamera(snap: boolean, dt = 0): void {
     const C = TOWN.camera;
-    // follow target: the player plus a little look-ahead, clamped to the open districts
+    // follow target: the player plus a little look-ahead, clamped to the open zones
     let gx = this.pos.x + this.vx * C.lookAhead * 0.5, gz = this.pos.z - C.lead + this.vz * C.lookAhead * 0.5;
-    const b = this.bounds;
-    gx = Math.max(b.x0 + 4, Math.min(b.x1 - 4, gx));
-    gz = Math.max(b.z0 + 4, Math.min(b.z1 - 3, gz));
+    const b = this.camBounds;
+    gx = Math.max(b[0], Math.min(b[2], gx));
+    gz = Math.max(b[1], Math.min(b[3], gz));
     if (this.moment) {
-      const m = this.moment;
-      const T = TOWN.openMoment;
-      const k = m.t < 0.45 ? m.t / 0.45 : m.t > T ? Math.max(0, 1 - (m.t - T) / 0.5) : 1;
+      const m = this.moment, MO = TOWN.openMoment;
+      const k = m.t < MO.camIn ? m.t / MO.camIn : m.t > MO.hold ? Math.max(0, 1 - (m.t - MO.hold) / MO.camOut) : 1;
       const e = k * k * (3 - 2 * k);
       gx = gx + (m.to.x - gx) * e;
-      gz = gz + (m.to.z - 4 - gz) * e;
+      gz = gz + (m.to.z - gz) * e;
     }
     if (snap) { this.focus.set(gx, 0, gz); this.focusV.set(0, 0, 0); }
     else {
@@ -704,21 +630,10 @@ export class TownScene {
       viewRectRel(this.camera, this.focus, this.viewRel);
       // shadow frustum: the view rect plus a margin for casters just outside it (south-east of the view)
       const v = this.viewRel;
-      fitShadow(this.sun, SUN_OFFSET, [v[0] - 3, v[1] - 2, v[2] + 4, v[3] + 4], 0, 0, 9);
+      fitShadow(this.sun, SUN_OFFSET, [v[0] - 3, v[1] - 2, v[2] + 4, v[3] + 4], 0, 0, 12);
     }
     this.sun.position.set(this.focus.x + SUN_OFFSET.x, SUN_OFFSET.y, this.focus.z + SUN_OFFSET.z);
     this.sun.target.position.set(this.focus.x, 0, this.focus.z);
-  }
-
-  /** Prop instances and static chunk LOD follow the view window (GLB town only). */
-  private cullView(force: boolean): void {
-    const v = this.viewRel, fx = this.focus.x, fz = this.focus.z;
-    const d = this.glbData;
-    if (!d) { this.batcher.setWindow(fx + v[0] - 3, fz + v[1] - 3, fx + v[2] + 5, fz + v[3] + 5); return; }
-    // shadow casters south-east of the view still throw shadows into it: widen that side a little
-    d.culler.cull(fx + v[0] - 1, fz + v[1] - 1, fx + v[2] + 4, fz + v[3] + 4, force);
-    this.batcher.setWindow(fx + v[0] - 3, fz + v[1] - 3, fx + v[2] + 5, fz + v[3] + 5);
-    updateChunkLod(d.chunks, fx + v[0] - 4, fz - 24, fx + v[2] + 4, fz + v[3] + 6);
   }
 
   render(): void { this.host.renderer.render(this.scene, this.camera); }
@@ -731,24 +646,19 @@ export class TownScene {
     out.y = (-tmpV.y * 0.5 + 0.5) * window.innerHeight;
   }
 
-  /** District the player stands in (or the nearest open one). */
-  currentDistrict(): DistrictId {
-    for (const d of DISTRICTS) { const r = d.rect; if (this.pos.x >= r[0] - 3.5 && this.pos.x <= r[2] + 3.5 && this.pos.z >= r[1] - 3 && this.pos.z <= r[3] + 12) return d.id; }
-    return 'oldtown';
+  /** Zone the player stands in. */
+  currentZone(): ZoneId {
+    for (const zl of PLAZA_LAYOUT.zones) { const r = zl.rect; if (this.pos.x >= r[0] && this.pos.x <= r[2] && this.pos.z >= r[1] && this.pos.z <= r[3]) return zl.id; }
+    return 1;
   }
 
-  playStopPos(out: THREE.Vector3): THREE.Vector3 { return out.copy(this.playStop.position); }
+  playStopPos(out: THREE.Vector3): THREE.Vector3 { return out.set(this.map.playStop.x, 0, this.map.playStop.z); }
 
-  fenceSign(id: DistrictId, out: THREE.Vector3): boolean { return this.fences.signPos(id, out); }
+  /** Lock-board point of a zone (tag anchor). */
+  zoneBoard(id: ZoneId, out: THREE.Vector3): boolean { const b = this.map.boards.get(id); if (!b) return false; out.set(b.x, 0, b.z); return true; }
 
-  /** Ground height under (x, z): the block top on raised blocks (town.glb), else 0. */
-  private groundY(x: number, z: number): number {
-    for (const b of this.blocks) if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]) return this.blockTop;
-    return 0;
-  }
-
-  /** Height of a business's visible building top (labels). */
-  plotHeight(id: BusinessId): number { return this.plots.views.find((v) => v.id === id)!.height; }
+  /** Height of a business's visible top (labels). */
+  plotHeight(id: BusinessId): number { return this.biz.views.find((v) => v.id === id)!.height; }
 
   // ------------------------------------------------------------ dev
   /** Teleports the player (tests). */
@@ -756,12 +666,12 @@ export class TownScene {
     this.grid.nearestFree(x, z, TOWN.player.radius, this.pos);
     this.vx = this.vz = 0;
     this.placeCamera(true);
-    this.cullView(true);
   }
   debugInfo(): Record<string, unknown> {
     return {
       pos: [+this.pos.x.toFixed(2), +this.pos.z.toFixed(2)], speed: +this.speed.toFixed(2), moment: this.moment ? this.moment.ids : null,
-      glb: { ...this.glb }, player: this.player.source,
+      models: [...this.applied], map: this.map.source, player: this.player.source, zone: this.currentZone(),
+      biz: this.biz.views.filter((v) => v.source === 'glb').length,
       pads: this.pads.map((p) => ({ id: p.id, state: p.state, inside: p.inside, draining: p.draining, dwell: +p.dwell.toFixed(2), deposit: p.info.deposit, remaining: p.info.remaining, stage: p.info.stage })),
     };
   }

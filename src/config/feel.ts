@@ -23,8 +23,8 @@ export const FEEL = {
     trailBudget: 6,        // max trail sparkles per frame
   },
   land: {
-    squash: 0.3,           // squash of the landed layer at impact
-    squashDecay: 11,
+    squash: 0.34,          // squash of the landed layer at impact (juice pass: 0.3 -> 0.34)
+    squashDecay: 9.5,      // (11 -> 9.5: one more visible wobble)
     squashFreq: 34,
     rippleAmp: 0.09,       // compression wave traveling down the tower
     rippleDelayPerUnit: TALL ? 0.035 : 0.045, // seconds per unit of depth from the top (tall: reaches the plate of 12.5 u in 0.44 s)
@@ -35,7 +35,7 @@ export const FEEL = {
   },
   sway: {
     lagStiffness: TALL ? 0.45 : 0.55, // upper-tower spring stiffness relative to BALANCE.stack.swayStiffness
-    lagDamping: TALL ? 3.6 : 3.2, // underdamped -> slight overshoot on direction changes
+    lagDamping: TALL ? 3.4 : 2.9, // (juice pass: 3.6 / 3.2 -> 3.4 / 2.9) underdamped -> slight overshoot on direction changes
     lagRefHeight: TALL ? 7 : 5, // towers taller than this get a softer (heavier) upper section
     lagMinSoft: TALL ? 0.3 : 0.35,
     lagWeight: 0.9,        // how much the upper section whips relative to the base lean
@@ -66,6 +66,34 @@ export const FEEL = {
   },
   money: {
     countRate: 12,         // money counter exponential count-up rate
+  },
+  /** Juice pass 2026-12-05 (visual/audio only; every count is a per-event particle budget from the pools). */
+  juice: {
+    // tower spring (whole drawn tower squash): lower damping = a little more bounce after landings
+    springK: 260,
+    springDamp: 11,        // was 14 (hard-coded)
+    landImpulse: TALL ? 8 : 9.5, // squash impulse factor per landing (was 9; tall keeps the 12 u tower calm)
+    // pickup: anticipation pop (glow ring at the item) + kind-tinted trail
+    pickupRing: 7,         // glow ring particles at the pickup point
+    pickupRingSpeed: 2.6,
+    trailTint: 0.55,       // trail colour = white lerped toward the kind colour by this much
+    // landing splat per kind family (on top of the crumbs/dust in Game.onLand)
+    wetDrips: 2,           // tomato / cheese / egg / pickle / jalapeño / swiss: drips + a glint
+    pattySpits: 3,         // cooked patties: tiny grease spits
+    comboRing: 12,         // every 5th combo: a gold ring around the tower top
+    // stations
+    grillSparks: 10,       // upward ember fountain from the grill bed
+    grillSteam: 4,         // steam burst at the tower base
+    cheeseShine: 10,       // gold shine ring around the tower top
+    sauceSplat: 9,         // flat splat crumbs at the top (ketchup / BBQ)
+    toastEmbers: 6,
+    slicerChips: 8,        // veg chips flying from the slicer
+    // UI (DOM; skipped under prefers-reduced-motion)
+    moneyPunch: 1.22,      // money pill peak scale per coin
+    moneyGlowMs: 420,
+    buySparks: 12,         // pooled DOM sparks from a bought upgrade card
+    buySparkMs: 620,
+    floatPopOvershoot: 1.45, // floating text pop peak scale (combo texts)
   },
   /**
    * Visual stack (display list): only a sample of the real layers is drawn, each at full thickness.

@@ -1,4 +1,4 @@
-// Restaurant empire (shown as Burger Town): 7 businesses with stages, pad deposits, passive income rate, and the
+// Restaurant empire (shown as Burger Plaza): 36 businesses with stages, pad deposits, passive income rate, and the
 // results-screen "next goal" helper. UI-free; reads config/economy.ts + town.ts + content/progression, mutates Save.
 
 import type { Save } from '../core/Save';
@@ -6,7 +6,7 @@ import type { Economy } from './Economy';
 import { BUSINESSES, UPGRADES_V2, type BusinessId, type BusinessSpec } from '../config/economy';
 import { HAZARDS_V2, INGREDIENTS_V2, KITCHENS, RECIPES_V2, STATIONS_V2 } from '../config/content';
 import { ENDLESS, MILESTONES } from '../config/progression';
-import { districtOf } from '../config/town';
+import { zoneSpec } from '../config/town';
 
 export interface BusinessInfo {
   id: BusinessId;
@@ -51,6 +51,8 @@ export interface NextGoal {
 }
 
 const BY_ID = new Map<BusinessId, BusinessSpec>(BUSINESSES.map((b) => [b.id, b]));
+/** Last level that unlocks anything (zone 6 businesses reach into endless). */
+const LAST_UNLOCK = Math.max(ENDLESS.startsAfterLevel, ...BUSINESSES.map((b) => b.unlockLevel));
 
 /** Names of everything that first appears at a 1-based level (kitchen first, then business, content, upgrades, milestone). */
 export function unlockNamesAt(level: number): { kitchen: string | null; items: string[] } {
@@ -80,8 +82,8 @@ export class Empire {
   maxStage(id: BusinessId): number { return this.spec(id).stages.length; }
   isOwned(id: BusinessId): boolean { return this.stage(id) > 0; }
   isMaxed(id: BusinessId): boolean { return this.stage(id) >= this.maxStage(id); }
-  /** Level at which the business can be bought: its own unlock, but never before its town district opens. */
-  unlockLevel(id: BusinessId): number { return Math.max(this.spec(id).unlockLevel, districtOf(id).openLevel); }
+  /** Level at which the business can be bought: its own unlock, but never before its plaza zone opens. */
+  unlockLevel(id: BusinessId): number { return Math.max(this.spec(id).unlockLevel, zoneSpec(this.spec(id).zone).openLevel); }
   isUnlocked(id: BusinessId): boolean { return this.save.data.maxLevelReached >= this.unlockLevel(id); }
 
   /** Paid so far into the next stage (0 when maxed). */
@@ -180,7 +182,7 @@ export class Empire {
   nextGoal(recentPayout = this.save.recentPayout): NextGoal | null {
     const nextLevel = this.save.data.level + 1; // 1-based level the player plays next
     let unlock: NextGoal | null = null;
-    for (let lv = Math.max(2, nextLevel); lv <= ENDLESS.startsAfterLevel; lv++) {
+    for (let lv = Math.max(2, nextLevel); lv <= LAST_UNLOCK; lv++) {
       const u = unlockNamesAt(lv);
       if (!u.items.length) continue;
       unlock = { kind: u.kitchen ? 'kitchen' : 'unlock', label: u.kitchen ?? u.items[0], level: lv, levelsAway: lv - nextLevel, items: u.items };

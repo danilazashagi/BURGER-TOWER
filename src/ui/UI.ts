@@ -150,7 +150,12 @@ export class UI {
   private readoutNum: HTMLElement | null = null;
   private readoutState = { n: 0, t: -1, time: 0.8 };
   private floatIdx = 0;
-  private floatState: Array<{ x: number; y: number; t: number; life: number; vy: number; active: boolean }> = [];
+  private floatState: Array<{ x: number; y: number; t: number; life: number; vy: number; active: boolean; pop: boolean }> = [];
+  /** prefers-reduced-motion: UI juice (pops, sparks, glows) is skipped. */
+  private readonly reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** Pooled DOM sparks for purchase bursts (created lazily once). */
+  private sparks: HTMLElement[] = [];
+  private sparkIdx = 0;
   private overlay: HTMLElement | null = null;
   private hudEls: HTMLElement[] = [];
   /** Money as displayed (counts up smoothly toward targetMoney - pendingMoney). */
@@ -265,7 +270,7 @@ export class UI {
       f.style.opacity = '0';
       this.root.append(f);
       this.floats.push(f);
-      this.floatState.push({ x: 0, y: 0, t: 0, life: 1, vy: 0, active: false });
+      this.floatState.push({ x: 0, y: 0, t: 0, life: 1, vy: 0, active: false, pop: false });
     }
     // render the remaining 3D icons in idle slices so no screen hitches when it first opens
     ui3d.warm(UiIcons.names());
@@ -440,8 +445,40 @@ export class UI {
     this.renderMoney();
   }
   private punchMoney(): void {
-    this.moneyBox.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)', offset: 0.35 }, { transform: 'scale(1)' }],
-      { duration: 180, easing: 'ease-out' });
+    if (this.reducedMotion) return;
+    const J = FEEL.juice;
+    // punchy overshoot (scale up, slight undershoot, settle) + a warm glow
+    this.moneyBox.animate([{ transform: 'scale(1)' }, { transform: `scale(${J.moneyPunch})`, offset: 0.3 }, { transform: 'scale(0.97)', offset: 0.7 }, { transform: 'scale(1)' }],
+      { duration: 220, easing: 'ease-out', composite: 'replace' });
+    this.moneyBox.animate([{ filter: 'drop-shadow(0 0 10px rgba(255, 214, 64, 0.95)) brightness(1.18)' }, { filter: 'none' }],
+      { duration: J.moneyGlowMs, easing: 'ease-out' });
+  }
+  /** Juice: a burst of pooled sparks (coins + stars) from an element (upgrade bought). */
+  private sparkBurst(from: HTMLElement): void {
+    if (this.reducedMotion) return;
+    const J = FEEL.juice;
+    if (!this.sparks.length) {
+      for (let i = 0; i < 24; i++) {
+        const e = el('div', `ui-spark${i % 3 === 0 ? ' coin-s' : ''}`);
+        this.root.append(e);
+        this.sparks.push(e);
+      }
+    }
+    const r = from.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height * 0.4;
+    for (let i = 0; i < J.buySparks; i++) {
+      const e = this.sparks[this.sparkIdx];
+      this.sparkIdx = (this.sparkIdx + 1) % this.sparks.length;
+      const a = (i / J.buySparks) * Math.PI * 2 + Math.random() * 0.5;
+      const d = 45 + Math.random() * 45;
+      const dx = Math.cos(a) * d, dy = Math.sin(a) * d * 0.8 - 20;
+      e.getAnimations().forEach((an) => an.cancel());
+      e.animate([
+        { transform: `translate(${cx}px, ${cy}px) scale(0.4)`, opacity: 1 },
+        { transform: `translate(${cx + dx}px, ${cy + dy}px) scale(1)`, opacity: 1, offset: 0.55 },
+        { transform: `translate(${cx + dx * 1.1}px, ${cy + dy + 30}px) scale(0.2)`, opacity: 0 },
+      ], { duration: J.buySparkMs * (0.8 + Math.random() * 0.4), easing: 'cubic-bezier(.2,.8,.4,1)', fill: 'forwards' });
+    }
   }
   /** Brief colored screen-edge flash (bad events). Never covers the center of the screen. */
   flash(color = '#ff3b30', strength = 0.55): void {
@@ -535,7 +572,8 @@ export class UI {
   }
 
   // ------------------------------------------------------------ floating texts
-  float(x: number, y: number, text: string, color = '#fff', size = 20, life = 0.8): void {
+  /** `pop`: a punchier entrance (overshoot + wobble) for combo texts. */
+  float(x: number, y: number, text: string, color = '#fff', size = 20, life = 0.8, pop = false): void {
     const i = this.floatIdx;
     this.floatIdx = (this.floatIdx + 1) % this.floats.length;
     const f = this.floats[i];
@@ -543,7 +581,7 @@ export class UI {
     f.style.color = color;
     f.style.fontSize = `${size}px`;
     const s = this.floatState[i];
-    s.x = x; s.y = y; s.t = 0; s.life = life; s.vy = -70; s.active = true;
+    s.x = x; s.y = y; s.t = 0; s.life = life; s.vy = -70; s.active = true; s.pop = pop && !this.reducedMotion;
   }
   updateFloats(dt: number): void {
     this.updateMoney(dt);
@@ -556,9 +594,17 @@ export class UI {
       if (k >= 1) { s.active = false; this.floats[i].style.opacity = '0'; continue; }
       s.y += s.vy * dt;
       s.vy *= Math.exp(-2.5 * dt);
-      const sc = k < 0.15 ? 0.6 + (k / 0.15) * 0.6 : 1.2 - Math.min(0.2, (k - 0.15));
+      let sc = k < 0.15 ? 0.6 + (k / 0.15) * 0.6 : 1.2 - Math.min(0.2, (k - 0.15));
+      let rot = 0;
+      if (s.pop) {
+        // 0.4 -> overshoot -> 1 with a damped wobble (frame-rate independent: a function of t only)
+        const P = FEEL.juice.floatPopOvershoot;
+        const e = Math.exp(-s.t * 9);
+        sc = s.t < 0.08 ? 0.4 + (s.t / 0.08) * (P - 0.4) : 1 + (P - 1) * e * Math.cos((s.t - 0.08) * 22);
+        rot = 7 * e * Math.sin(s.t * 26);
+      }
       this.floats[i].style.opacity = `${k > 0.7 ? (1 - k) / 0.3 : 1}`;
-      this.floats[i].style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -50%) scale(${sc})`;
+      this.floats[i].style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -50%) scale(${sc.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`;
     }
   }
 
@@ -824,6 +870,7 @@ export class UI {
         return;
       }
       this.punchMoney();
+      this.sparkBurst(b);
       refresh(u.id);
     };
     return b;

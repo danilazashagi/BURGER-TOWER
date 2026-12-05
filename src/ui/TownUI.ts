@@ -1,10 +1,12 @@
-// Burger Town HUD (DOM): district strip (top-left), world-space pad tags (constant size, projected every frame),
-// locked-district tags, the Play stop tag, the Play button (with the next level), the floating joystick, the
-// first-visit hint, the district-open banner, the BUILT! ribbon and the coin trickle from the money pill to a
-// draining pad. Money + $/min stay on the main HUD (UI.ts, top-right). Styles: style.css `town-*`.
+// Burger Plaza HUD (DOM): zone strip (top-left), world-space pad tags (constant size, projected every frame: a
+// business badge over a price plate sitting on the pad, the price counts down smoothly while paying), MAX tags over
+// finished businesses, lock tags at the gate of each closed zone, the Play stop tag, the Play button (with the next
+// level), the floating joystick, the first-visit hint, the "NEW ZONE!" banner and the BUILT ribbon. The coins are
+// 3D (TownScene `PadCoins`). Money + $/min stay on the main HUD (UI.ts, top-right). Styles: style.css `town-*`.
 
 import type { BusinessId } from '../config/economy';
-import { DISTRICTS, PLOTS, type DistrictId } from '../config/town';
+import { BUSINESSES } from '../config/economy';
+import { ZONES, type ZoneId } from '../config/town';
 import type { PadView } from '../game/TownScene';
 import type { StickView } from '../game/town/Controls';
 import type { UiIcons } from '../render/UiIcons';
@@ -13,18 +15,18 @@ import { el, fmt } from './UI';
 import { G } from './glyphs';
 
 const COIN = '<i class="coin"></i>';
-const KITCHEN_OF: Record<DistrictId, string> = { oldtown: 'classic', diner: 'diner', riverside: 'premium', docks: 'factory', skyline: 'future' };
 const stars = (n: number, max: number) => Array.from({ length: max }, (_, i) => `<span${i < n ? ' class="on"' : ''}>${G.star}</span>`).join('');
 
 export interface TownUIOpts {
   pads: () => readonly PadView[];
   project: (x: number, y: number, z: number, out: { x: number; y: number; on: boolean }) => void;
   stick: StickView;
-  district: () => DistrictId;
+  zone: () => ZoneId;
   maxLevel: () => number;
   nextLevel: () => number;
   playStop: () => { x: number; z: number };
-  fenceSign: (id: DistrictId) => { x: number; z: number } | null;
+  /** Gate / lock-board point of a closed zone (null = none). */
+  zoneBoard: (id: ZoneId) => { x: number; z: number } | null;
   /** Visual top of a business (y) for the MAX tag. */
   plotHeight: (id: BusinessId) => number;
   touch: boolean;
@@ -32,8 +34,7 @@ export interface TownUIOpts {
   onPlay: () => void;
 }
 
-interface Tag { el: HTMLElement; key: string; num: HTMLElement | null; bar: HTMLElement | null; x: number; y: number }
-interface Coin { el: HTMLElement; t: number; x0: number; y0: number; x1: number; y1: number; on: boolean }
+interface Tag { el: HTMLElement; key: string; num: HTMLElement | null; bar: HTMLElement | null; x: number; y: number; shown: number; text: string }
 
 export class TownUI {
   private root: HTMLElement;
@@ -41,7 +42,7 @@ export class TownUI {
   private stripKey = '';
   private tagsBox: HTMLElement;
   private padTags = new Map<BusinessId, Tag>();
-  private lockTags = new Map<DistrictId, Tag>();
+  private lockTags = new Map<ZoneId, Tag>();
   private stopTag: HTMLElement;
   private play: HTMLButtonElement;
   private playLv: HTMLElement;
@@ -51,8 +52,6 @@ export class TownUI {
   private banner: HTMLElement;
   private ribbon: HTMLElement;
   private fade: HTMLElement;
-  private coins: Coin[] = [];
-  private coinT = 0;
   private opts: TownUIOpts | null = null;
   private anchor = { x: 0, y: 0, on: false };
   private hintT = 0;
@@ -74,12 +73,6 @@ export class TownUI {
     this.banner = el('div', 'town-banner gone');
     this.ribbon = el('div', 'town-ribbon gone', '<span>BUILT!</span>');
     this.fade = el('div', 'town-fade');
-    for (let i = 0; i < 18; i++) {
-      const c = el('i', 'coin town-coin');
-      c.style.opacity = '0';
-      this.root.append(c);
-      this.coins.push({ el: c, t: 1, x0: 0, y0: 0, x1: 0, y1: 0, on: false });
-    }
     this.strip.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.root.append(this.tagsBox, this.strip, this.stickRing, this.hint, this.banner, this.ribbon, this.play, this.fade);
     parent.append(this.root);
@@ -98,17 +91,16 @@ export class TownUI {
     this.root.classList.remove('gone');
     this.root.classList.toggle('touch', opts.touch);
     this.stripKey = '';
-    for (const t of this.padTags.values()) t.key = '';
+    for (const t of this.padTags.values()) { t.key = ''; t.shown = -1; }
     this.playLv.textContent = `${opts.nextLevel()}`;
     this.fade.classList.remove('in');
     void this.fade.offsetWidth;
     this.fade.classList.add('in');
     this.hintT = opts.firstVisit ? 6 : 0;
-    this.hint.innerHTML = opts.touch ? `<span class="hand">${G.hand}</span><span>Drag to walk</span>` : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>or hold the mouse to walk</span><kbd>SPACE</kbd><span>play</span>';
+    this.hint.innerHTML = opts.touch ? `<span class="hand">${G.hand}</span><span>Drag to walk · stand on a pad to build</span>` : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>walk · stand on a pad to build</span><kbd>SPACE</kbd><span>play</span>';
     this.hint.classList.toggle('gone', this.hintT <= 0);
     this.banner.classList.add('gone');
     this.ribbon.classList.add('gone');
-    for (const c of this.coins) { c.on = false; c.el.style.opacity = '0'; }
   }
 
   hide(): void {
@@ -117,31 +109,23 @@ export class TownUI {
     this.stickRing.classList.add('gone');
   }
 
-  /** "DINER BOULEVARD IS OPEN!" for the district moment. */
-  districtOpen(ids: DistrictId[]): void {
-    const d = DISTRICTS.find((x) => x.id === ids[ids.length - 1])!;
-    const plots = (Object.keys(PLOTS) as BusinessId[]).filter((b) => PLOTS[b].district === d.id).length;
-    this.banner.innerHTML = `<div class="tb-title">${d.name} is open!</div><div class="tb-sub">New district · ${plots} new plot${plots > 1 ? 's' : ''}</div>`;
+  /** "NEW ZONE! <name>" for the zone opening moment. */
+  zoneOpen(ids: readonly ZoneId[]): void {
+    const z = ZONES.find((x) => x.id === ids[ids.length - 1]);
+    if (!z) return;
+    const n = BUSINESSES.filter((b) => b.zone === z.id).length;
+    this.banner.innerHTML = `<div class="tb-kick">NEW ZONE!</div><div class="tb-title">${z.name}</div><div class="tb-sub">${n} new businesses to build</div>`;
     this.banner.classList.remove('gone');
-    this.banner.style.setProperty('--acc', d.accent);
-    this.banner.animate([{ transform: 'translate(-50%, -30px) scale(.8)', opacity: 0 }, { transform: 'translate(-50%, 0) scale(1.05)', opacity: 1, offset: 0.25 }, { transform: 'translate(-50%, 0) scale(1)', opacity: 1, offset: 0.85 }, { transform: 'translate(-50%, -10px)', opacity: 0 }], { duration: 2600, easing: 'ease-out', fill: 'forwards' });
+    this.banner.style.setProperty('--acc', z.theme.accent);
+    this.banner.animate([{ transform: 'translate(-50%, -30px) scale(.8)', opacity: 0 }, { transform: 'translate(-50%, 0) scale(1.06)', opacity: 1, offset: 0.2 }, { transform: 'translate(-50%, 0) scale(1)', opacity: 1, offset: 0.85 }, { transform: 'translate(-50%, -10px)', opacity: 0 }], { duration: 3000, easing: 'ease-out', fill: 'forwards' });
   }
+
+  /** Hides the zone banner at once (moment skipped). */
+  zoneBannerOff(): void { this.banner.getAnimations().forEach((a) => a.finish()); }
 
   built(): void {
     this.ribbon.classList.remove('gone');
     this.ribbon.animate([{ transform: 'translate(-50%, 0) scale(.4)', opacity: 0 }, { transform: 'translate(-50%, 0) scale(1.12)', opacity: 1, offset: 0.25 }, { transform: 'translate(-50%, 0) scale(1)', opacity: 1, offset: 0.8 }, { transform: 'translate(-50%, -12px) scale(1)', opacity: 0 }], { duration: 1100, easing: 'ease-out', fill: 'forwards' });
-  }
-
-  /** One coin from the money pill to a pad (drain feedback); throttled to ~14/s by the caller's frame rate. */
-  private coinTo(x: number, y: number): void {
-    const pill = document.querySelector('.hud-top .money');
-    if (!pill) return;
-    const r = pill.getBoundingClientRect();
-    const c = this.coins.find((k) => !k.on);
-    if (!c) return;
-    c.on = true; c.t = 0;
-    c.x0 = r.left + 18; c.y0 = r.top + r.height / 2;
-    c.x1 = x + (Math.random() - 0.5) * 24; c.y1 = y + (Math.random() - 0.5) * 10;
   }
 
   update(dt: number): void {
@@ -151,55 +135,72 @@ export class TownUI {
     this.updateStrip(o, pads);
     const W = window.innerWidth, H = window.innerHeight;
     const topMin = 92, botMax = H - (o.touch ? 150 : 110);
-    let flowing: PadView | null = null;
+    const ease = 1 - Math.exp(-dt * 10);
     for (const p of pads) {
-      if (p.flowing) flowing = p;
       let t = this.padTags.get(p.id);
       if (!t) {
-        t = { el: el('div', 'town-tag'), key: '', num: null, bar: null, x: -1, y: -1 };
+        t = { el: el('div', 'town-tag'), key: '', num: null, bar: null, x: -1, y: -1, shown: -1, text: '' };
         this.tagsBox.append(t.el);
         this.padTags.set(p.id, t);
       }
       const i = p.info;
       const max = p.state === 'max';
-      o.project(p.x, max ? o.plotHeight(p.id) + 0.8 : 2.5, max ? p.z - 4 : p.z, this.anchor);
-      const vis = this.anchor.on && this.anchor.x > -120 && this.anchor.x < W + 120 && this.anchor.y > -80 && this.anchor.y < H + 80;
+      // price plate on the pad centre; the MAX tag over the business roof
+      if (max) o.project(p.x, o.plotHeight(p.id) + 0.6, p.z - p.d * 0.5 - (p.big ? 3.2 : 1.6), this.anchor);
+      // the plate sits on the pad's front half; while the player stands on it, it slides to the front edge so the
+      // character stays visible
+      else o.project(p.x, 0.1, p.z + (p.inside ? p.d * 0.5 + 0.55 : p.d * 0.18), this.anchor);
+      const vis = this.anchor.on && this.anchor.x > -120 && this.anchor.x < W + 120 && this.anchor.y > 40 && this.anchor.y < H + 60;
       t.el.classList.toggle('gone', !vis);
       if (!vis) continue;
-      const key = `${p.state}|${i.stage}|${p.inside && !p.rearm ? 1 : 0}|${p.draining ? 1 : 0}|${i.deposit > 0 ? 1 : 0}`;
+      const on = p.inside && !p.rearm && p.state !== 'locked';
+      const key = `${p.state}|${i.stage}|${on ? 1 : 0}|${p.draining ? 1 : 0}|${i.deposit > 0 ? 1 : 0}|${p.big ? 1 : 0}`;
       if (key !== t.key) {
         t.key = key;
-        t.el.className = `town-tag pad-${p.state}${p.draining ? ' draining' : ''}${p.inside && !p.rearm && p.state !== 'locked' ? ' on' : ''}`;
+        t.el.className = `town-tag pad pad-${p.state}${p.big ? ' big' : ''}${p.draining ? ' draining' : ''}${on ? ' on' : ''}`;
         if (p.state === 'locked') {
-          t.el.innerHTML = `${G.lock}<span class="num">Level ${i.unlockLevel}</span>`;
+          t.el.innerHTML = `<span class="tt-badge dim">${this.bizImg(p.id)}</span><span class="tt-plate">${G.lock}<span class="num">Level ${i.unlockLevel}</span></span>`;
           t.num = null; t.bar = null;
         } else if (max) {
-          t.el.innerHTML = `${this.bizImg(p.id)}<span class="tt-body"><span class="tt-stars">${stars(i.stage, i.maxStage)}</span><span class="tt-max">MAX · <b class="num">$${fmt(i.incomePerMin)}/min</b></span></span>`;
+          t.el.className = 'town-tag pad-max';
+          t.el.innerHTML = `<span class="tt-body"><span class="tt-stars">${stars(i.stage, i.maxStage)}</span><span class="tt-max">MAX · <b class="num">$${fmt(i.incomePerMin)}/min</b></span></span>`;
           t.num = null; t.bar = null;
         } else {
-          const cap = i.deposit > 0 ? '<span class="tt-cap">Remaining</span>' : `<span class="tt-stars">${stars(i.stage, i.maxStage)}</span>`;
-          t.el.innerHTML = `${this.bizImg(p.id)}<span class="tt-body">${cap}<span class="tt-price">${COIN}<b class="num"></b></span>${i.deposit > 0 || p.draining ? '<span class="tt-bar"><i></i></span>' : ''}</span>`;
-          t.num = t.el.querySelector('.tt-price b');
+          const cap = i.deposit > 0 || p.draining ? '<span class="tt-cap">LEFT</span>' : i.stage > 0 ? `<span class="tt-stars">${stars(i.stage, i.maxStage)}</span>` : '';
+          t.el.innerHTML = `<span class="tt-badge">${this.bizImg(p.id)}</span><span class="tt-plate">${COIN}<b class="num"></b>${cap}</span><span class="tt-bar"><i></i></span>`;
+          t.num = t.el.querySelector('.tt-plate b');
           t.bar = t.el.querySelector('.tt-bar i');
+          t.text = '';
         }
       }
-      if (t.num) t.num.textContent = fmt(i.remaining ?? 0);
-      if (t.bar && i.nextCost) t.bar.style.setProperty('--p', `${((i.deposit / i.nextCost) * 100).toFixed(1)}%`);
-      const x = Math.round(this.anchor.x), y = Math.round(Math.max(topMin, Math.min(botMax, this.anchor.y)) - (p.inside ? 18 : 0));
-      if (x !== t.x || y !== t.y) { t.x = x; t.y = y; t.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`; }
-    }
-    // locked districts: one tag above the barrier sign
-    for (const d of DISTRICTS) {
-      if (d.openLevel <= o.maxLevel()) { this.lockTags.get(d.id)?.el.classList.add('gone'); continue; }
-      const s = o.fenceSign(d.id);
-      if (!s) continue;
-      let t = this.lockTags.get(d.id);
-      if (!t) {
-        t = { el: el('div', 'town-tag pad-locked district', `${G.lock}<span>${d.name}</span><b class="num">Lv ${d.openLevel}</b>`), key: '', num: null, bar: null, x: -1, y: -1 };
-        this.tagsBox.append(t.el);
-        this.lockTags.set(d.id, t);
+      if (t.num) {
+        const target = i.remaining ?? 0;
+        t.shown = t.shown < 0 || !p.draining ? target : t.shown + (target - t.shown) * ease;
+        if (Math.abs(t.shown - target) < 0.5) t.shown = target;
+        const txt = fmt(Math.round(t.shown));
+        if (txt !== t.text) { t.text = txt; t.num.textContent = txt; }
       }
-      o.project(s.x, 4.2, s.z, this.anchor);
+      if (t.bar && i.nextCost) t.bar.style.setProperty('--p', `${((i.deposit / i.nextCost) * 100).toFixed(1)}%`);
+      const x = Math.round(this.anchor.x), y = Math.round(Math.max(topMin, Math.min(botMax, this.anchor.y)));
+      if (x !== t.x || y !== t.y) {
+        t.x = x; t.y = y;
+        t.el.style.transform = max ? `translate(${x}px, ${y}px) translate(-50%, -100%)` : `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      }
+    }
+    // closed zones: one tag at the gate
+    const lv = o.maxLevel();
+    for (const z of ZONES) {
+      if (z.openLevel <= lv) { this.lockTags.get(z.id)?.el.classList.add('gone'); continue; }
+      const s = o.zoneBoard(z.id);
+      if (!s) continue;
+      let t = this.lockTags.get(z.id);
+      if (!t) {
+        t = { el: el('div', 'town-tag pad-locked district', `${G.lock}<span>${z.name}</span><b class="num">Lv ${z.openLevel}</b>`), key: '', num: null, bar: null, x: -1, y: -1, shown: 0, text: '' };
+        t.el.style.setProperty('--acc', z.theme.accent);
+        this.tagsBox.append(t.el);
+        this.lockTags.set(z.id, t);
+      }
+      o.project(s.x, 2.6, s.z, this.anchor);
       const vis = this.anchor.on && this.anchor.x > -100 && this.anchor.x < W + 100 && this.anchor.y > topMin - 40 && this.anchor.y < H;
       t.el.classList.toggle('gone', !vis);
       if (vis) t.el.style.transform = `translate(${Math.round(this.anchor.x)}px, ${Math.round(Math.max(topMin, this.anchor.y))}px) translate(-50%, -100%)`;
@@ -221,40 +222,23 @@ export class TownUI {
       if (this.hintT > 0) this.hintT = Math.min(this.hintT, 0.8);
     }
     if (this.hintT > 0) { this.hintT -= dt; if (this.hintT <= 0) this.hint.classList.add('gone'); }
-    // coin trickle into the draining pad
-    if (flowing) {
-      this.coinT -= dt;
-      if (this.coinT <= 0) {
-        this.coinT = 1 / 14;
-        o.project(flowing.x, 0.3, flowing.z, this.anchor);
-        if (this.anchor.on) this.coinTo(this.anchor.x, this.anchor.y);
-      }
-    }
-    for (const c of this.coins) {
-      if (!c.on) continue;
-      c.t += dt / 0.45;
-      if (c.t >= 1) { c.on = false; c.el.style.opacity = '0'; continue; }
-      const k = c.t, e = k * k;
-      const x = c.x0 + (c.x1 - c.x0) * k, y = c.y0 + (c.y1 - c.y0) * e - Math.sin(k * Math.PI) * 40;
-      c.el.style.opacity = `${k < 0.85 ? 1 : (1 - k) / 0.15}`;
-      c.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) scale(${(1 - k * 0.45).toFixed(3)})`;
-    }
   }
 
   private updateStrip(o: TownUIOpts, pads: readonly PadView[]): void {
-    const did = o.district();
-    const d = DISTRICTS.find((x) => x.id === did)!;
+    const zid = o.zone();
+    const z = ZONES.find((x) => x.id === zid)!;
     let built = 0, total = 0;
-    for (const p of pads) if (PLOTS[p.id].district === did) { total++; if (p.info.stage > 0) built++; }
+    for (const p of pads) if (p.zone === zid) { total++; if (p.info.stage > 0) built++; }
     const lv = o.maxLevel();
-    let next: (typeof DISTRICTS)[number] | null = null;
-    for (const x of DISTRICTS) if (x.openLevel > lv && (!next || x.openLevel < next.openLevel)) next = x;
-    const key = `${did}|${built}|${total}|${next?.id ?? ''}|${lv >= d.openLevel}`;
+    let next: (typeof ZONES)[number] | null = null;
+    for (const x of ZONES) if (x.openLevel > lv && (!next || x.openLevel < next.openLevel)) next = x;
+    const key = `${zid}|${built}|${total}|${next?.id ?? ''}`;
     if (key === this.stripKey) return;
     this.stripKey = key;
-    const dots = DISTRICTS.map((x) => `<i class="${x.openLevel <= lv ? 'on' : ''}${x.id === did ? ' cur' : ''}"></i>`).join('');
-    this.strip.innerHTML = `<span class="ts-ic">${this.img(`k_${KITCHEN_OF[did]}`)}</span><span class="ts-body"><span class="ts-row"><b class="ts-name">${d.name}</b><span class="ts-built num">${built}/${total}</span></span>` +
-      (next ? `<span class="ts-next">${G.lock}<span>${next.name}</span><b class="num">Lv ${next.openLevel}</b></span>` : '<span class="ts-next done">Every district open</span>') +
+    const dots = ZONES.map((x) => `<i class="${x.openLevel <= lv ? 'on' : ''}${x.id === zid ? ' cur' : ''}"></i>`).join('');
+    this.strip.style.setProperty('--acc', z.theme.accent);
+    this.strip.innerHTML = `<span class="ts-ic">${this.img(z.icon)}</span><span class="ts-body"><span class="ts-row"><b class="ts-name">${z.name}</b><span class="ts-built num">${built}/${total}</span></span>` +
+      (next ? `<span class="ts-next">${G.lock}<span>${next.name}</span><b class="num">Lv ${next.openLevel}</b></span>` : '<span class="ts-next done">Every zone open</span>') +
       `<span class="ts-dots">${dots}</span></span>`;
   }
 }

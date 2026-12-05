@@ -1,11 +1,14 @@
-// Persistent player save (schema v3). Never throws: every field is validated on load,
+// Persistent player save (schema v4). Never throws: every field is validated on load,
 // corrupted saves fall back to a backup key, then to a per-field salvage, then to defaults.
-// v2 saves (`burgerTower.save.v2`, Empire era) migrate losslessly to v3 (adds `town`); v1 saves
+// v4 (Burger Plaza, 2026-12-05) = v3 + 29 new business ids (stage 0, deposit 0) + zone bit 5; v3 saves
+// (`burgerTower.save.v3`, Burger Town) migrate losslessly: stages / deposits 1:1, district bits 0..4 = zones 1..5,
+// the town position resets (new map), new businesses below the reached level are marked as announced.
+// v2 saves (`burgerTower.save.v2`, Empire era) migrate losslessly (adds `town`); v1 saves
 // (`burgerTower.save.v1`) are migrated once. Older keys are left untouched.
 
 import type { Platform } from '../platform/Platform';
 import { BUSINESSES, PASSIVE, UPGRADES_V2, type BusinessId, type UpgradeIdV2 } from '../config/economy';
-import { DISTRICTS } from '../config/town';
+import { ZONES } from '../config/town';
 
 /** Offline income waiting for the player to press "Claim". */
 export interface PendingOffline {
@@ -32,11 +35,11 @@ export interface RecentRun {
   sec: number;
 }
 
-/** Burger Town (v3). */
+/** Burger Plaza (v3 town, v4 zones). */
 export interface TownState {
   /** Partial payments on the next stage of each business (saved, never refunded): 0 <= deposit < next stage cost. */
   deposits: Record<BusinessId, number>;
-  /** Bit i set = the opening moment of DISTRICTS[i] has been played (or skipped). */
+  /** Bit i set = the opening moment of ZONES[i] has been played (or skipped). */
   districtsSeen: number;
   /** The first visit (joystick / WASD hint) happened. */
   firstVisitDone: boolean;
@@ -45,7 +48,7 @@ export interface TownState {
 }
 
 export interface SaveData {
-  version: 3;
+  version: 4;
   /** 0-based index of the next level to play (unbounded; > 99 = endless). */
   level: number;
   /** 1-based highest level the player has reached. Kept >= level + 1 on every write. */
@@ -68,7 +71,7 @@ export interface SaveData {
   town: TownState;
 }
 
-export type SaveSource = 'main' | 'backup' | 'salvage' | 'v2' | 'v1' | 'defaults';
+export type SaveSource = 'main' | 'backup' | 'salvage' | 'v3' | 'v2' | 'v1' | 'defaults';
 
 type Storage = Pick<Platform, 'getItem' | 'setItem'>;
 
@@ -80,8 +83,10 @@ const WALL_MAX = 8.64e15; // max valid JS Date
 const LIST_MAX = 500;
 
 export const SAVE_KEYS = {
-  main: 'burgerTower.save.v3',
-  backup: 'burgerTower.save.v3.bak',
+  main: 'burgerTower.save.v4',
+  backup: 'burgerTower.save.v4.bak',
+  v3: 'burgerTower.save.v3',
+  v3backup: 'burgerTower.save.v3.bak',
   v2: 'burgerTower.save.v2',
   v2backup: 'burgerTower.save.v2.bak',
   v1: 'burgerTower.save.v1',
@@ -102,14 +107,14 @@ function zeroBusinesses(): Record<BusinessId, number> {
   return b;
 }
 
-const DISTRICT_MASK = (1 << DISTRICTS.length) - 1;
+const DISTRICT_MASK = (1 << ZONES.length) - 1;
 const POS_MAX = 1000;
 
 export function defaultSave(): SaveData {
   const upgrades = {} as Record<UpgradeIdV2, number>;
   for (const id of UPGRADE_IDS) upgrades[id] = 0;
   return {
-    version: 3,
+    version: 4,
     level: 0,
     maxLevelReached: 1,
     money: 0,
@@ -258,12 +263,28 @@ function parseV2(o: Record<string, unknown>): { data: SaveData; corrupt: boolean
 }
 
 /** Accepted schema versions in a save object. */
-const isV23 = (v: Record<string, unknown> | null | 'bad'): v is Record<string, unknown> => !!v && v !== 'bad' && (v.version === 3 || v.version === 2);
+const isV23 = (v: Record<string, unknown> | null | 'bad'): v is Record<string, unknown> => !!v && v !== 'bad' && (v.version === 4 || v.version === 3 || v.version === 2);
+
+/** Ids that existed before v4 (Burger Town): everything else is new in the Plaza roster. */
+const V3_IDS = new Set(['stand', 'truck', 'fastFood', 'driveThru', 'premiumHouse', 'factory', 'franchise']);
+
+/**
+ * v3 / v2 / v1 -> v4: the town position was on the old map (reset to the spawn); new businesses unlocked below the
+ * reached level are marked as announced, so an old save gets no popup flood (the reached level itself still pops).
+ */
+function migrateToV4(d: SaveData): void {
+  d.town.pos = null;
+  for (const b of BUSINESSES) {
+    if (V3_IDS.has(b.id) || b.unlockLevel >= d.maxLevelReached) continue;
+    const id = `b:${b.id}`;
+    if (!d.seenUnlocks.includes(id) && d.seenUnlocks.length < LIST_MAX) d.seenUnlocks.push(id);
+  }
+}
 
 /** v2 -> v3: districts that are already open count as seen (no opening moments replayed for old progress). */
 function seedTownFromV2(d: SaveData): void {
   let mask = 0;
-  DISTRICTS.forEach((ds, i) => { if (d.maxLevelReached >= ds.openLevel) mask |= 1 << i; });
+  ZONES.forEach((ds, i) => { if (d.maxLevelReached >= ds.openLevel) mask |= 1 << i; });
   d.town.districtsSeen = mask;
 }
 
@@ -317,12 +338,17 @@ export class Save {
       } else {
         const bak = parseJson(this.storage.getItem(SAVE_KEYS.backup));
         const bakRes = isV23(bak) ? parseV2(bak) : null;
-        // no v3 save yet: the v2 save (Empire era) migrates losslessly, then v1
-        const v2 = main === null && !bakRes ? parseJson(this.storage.getItem(SAVE_KEYS.v2)) : null;
+        // no v4 save yet: the v3 save (Burger Town) migrates losslessly, then v2 (Empire era), then v1
+        const v3 = main === null && !bakRes ? parseJson(this.storage.getItem(SAVE_KEYS.v3)) : null;
+        const v3Res = isV23(v3) ? parseV2(v3) : null;
+        const v3bak = main === null && !bakRes && (!v3Res || v3Res.corrupt) ? parseJson(this.storage.getItem(SAVE_KEYS.v3backup)) : null;
+        const v3bakRes = isV23(v3bak) ? parseV2(v3bak) : null;
+        const noV3 = !v3Res && !v3bakRes;
+        const v2 = main === null && !bakRes && noV3 ? parseJson(this.storage.getItem(SAVE_KEYS.v2)) : null;
         const v2Res = isV23(v2) ? parseV2(v2) : null;
         const v2bak = main === null && !bakRes && (!v2Res || v2Res.corrupt) ? parseJson(this.storage.getItem(SAVE_KEYS.v2backup)) : null;
         const v2bakRes = isV23(v2bak) ? parseV2(v2bak) : null;
-        const v1 = main === null && v2 === null ? parseJson(this.storage.getItem(SAVE_KEYS.v1)) : null;
+        const v1 = main === null && noV3 && v2 === null ? parseJson(this.storage.getItem(SAVE_KEYS.v1)) : null;
         if (bakRes && !bakRes.corrupt) {
           this.data = bakRes.data;
           this.loadedFrom = 'backup';
@@ -332,6 +358,15 @@ export class Save {
         } else if (bakRes) {
           this.data = bakRes.data;
           this.loadedFrom = 'salvage';
+        } else if (v3Res && !v3Res.corrupt) {
+          this.data = v3Res.data;
+          this.loadedFrom = 'v3';
+        } else if (v3bakRes && !v3bakRes.corrupt) {
+          this.data = v3bakRes.data;
+          this.loadedFrom = 'v3';
+        } else if (v3Res) {
+          this.data = v3Res.data;
+          this.loadedFrom = 'v3';
         } else if (v2Res && !v2Res.corrupt) {
           this.data = v2Res.data;
           this.loadedFrom = 'v2';
@@ -349,6 +384,7 @@ export class Save {
           this.loadedFrom = 'defaults';
         }
         if (this.loadedFrom === 'v2') seedTownFromV2(this.data);
+        if (this.loadedFrom === 'v3' || this.loadedFrom === 'v2' || this.loadedFrom === 'v1') migrateToV4(this.data);
         // Repair/persist unless this is a brand-new player with nothing stored.
         mustWrite = main !== null || this.loadedFrom !== 'defaults';
       }

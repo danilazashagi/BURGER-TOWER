@@ -1,7 +1,7 @@
 // Upgrades (5) and run payout multipliers. UI-free; reads config/economy.ts, mutates Save.
 
 import type { Save } from '../core/Save';
-import { PAYOUT, PROTECTION, UPGRADES_V2, upgradeCostV2, type UpgradeIdV2, type UpgradeSpec } from '../config/economy';
+import { BIG_IDS, PAYOUT, PROTECTION, UPGRADES_V2, upgradeCostV2, type UpgradeIdV2, type UpgradeSpec } from '../config/economy';
 import { kitchenForLevel } from '../config/content';
 import { milestoneFor, ENDLESS } from '../config/progression';
 
@@ -74,10 +74,19 @@ export class Economy {
     return n;
   }
 
+  /** Big businesses owned (Empire v2: the Business Income unlock counts only these). */
+  bigOwned(): number {
+    let n = 0;
+    const b = this.save.data.businesses;
+    for (const id of BIG_IDS) if (b[id] > 0) n++;
+    return n;
+  }
+
   isUnlocked(id: UpgradeIdV2): boolean {
     const u = UPGRADES_V2[id].unlock;
     if (u.level !== undefined && this.save.data.maxLevelReached < u.level) return false;
     if (u.businessesOwned !== undefined && this.businessesOwned() < u.businessesOwned) return false;
+    if (u.bigOwned !== undefined && this.bigOwned() < u.bigOwned) return false;
     return true;
   }
 
@@ -132,7 +141,7 @@ export class Economy {
       affordable: unlocked && cost !== null && this.save.data.money >= cost,
       effect: this.effectAt(id, level),
       nextEffect: cost === null ? null : this.effectAt(id, level + 1),
-      lockText: s.unlock.level !== undefined ? `Level ${s.unlock.level}` : `Own ${s.unlock.businessesOwned ?? 0} businesses`,
+      lockText: s.unlock.level !== undefined ? `Level ${s.unlock.level}` : s.unlock.bigOwned !== undefined ? `Own ${s.unlock.bigOwned} big businesses` : `Own ${s.unlock.businessesOwned ?? 0} businesses`,
     };
   }
 

@@ -1,0 +1,84 @@
+{
+ "zone1_ground": 4651,
+ "zone1_wall": 7248,
+ "zone1_decor": 3620,
+ "zone2_ground": 4144,
+ "zone2_wall": 7176,
+ "zone2_gate_segs": 2332,
+ "zone2_lockboard": 818,
+ "zone2_decor": 3620,
+ "zone3_ground": 4156,
+ "zone3_wall": 8920,
+ "zone3_gate_segs": 848,
+ "zone3_lockboard": 818,
+ "zone3_decor": 4008,
+ "zone4_ground": 4156,
+ "zone4_wall": 8920,
+ "zone4_gate_segs": 848,
+ "zone4_lockboard": 818,
+ "zone4_decor": 4008,
+ "zone5_ground": 4090,
+ "zone5_wall": 9352,
+ "zone5_gate_segs": 924,
+ "zone5_lockboard": 818,
+ "zone5_decor": 4892,
+ "zone6_ground": 4106,
+ "zone6_wall": 8920,
+ "zone6_gate_segs": 924,
+ "zone6_lockboard": 818,
+ "zone6_decor": 4892,
+ "prop_pad_big": 1034,
+ "prop_pad_mini": 1034,
+ "prop_coin": 284,
+ "prop_planter": 228,
+ "prop_scaffold": 812,
+ "prop_customer_a": 946,
+ "prop_customer_b": 1070,
+ "prop_customer_c": 1066,
+ "prop_customer_d": 942,
+ "prop_customer_e": 1026,
+ "_zones": {
+  "1": {
+   "zone1_ground": 4651,
+   "zone1_wall": 7248,
+   "zone1_decor": 3620
+  },
+  "2": {
+   "zone2_ground": 4144,
+   "zone2_wall": 7176,
+   "zone2_gate_segs": 2332,
+   "zone2_lockboard": 818,
+   "zone2_decor": 3620
+  },
+  "3": {
+   "zone3_ground": 4156,
+   "zone3_wall": 8920,
+   "zone3_gate_segs": 848,
+   "zone3_lockboard": 818,
+   "zone3_decor": 4008
+  },
+  "4": {
+   "zone4_ground": 4156,
+   "zone4_wall": 8920,
+   "zone4_gate_segs": 848,
+   "zone4_lockboard": 818,
+   "zone4_decor": 4008
+  },
+  "5": {
+   "zone5_ground": 4090,
+   "zone5_wall": 9352,
+   "zone5_gate_segs": 924,
+   "zone5_lockboard": 818,
+   "zone5_decor": 4892
+  },
+  "6": {
+   "zone6_ground": 4106,
+   "zone6_wall": 8920,
+   "zone6_gate_segs": 924,
+   "zone6_lockboard": 818,
+   "zone6_decor": 4892
+  }
+ },
+ "_total": 119287,
+ "_glb_kb": 1014.1
+}

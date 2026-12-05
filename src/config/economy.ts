@@ -16,7 +16,7 @@ export interface UpgradeSpec {
   growth: number;
   /** Effect per level: items, or a fraction (0.15 = +15%). */
   perLevel: number;
-  unlock: { level?: number; businessesOwned?: number };
+  unlock: { level?: number; businessesOwned?: number; bigOwned?: number };
   /** What the player sees change (card text + in-game feedback). */
   visible: string;
   v01: boolean;
@@ -29,9 +29,10 @@ export const UPGRADES_V2: Readonly<Record<UpgradeIdV2, UpgradeSpec>> = {
   multiplier: { id: 'multiplier', name: 'Ingredient Multiplier', max: 10, baseCost: 200, growth: 1.5, perLevel: 0.1, unlock: { level: 1 }, visible: '"x2" pop on doubled pickups.', v01: true },
   // Reduces layers lost/damaged by hazards. Never below PROTECTION.minLayers; red gates are not affected.
   protection: { id: 'protection', name: 'Obstacle Protection', max: 8, baseCost: 300, growth: 1.6, perLevel: 0.05, unlock: { level: 3 }, visible: 'Shield flash on hit + "Saved N!" popup; results row "Protected layers".', v01: false },
-  // Multiplies all passive (online + offline) income. v0.2 balance: unlock at 3 businesses, +7%/level,
-  // gentler growth (old: 2 businesses, +5%, $1000 x 1.75^n, max 10). Max x1.84; total to max ~$515k.
-  businessIncome: { id: 'businessIncome', name: 'Business Income', max: 12, baseCost: 2000, growth: 1.5, perLevel: 0.07, unlock: { businessesOwned: 3 }, visible: 'Empire $/min counter grows; card shows new $/min.', v01: false },
+  // Multiplies all passive (online + offline) income. v0.2 balance: +7%/level, gentler growth (old: 2 businesses,
+  // +5%, $1000 x 1.75^n, max 10). Max x1.84; total to max ~$515k. Empire v2 (user 2026-12-05): unlocks at 3 BIG
+  // businesses owned (minis don't count, so it keeps the old ≈ L21 timing).
+  businessIncome: { id: 'businessIncome', name: 'Business Income', max: 12, baseCost: 2000, growth: 1.5, perLevel: 0.07, unlock: { bigOwned: 3 }, visible: 'Empire $/min counter grows; card shows new $/min.', v01: false },
 };
 
 /** Same formula as v0.1 upgradeCost(): rounded to $5. */
@@ -73,100 +74,91 @@ export const PAYOUT = {
 
 // ---------------------------------------------------------------- restaurant empire
 
-export type BusinessId = 'stand' | 'truck' | 'fastFood' | 'driveThru' | 'premiumHouse' | 'factory' | 'franchise';
+// Burger Plaza roster (Empire v2, user-approved 2026-12-05): 36 businesses in 6 zones (ECONOMY.md). The 7 original
+// ids (stand, truck, fastFood, driveThru, premiumHouse, factory, franchise) keep their unlock levels, stage costs
+// and $/min, so v3 saves load 1:1. Big businesses have 4 stages (the Stand 5), minis 3. Lot / pad positions live
+// in config/plazaLayout.ts; zones in config/town.ts.
+export type BusinessId =
+  | 'stand' | 'soda' | 'hotdog' | 'truck' | 'popcorn' | 'burgerJoint' | 'icecream'
+  | 'coffee' | 'fastFood' | 'shake' | 'cafe' | 'donut' | 'driveThru' | 'cotton'
+  | 'juice' | 'premiumHouse' | 'pizza' | 'gelato' | 'bakery' | 'pretzel'
+  | 'fries' | 'factory' | 'noodle' | 'smoothie' | 'taco' | 'churro'
+  | 'franchise' | 'bubbletea' | 'skyLounge' | 'roboVend' | 'froyo'
+  | 'waffle' | 'burgerPier' | 'candyApple' | 'lemonade' | 'goldTower';
+
+export type BusinessKind = 'big' | 'mini';
 
 export interface BusinessStage {
   /** Stage 1 cost = purchase price. */
   cost: number;
   /** Base $/min at this stage (before Business Income upgrade). */
   incomePerMin: number;
-  /** Art hint: what is added at this stage. */
-  visual: string;
 }
 
 export interface BusinessSpec {
   id: BusinessId;
   name: string;
-  /** Level the player must have reached (current level >= this) for the card to become buyable. */
+  kind: BusinessKind;
+  /** Plaza zone 1..6 (config/town.ts ZONES). */
+  zone: number;
+  /** Level the player must have reached for the pad to unlock (never before its zone opens). */
   unlockLevel: number;
   ownedAtStart: boolean;
   stages: readonly BusinessStage[];
 }
 
-// v0.2 balance pricing rule: a new business's S1 costs about 1.5-2 runs at its unlock level and sits
-// below the previous business's upper stages, so it is bought soon after unlocking; stages 2-4 are the
-// long goals. Stage counts are fixed by the Empire art (do not add stages here).
+const biz = (zone: number, id: BusinessId, name: string, kind: BusinessKind, unlockLevel: number, costs: number[], incomes: number[]): BusinessSpec => ({
+  id, name, kind, zone, unlockLevel, ownedAtStart: id === 'stand', stages: costs.map((cost, i) => ({ cost, incomePerMin: incomes[i] })),
+});
+
+// Pricing rule (ECONOMY.md): S1 ≈ 1-2 runs of payout at its unlock level; no price above $900k (≈ 7 min of late
+// income), so no purchase gap exceeds 10 min. Late incomes are small on purpose (active stays >= 3x passive).
 export const BUSINESSES: readonly BusinessSpec[] = [
-  {
-    id: 'stand', name: 'Burger Stand', unlockLevel: 1, ownedAtStart: true,
-    stages: [
-      { cost: 0, incomePerMin: 15, visual: 'v0.1 kiosk tier 0 (this is the finish-line kiosk)' },
-      { cost: 400, incomePerMin: 40, visual: 'v0.1 kiosk tier 1' },
-      { cost: 1200, incomePerMin: 70, visual: 'v0.1 kiosk tier 2' },
-      { cost: 2800, incomePerMin: 110, visual: 'v0.1 kiosk tier 3' },
-      { cost: 6000, incomePerMin: 160, visual: 'v0.1 kiosk tier 4' },
-    ],
-  },
-  {
-    id: 'truck', name: 'Food Truck', unlockLevel: 8, ownedAtStart: false,
-    stages: [
-      { cost: 3000, incomePerMin: 80, visual: 'plain truck, serving hatch' },
-      { cost: 4500, incomePerMin: 110, visual: 'paint job + roof burger' },
-      { cost: 8000, incomePerMin: 150, visual: 'awning, folding tables, queue of 2' },
-      { cost: 13000, incomePerMin: 200, visual: 'string lights, second hatch, queue of 4' },
-    ],
-  },
-  {
-    id: 'fastFood', name: 'Fast Food Restaurant', unlockLevel: 21, ownedAtStart: false,
-    stages: [
-      { cost: 8000, incomePerMin: 150, visual: 'small diner-style building, counter' },
-      { cost: 14000, incomePerMin: 200, visual: 'pole sign, outdoor tables' },
-      { cost: 22000, incomePerMin: 260, visual: 'extended dining room, customers inside' },
-      { cost: 34000, incomePerMin: 330, visual: 'neon roof sign, mascot statue' },
-    ],
-  },
-  {
-    id: 'driveThru', name: 'Drive-Thru', unlockLevel: 31, ownedAtStart: false,
-    stages: [
-      { cost: 12000, incomePerMin: 250, visual: 'booth + one lane, 1 car' },
-      { cost: 28000, incomePerMin: 330, visual: 'menu board with speaker, 2 cars' },
-      { cost: 42000, incomePerMin: 420, visual: 'second lane, 4 cars' },
-      { cost: 62000, incomePerMin: 520, visual: 'canopy, big arrow sign, 6 cars' },
-    ],
-  },
-  {
-    id: 'premiumHouse', name: 'Premium Burger House', unlockLevel: 41, ownedAtStart: false,
-    stages: [
-      { cost: 25000, incomePerMin: 600, visual: 'brick facade, brass sign' },
-      { cost: 60000, incomePerMin: 780, visual: 'terrace with umbrellas' },
-      { cost: 95000, incomePerMin: 1000, visual: 'red carpet + doorman' },
-      { cost: 140000, incomePerMin: 1250, visual: 'rooftop garden, gold logo' },
-    ],
-  },
-  {
-    id: 'factory', name: 'Burger Factory', unlockLevel: 61, ownedAtStart: false,
-    stages: [
-      { cost: 60000, incomePerMin: 1050, visual: 'one hall, chimney' },
-      { cost: 140000, incomePerMin: 1350, visual: 'second hall, conveyor bridge' },
-      { cost: 220000, incomePerMin: 1700, visual: 'delivery trucks, water tower logo' },
-      { cost: 320000, incomePerMin: 2200, visual: 'giant rotating burger on the roof' },
-    ],
-  },
-  {
-    id: 'franchise', name: 'International Franchise', unlockLevel: 81, ownedAtStart: false,
-    stages: [
-      { cost: 130000, incomePerMin: 2000, visual: 'HQ tower' },
-      { cost: 300000, incomePerMin: 2500, visual: 'globe with 3 country pins' },
-      { cost: 550000, incomePerMin: 3000, visual: 'airship ad, 8 pins' },
-      { cost: 900000, incomePerMin: 3500, visual: 'globe fully lit, fireworks' },
-    ],
-  },
+  biz(1, 'stand', 'Burger Stand', 'big', 1, [0, 400, 1200, 2800, 6000], [15, 40, 70, 110, 160]),
+  biz(1, 'soda', 'Soda Vending', 'mini', 5, [200, 600, 1500], [4, 8, 14]),
+  biz(1, 'hotdog', 'Hot-Dog Cart', 'mini', 7, [800, 2000, 4500], [12, 22, 36]),
+  biz(1, 'truck', 'Food Truck', 'big', 8, [3000, 4500, 8000, 13000], [80, 110, 150, 200]),
+  biz(1, 'popcorn', 'Popcorn Cart', 'mini', 11, [2000, 4500, 9000], [25, 40, 60]),
+  biz(1, 'burgerJoint', 'Burger Joint', 'big', 14, [8000, 14000, 22000, 32000], [100, 130, 165, 200]),
+  biz(1, 'icecream', 'Ice-Cream Machine', 'mini', 17, [5000, 10000, 17000], [50, 75, 100]),
+  biz(2, 'coffee', 'Coffee Stand', 'mini', 21, [4000, 8000, 14000], [50, 75, 100]),
+  biz(2, 'fastFood', 'Fast Food Restaurant', 'big', 21, [8000, 14000, 22000, 34000], [150, 200, 260, 330]),
+  biz(2, 'shake', 'Milkshake Bar', 'mini', 24, [6000, 12000, 20000], [60, 85, 115]),
+  biz(2, 'cafe', 'Sunny Café', 'big', 26, [12000, 20000, 32000, 48000], [120, 160, 200, 240]),
+  biz(2, 'donut', 'Donut Kiosk', 'mini', 29, [9000, 17000, 28000], [70, 95, 125]),
+  biz(2, 'driveThru', 'Drive-Thru', 'big', 31, [12000, 28000, 42000, 62000], [250, 330, 420, 520]),
+  biz(2, 'cotton', 'Cotton Candy Cart', 'mini', 35, [14000, 26000, 42000], [90, 120, 150]),
+  biz(3, 'juice', 'Juice Kiosk', 'mini', 41, [20000, 38000, 60000], [90, 130, 170]),
+  biz(3, 'premiumHouse', 'Premium Burger House', 'big', 41, [25000, 60000, 95000, 140000], [600, 780, 1000, 1250]),
+  biz(3, 'pizza', 'Pizza Forno', 'big', 44, [40000, 70000, 110000, 160000], [260, 330, 400, 470]),
+  biz(3, 'gelato', 'Gelato Cart', 'mini', 47, [30000, 55000, 85000], [120, 160, 200]),
+  biz(3, 'bakery', 'Sweet Bakery', 'big', 50, [60000, 100000, 150000, 220000], [340, 420, 500, 580]),
+  biz(3, 'pretzel', 'Pretzel Stand', 'mini', 55, [45000, 80000, 120000], [140, 185, 230]),
+  biz(4, 'fries', 'Fries Stand', 'mini', 61, [70000, 120000, 180000], [160, 210, 260]),
+  biz(4, 'factory', 'Burger Factory', 'big', 61, [60000, 140000, 220000, 320000], [1050, 1350, 1700, 2200]),
+  biz(4, 'noodle', 'Noodle Lantern', 'big', 64, [110000, 180000, 270000, 380000], [420, 520, 620, 720]),
+  biz(4, 'smoothie', 'Smoothie Machine', 'mini', 67, [90000, 150000, 230000], [180, 235, 290]),
+  biz(4, 'taco', 'Taco Fiesta', 'big', 70, [150000, 240000, 350000, 500000], [520, 630, 740, 850]),
+  biz(4, 'churro', 'Churro Cart', 'mini', 75, [120000, 200000, 300000], [200, 260, 320]),
+  biz(5, 'franchise', 'International Franchise', 'big', 81, [130000, 300000, 550000, 900000], [2000, 2500, 3000, 3500]),
+  biz(5, 'bubbletea', 'Bubble Tea Kiosk', 'mini', 83, [150000, 240000, 360000], [260, 330, 400]),
+  biz(5, 'skyLounge', 'Sky Lounge', 'big', 86, [250000, 420000, 620000, 850000], [600, 720, 840, 960]),
+  biz(5, 'roboVend', 'Robo Vending', 'mini', 89, [170000, 280000, 420000], [280, 350, 420]),
+  biz(5, 'froyo', 'Froyo Bar', 'mini', 95, [200000, 320000, 480000], [300, 370, 440]),
+  biz(6, 'waffle', 'Waffle Stand', 'mini', 101, [120000, 200000, 300000], [150, 190, 230]),
+  biz(6, 'burgerPier', 'Burger Pier', 'big', 105, [220000, 360000, 520000, 700000], [300, 380, 460, 540]),
+  biz(6, 'candyApple', 'Candy Apple Cart', 'mini', 110, [150000, 240000, 350000], [160, 200, 240]),
+  biz(6, 'lemonade', 'Lemonade Boat', 'mini', 115, [180000, 280000, 400000], [170, 210, 250]),
+  biz(6, 'goldTower', 'Golden Burger Tower', 'big', 125, [280000, 380000, 500000, 600000], [320, 400, 480, 560]),
 ];
+
+/** Big businesses owned (Business Income unlock). */
+export const BIG_IDS: readonly BusinessId[] = BUSINESSES.filter((b) => b.kind === 'big').map((b) => b.id);
 
 // ---------------------------------------------------------------- passive / offline income
 
 export const PASSIVE = {
-  /** passive $/min = sum(stage incomePerMin) * (1 + businessIncome level * 0.05). */
+  /** passive $/min = sum(stage incomePerMin) * (1 + businessIncome level * 0.07). */
   /** Online: accrue on a monotonic clock (performance.now) while the tab is visible, in every game state. */
   accrueWhileHidden: false,
   /** Fractional accumulator is credited to money every N seconds (and on results / empire screens). */

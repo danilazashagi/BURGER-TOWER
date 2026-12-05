@@ -7,7 +7,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { VARIANTS, type Variant } from '../config/ingredients';
-import { loadDecor } from './DecorModels';
 import { loadStationModels } from './StationModels';
 import { loadHazardModels } from './HazardModels';
 
@@ -74,8 +73,8 @@ export async function loadAssets(onProgress?: (fraction: number) => void): Promi
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('procedural')) return;
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const base = import.meta.env.BASE_URL;
-  // the Classic kitchen decor + conveyor (decor_classic.glb) is part of the boot load; it never throws (null = procedural)
-  const [food] = await Promise.allSettled([loadFood(loader, `${base}models/food.glb`, (f) => onProgress?.(f)), loadDecor('classic'), loadStationModels(loader), loadHazardModels(loader)]);
+  // v0.3: the run track is minimal (RunTrack): no kitchen decor GLB (decor_<kitchen>.glb) is loaded any more
+  const [food] = await Promise.allSettled([loadFood(loader, `${base}models/food.glb`, (f) => onProgress?.(f)), loadStationModels(loader), loadHazardModels(loader)]);
   if (food.status === 'fulfilled') Assets.food = food.value;
   else console.warn('Food models failed to load, using procedural fallback:', food.reason);
 }

@@ -8,8 +8,10 @@ import { GENERATOR, DIFFICULTY } from '../config/progression';
 import { SEGMENTS, mirrorSpec, type EntitySpec } from '../config/segments';
 
 export const FINISH_PAD = 4;
-/** Allowed run length (seconds at level speed) for composed levels. */
-export const RUN_SEC = [30, 60] as const;
+/** Allowed run length (seconds at level speed), every level (v0.3: 25-45 s). */
+export const RUN_SEC = [25, 45] as const;
+/** Minimum run length of the tutorial level (LevelDef.tutorial, L1). */
+export const TUTORIAL_MIN_SEC = 12;
 
 export const HAZARD_TYPES = new Set<EntitySpec['t']>(['knife', 'hotplate', 'spoiled', 'press', 'spatula', 'hands', 'flambe', 'claw', 'laser']);
 
@@ -100,6 +102,13 @@ export function validateLevel(def: LevelDef, specs: EntitySpec[], levelLength?: 
       warn.push(`${def.name}: hazards at d=${ordered[i - 1].d.toFixed(0)} and ${ordered[i].d.toFixed(0)} alternate sides too fast`);
     }
   }
+  // run length (v0.3: every level; the tutorial only has a lower floor)
+  let maxD = 0;
+  for (const sp of specs) maxD = Math.max(maxD, sp.d);
+  const runLen = Math.max(1, levelLength ?? maxD + FINISH_PAD * Z);
+  const sec = runLen / def.speed;
+  const lo = def.tutorial ? TUTORIAL_MIN_SEC : RUN_SEC[0];
+  if (sec < lo || sec > RUN_SEC[1]) warn.push(`${def.name}: run length ${sec.toFixed(1)}s outside ${lo}-${RUN_SEC[1]}s`);
   if (!v02) return warn;
 
   // ---- v0.2 rules
@@ -118,8 +127,6 @@ export function validateLevel(def: LevelDef, specs: EntitySpec[], levelLength?: 
     }
   }
   const len = Math.max(1, levelLength ?? length + FINISH_PAD * Z);
-  const sec = len / def.speed;
-  if (sec < RUN_SEC[0] || sec > RUN_SEC[1]) warn.push(`${def.name}: run length ${sec.toFixed(1)}s outside ${RUN_SEC[0]}-${RUN_SEC[1]}s`);
   const per100 = (pickups / len) * 100;
   if (per100 < (DIFFICULTY.pickupsPer100Min * BALANCE.track.pickupDensity) / Z) warn.push(`${def.name}: only ${per100.toFixed(1)} pickups per 100u`);
   if (gates > GENERATOR.maxGateSegments) warn.push(`${def.name}: ${gates} gate segments (max ${GENERATOR.maxGateSegments})`);

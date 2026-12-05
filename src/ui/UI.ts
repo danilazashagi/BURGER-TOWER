@@ -1,5 +1,5 @@
-// DOM overlay: HUD, toasts, floating texts, ready menu (Play + next goal), pause,
-// results + upgrades, modals (offline claim, unlock popups, level select, settings).
+// DOM overlay: HUD, toasts, floating texts, pause, v0.3 results (products + Next Run / My Empire),
+// modals (offline claim, unlock popups, level select, settings).
 // The Burger Town HUD lives in TownUI. Visual system: style.css; object icons: render/UiIcons.ts
 // (3D renders) + render/Icons.ts (ingredient renders); chrome glyphs: glyphs.ts (SVG).
 
@@ -9,9 +9,9 @@ import { FEEL } from '../config/feel';
 import { FALLBACK_VARIANT, variantFor, type ExtVariant, type Kind } from '../config/ingredients';
 import { KITCHENS } from '../config/content';
 import { MILESTONES, ENDLESS } from '../config/progression';
-import type { BusinessId, UpgradeIdV2 } from '../config/economy';
+import type { BusinessId } from '../config/economy';
 import { CAM_PRESETS, type CamPreset } from '../config/camera';
-import { kitchenMenuMultiplier, type UpgradeInfo } from '../meta/Economy';
+import { kitchenMenuMultiplier } from '../meta/Economy';
 import type { NextGoal } from '../meta/Empire';
 import { allUnlocks, type UnlockEntry } from '../meta/Unlocks';
 import type { SfxId } from '../audio/Audio';
@@ -21,39 +21,8 @@ import { FpsMeter } from './FpsMeter';
 
 export type Icons = Record<string, string>;
 
-export interface ResultRow {
-  label: string;
-  value: string;
-  neg?: boolean;
-  /** Row icon key: burger | recipe | cooked | tower | mult | protect | milestone | boss | kitchen:<id>. */
-  icon?: string;
-  /** Small muted count after the label (e.g. layers). */
-  count?: number;
-  /** Long detail (tooltip only, keeps the row one line). */
-  detail?: string;
-}
-export interface ResultData {
-  rows: ResultRow[];
-  total: number;
-}
-
 /** One audio channel setting: mute flag + slider volume 0..1. */
 export interface VolumeSetting { on: boolean; volume: number }
-
-const UPGRADE_ICON: Record<UpgradeIdV2, string> = {
-  startIngredients: 'up_start', burgerValue: 'up_value', multiplier: 'up_mult', protection: 'up_protect', businessIncome: 'up_income',
-};
-
-/** Card text for an upgrade effect value (Economy.effectAt). */
-function effectText(id: UpgradeIdV2, v: number): string {
-  switch (id) {
-    case 'startIngredients': return `+${v}`;
-    case 'burgerValue': return `x${v.toFixed(2)}`;
-    case 'multiplier': return `${Math.round(v * 100)}%`;
-    case 'protection': return v > 0 ? `-${Math.round(v * 100)}%` : '0%';
-    case 'businessIncome': return `+${Math.round((v - 1) * 100)}%`;
-  }
-}
 
 const KIND_LABEL: Record<UnlockEntry['kind'], string> = {
   kitchen: 'New Kitchen', business: 'New Business', ingredient: 'New Ingredient', station: 'New Station', hazard: 'New Obstacle', upgrade: 'New Upgrade',
@@ -93,18 +62,16 @@ export const fmt = (n: number): string => {
 };
 
 export interface ResultsOpts {
-  data: ResultData;
-  money: () => number;
-  upgrades: () => UpgradeInfo[];
-  goal: () => NextGoal | null;
-  onBuy: (id: UpgradeIdV2) => boolean;
+  /** Products this run made (the real count) and their plural label / UI icon name. */
+  count: number;
+  label: string;
+  icon: string;
+  /** Warehouse fill after the products arrived (null hides the bar; Game.warehouseFill hook). */
+  fill: { have: number; cap: number } | null;
+  /** Highlighted action (Space / Enter): 'empire' on the first runs of a fresh save. */
+  primary: 'next' | 'empire';
   onNext: () => void;
-  /** Opens Burger Town (spawn at the Play stop / last position). */
-  onTown: () => void;
-  /** BUILD on the next-goal strip: opens the town next to that business's pad. */
-  onBuild: (id: BusinessId) => void;
-  onLevels: () => void;
-  onTotalShown: (x: number, y: number) => void;
+  onEmpire: () => void;
 }
 
 export interface LevelSelectOpts {
@@ -171,6 +138,12 @@ export class UI {
   private vignette: HTMLElement;
   private shieldFx: HTMLElement;
   private moneyTickEl: HTMLElement;
+  private moneyWrap: HTMLElement;
+  /** v0.3 finish: "+N Burgers" readout (counts up in updateFloats). */
+  private yieldEl: HTMLElement | null = null;
+  private yieldNum: HTMLElement | null = null;
+  private yieldState = { n: 0, t: -1, time: 0.8, label: '' };
+  private yieldShown = -1;
   private menu: HTMLElement;
   private townBadge: HTMLElement;
   private pauseBtn!: HTMLElement;
@@ -212,6 +185,7 @@ export class UI {
     this.moneyTickEl = el('div', 'money-tick ol num');
     const moneyWrap = el('div', 'money-wrap');
     moneyWrap.append(this.moneyBox, this.rateBox, this.moneyTickEl);
+    this.moneyWrap = moneyWrap;
     top.append(pause, moneyWrap);
 
     // ---- center: level pill + progress bar
@@ -228,8 +202,9 @@ export class UI {
     if (icons.burger) head.style.backgroundImage = `url("${icons.burger}")`;
     center.append(this.levelPill, prog);
 
-    // ---- bottom: burger value (+ multiplier)
-    this.valueBox = el('div', 'pill value', `${COIN}<span class="v num">0</span><span class="mult"></span>`);
+    // ---- bottom: v0.3 products this run will make (burger icon + count; setYield), the multiplier tag stays empty
+    const yi = icons.burger ? `<img class="yi" src="${icons.burger}" alt="">` : COIN;
+    this.valueBox = el('div', 'pill value yield', `${yi}<span class="v num">0</span><span class="mult"></span>`);
     this.valueText = this.valueBox.querySelector('.v')!;
     this.multText = this.valueBox.querySelector('.mult')!;
 
@@ -265,7 +240,8 @@ export class UI {
     play.addEventListener('click', (e) => { e.stopPropagation(); this.onPlay?.(); });
     this.readyBar.append(this.readyGoal, play);
 
-    this.root.append(this.vignette, this.shieldFx, top, center, this.valueBox, this.toasts, this.feed, this.hint, this.menu, this.readyBar);
+    // v0.3: the ready-screen menu (tiles, Play, next goal) is built but never shown: the run starts on the first drag / key
+    this.root.append(this.vignette, this.shieldFx, top, center, this.valueBox, this.toasts, this.feed, this.hint);
     new FpsMeter(this.root); // dev readout under the pause button (DEBUG_UI.fps / ?fps=0)
     this.hudEls = [center, this.valueBox, pause, this.toasts, this.feed]; // toasts + recipe feed too: a tip fired just before the line must not sit over the hero shot
     for (let i = 0; i < 24; i++) {
@@ -330,6 +306,8 @@ export class UI {
   }
   /** Whole top bar incl. money. */
   setTopVisible(v: boolean): void { this.topEl.classList.toggle('gone', !v); }
+  /** Money pill + $/min (v0.3: hidden during runs, which make products, not money). */
+  setMoneyVisible(v: boolean): void { this.moneyWrap.classList.toggle('gone', !v); }
   /** Pause button (hidden in Burger Town, which keeps only money + $/min on top). */
   setPauseVisible(v: boolean): void { this.pauseBtn.classList.toggle('gone', !v); }
   /** Town tile on the ready menu: locked (padlock, dimmed) until the town opens. */
@@ -506,6 +484,12 @@ export class UI {
       this.multText.classList.toggle('neg', mult < 1);
     }
   }
+  /** v0.3 in-run pill: the products the run would make now (the finish uses the same conversion). */
+  setYield(n: number): void {
+    this.multText.textContent = '';
+    this.lastMult = '';
+    this.setValue(n, 1);
+  }
   resetRun(): void {
     this.lastValue = -1;
     this.toasts.innerHTML = '';
@@ -562,8 +546,36 @@ export class UI {
   hideReadout(): void {
     this.readoutState.t = -1;
     this.readout?.classList.remove('show');
+    this.yieldState.t = -1;
+    this.yieldEl?.classList.remove('show');
+  }
+
+  /** v0.3 finish readout: product icon + "+N Burgers", the number counts up over `time` s. */
+  showYield(n: number, label: string, icon: string, time: number): void {
+    if (!this.yieldEl) {
+      this.yieldEl = el('div', 'readout yield-ro', '<img class="yr-ic" alt=""><div class="ro-num num"></div>');
+      this.yieldNum = this.yieldEl.querySelector('.ro-num');
+      this.root.append(this.yieldEl);
+    }
+    const src = this.iconSrc(icon, 192) || this.iconSrc('burger', 192);
+    const img = this.yieldEl.querySelector('img') as HTMLImageElement;
+    if (src) { img.src = src; img.style.display = ''; } else img.style.display = 'none';
+    const s = this.yieldState;
+    s.n = n; s.t = 0; s.time = Math.max(0.05, time); s.label = label;
+    this.yieldShown = -1;
+    this.yieldNum!.textContent = `+0 ${label}`;
+    this.yieldEl.classList.remove('show');
+    void this.yieldEl.offsetWidth; // restart the pop animation
+    this.yieldEl.classList.add('show');
   }
   private updateReadout(dt: number): void {
+    const y = this.yieldState;
+    if (y.t >= 0 && this.yieldNum && y.t < y.time) {
+      y.t += dt;
+      const k = Math.min(1, y.t / y.time);
+      const v = Math.round(y.n * (1 - (1 - k) * (1 - k) * (1 - k)));
+      if (v !== this.yieldShown) { this.yieldShown = v; this.yieldNum.textContent = `+${v} ${y.label}`; }
+    }
     const s = this.readoutState;
     if (s.t < 0 || !this.readoutNum) return;
     const prev = s.t;
@@ -789,114 +801,47 @@ export class UI {
   }
 
   // ------------------------------------------------------------ results
-  private rowIcon(key: string | undefined): string {
-    switch (key) {
-      case 'burger': return this.img('burger');
-      case 'recipe': return this.img('star', '', 96);
-      case 'cooked': return this.img('pattyCooked');
-      case 'tower': return this.img('up_start', '', 96);
-      case 'mult': return this.img('up_value', '', 96);
-      case 'protect': return this.img('up_protect', '', 96);
-      case 'milestone': return this.img('star', '', 96);
-      case 'boss': return this.img('crown', '', 96);
-      default: return key?.startsWith('kitchen:') ? this.img(`k_${key.slice(8)}`, '', 96) : '';
-    }
-  }
-
+  /**
+   * v0.3 results: what the run made ("+N Burgers"), an optional warehouse fill bar, and two actions: Next Run and
+   * My Empire. The primary one (Space / Enter) is highlighted; on a fresh save My Empire gets a pulsing hand.
+   */
   showResults(opts: ResultsOpts): void {
     this.closeOverlay();
-    const o = el('div', 'overlay results');
-    const { p, body } = this.panel('Burger Sold!', { head: 'head-green res-head', cls: 'res-panel' });
+    const o = el('div', 'overlay results v3');
+    const { p, body } = this.panel('Delivered!', { head: 'head-green res-head', cls: 'res-panel res-v3' });
     body.classList.add('res-body');
-    const total = el('div', 'res-total num', `${COIN}<span class="tv">0</span>`);
+    const src = this.iconSrc(opts.icon, 192) || this.iconSrc('burger', 192);
+    const total = el('div', 'res-total res-yield num', `${src ? `<img class="yi" src="${src}" alt="">` : ''}<span class="tv">+0</span><span class="lb">${opts.label}</span>`);
     const tv = total.querySelector('.tv')!;
-    const rows = el('div', 'res-rows');
-    opts.data.rows.forEach((r, i) => {
-      const label = r.icon ? r.label : r.label.replace(EMOJI_RE, '');
-      const row = el('div', `res-row${r.neg ? ' neg' : ''}${r.value.startsWith('x') ? ' mult' : ''}`,
-        `${this.rowIcon(r.icon)}<span class="lb">${label}</span>${r.count !== undefined ? `<span class="n num">${r.count}</span>` : ''}<span class="vl num">${r.value}</span>`);
-      if (r.detail) row.title = r.detail;
-      row.style.animationDelay = `${120 + i * 60}ms`;
-      rows.append(row);
-    });
-    const goal = el('button', 'goal');
-    goal.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const g = opts.goal();
-      if (g && (g.kind === 'business' || g.kind === 'stage') && g.businessId) { this.onSfx?.('click'); opts.onBuild(g.businessId); }
-    });
-    const upsWrap = el('div', 'res-ups', '<div class="sec-title caption">Upgrades</div>');
-    const ups = el('div', 'ups');
-    upsWrap.append(ups);
-    const town = el('button', 'tile-btn', `${this.img('ui_empire')}<span>Town</span>`);
-    const empBadge = el('span', 'badge gone', '!');
-    town.append(empBadge);
-    town.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); opts.onTown(); };
-    const levels = el('button', 'tile-btn', `${this.img('ui_levels')}<span>Levels</span>`);
-    levels.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); opts.onLevels(); };
-    const next = el('button', 'btn btn-lg btn-next', `<span>NEXT</span>${G.play}`);
-    next.onclick = (e) => { e.stopPropagation(); opts.onNext(); };
+    body.append(total);
+    if (opts.fill && opts.fill.cap > 0) {
+      const f = Math.max(0, Math.min(1, opts.fill.have / opts.fill.cap));
+      body.append(el('div', 'res-fill', `<span class="cap">Warehouse</span><span class="bar"><i style="--p:${(f * 100).toFixed(1)}%"></i></span><span class="n num">${Math.round(opts.fill.have)}/${Math.round(opts.fill.cap)}</span>`));
+    }
+    const emp = opts.primary === 'empire';
+    const next = el('button', `btn btn-lg btn-next${emp ? ' btn-white' : ' primary'}`, `<span>Next Run</span>${G.play}`);
+    next.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); opts.onNext(); };
+    const empire = el('button', `btn btn-lg btn-empire${emp ? ' primary' : ' btn-white'}`, `${this.img('ui_empire', '', 128)}<span>My Empire</span>`);
+    empire.onclick = (e) => { e.stopPropagation(); this.onSfx?.('click'); opts.onEmpire(); };
+    if (emp) empire.append(el('span', 'tap-hand', G.hand));
     const actions = el('div', 'actions res-actions');
-    actions.append(town, levels, next);
-
-    const refresh = (bought?: UpgradeIdV2) => {
-      ups.innerHTML = '';
-      for (const u of opts.upgrades()) ups.append(this.upgradeCard(u, opts, refresh, u.id === bought));
-      const g = opts.goal();
-      this.renderGoal(goal, g, opts.money());
-      empBadge.classList.toggle('gone', !(g && (g.kind === 'business' || g.kind === 'stage') && g.runs === 0));
-    };
-    refresh();
-    body.append(total, rows, goal, upsWrap, actions, el('div', 'kbd-tip', '<kbd>SPACE</kbd> next level'));
+    actions.append(empire, next);
+    body.append(actions, el('div', 'kbd-tip', `<kbd>SPACE</kbd> ${emp ? 'my empire' : 'next run'}`));
     o.append(p);
     o.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.root.append(o);
     this.overlay = o;
-    // count-up animation for the total
-    const start = performance.now() + 150;
-    const dur = 800;
+    // count-up of the product count
+    const start = performance.now() + 120;
+    const dur = 700;
     const step = () => {
+      if (this.overlay !== o) return;
       const k = Math.max(0, Math.min(1, (performance.now() - start) / dur));
-      tv.textContent = fmt(opts.data.total * (1 - Math.pow(1 - k, 3)));
+      tv.textContent = `+${Math.round(opts.count * (1 - Math.pow(1 - k, 3)))}`;
       if (k < 1) requestAnimationFrame(step);
-      else {
-        total.classList.add('pop');
-        const r = total.getBoundingClientRect();
-        opts.onTotalShown(r.left + r.width / 2, r.top + r.height / 2);
-      }
+      else { total.classList.add('pop'); this.sparkBurst(total); }
     };
     requestAnimationFrame(step);
-    (this.overlay as HTMLElement & { refresh?: () => void }).refresh = () => refresh();
-  }
-
-  private upgradeCard(u: UpgradeInfo, opts: ResultsOpts, refresh: (bought?: UpgradeIdV2) => void, justBought: boolean): HTMLElement {
-    const isMax = u.cost === null;
-    const cls = !u.unlocked ? ' locked' : isMax ? ' max' : u.affordable ? '' : ' cant';
-    const b = el('button', `up${cls}${justBought ? ' bought' : ''}`);
-    b.dataset.id = u.id;
-    b.setAttribute('aria-disabled', u.unlocked && !isMax && u.affordable ? 'false' : 'true');
-    b.setAttribute('aria-label', `${u.name} level ${u.level} of ${u.max}`);
-    const pips = u.unlocked ? `<div class="up-pips">${Array.from({ length: u.max }, (_, i) => `<i${i < u.level ? ' class="on"' : ''}></i>`).join('')}</div>` : '';
-    const fx = !u.unlocked ? '' : u.nextEffect !== null
-      ? `<div class="up-fx num">${effectText(u.id, u.effect)}${G.next}<b>${effectText(u.id, u.nextEffect)}</b></div>`
-      : `<div class="up-fx num"><b>${effectText(u.id, u.effect)}</b></div>`;
-    const price = !u.unlocked ? `<div class="up-price">${G.lock}<span>${u.lockText}</span></div>`
-      : isMax ? '<div class="up-price">MAX</div>' : `<div class="up-price num">${COIN}${fmt(u.cost!)}</div>`;
-    b.innerHTML = `<div class="up-ic">${this.img(UPGRADE_ICON[u.id])}${u.unlocked ? '' : G.lock}</div><div class="up-nm">${u.name}</div>${pips}${fx}${price}`;
-    b.onclick = (e) => {
-      e.stopPropagation();
-      if (!u.unlocked || isMax || !u.affordable || !opts.onBuy(u.id)) {
-        this.onSfx?.('error');
-        b.classList.remove('shake');
-        void b.offsetWidth;
-        b.classList.add('shake');
-        return;
-      }
-      this.punchMoney();
-      this.sparkBurst(b);
-      refresh(u.id);
-    };
-    return b;
   }
 
   /** Next-goal strip (spec "Next-goal rule"): one nearest goal with icon, progress and ETA. */

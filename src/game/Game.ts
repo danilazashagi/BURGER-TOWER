@@ -5,15 +5,15 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BALANCE, KITCHEN_HAZARDS as KH, KITCHEN_STATIONS as KS } from '../config/balance';
 import { FEEL, KIND_FX_COLOR as KIND_COLOR } from '../config/feel';
-import { TALL, setTowerMode } from '../config/towerMode';
-import { ACTIVE_RUN_CAM, CAM_PRESET, FINISH_WHOLE, TOP_H, setCamPreset, type CamPreset, type RunCamAspect } from '../config/camera';
+import { TALL } from '../config/towerMode';
+import { ACTIVE_RUN_CAM, CAM_PRESET, TOP_H, type RunCamAspect } from '../config/camera';
+import { PRODUCTS, RUN_YIELD, type ProductId } from '../config/empire';
 import { BUN_SKINS, INGREDIENTS, KIND_BY_ID, isTopBun, type CookState, type Kind } from '../config/ingredients';
 import { activeRecipes, type RecipeDef, type RecipeToken } from '../config/recipes';
 import { HAZARDS_V2, INGREDIENTS_V2, KITCHENS, STATIONS_V2, type KitchenId } from '../config/content';
 import { PASSIVE, PAYOUT, UPGRADES_V2, type BusinessId, type UpgradeIdV2 } from '../config/economy';
-import { ENDLESS } from '../config/progression';
 import type { GateEffect } from '../config/segments';
-import { Economy, applyPayoutMultiplier, isPayoutMilestone, kitchenMenuMultiplier } from '../meta/Economy';
+import { Economy, applyPayoutMultiplier } from '../meta/Economy';
 import { Empire } from '../meta/Empire';
 import { Passive, type OfflineResult } from '../meta/Passive';
 import { allUnlocks, markUnlocksSeen, pendingUnlocks, seedSeenUnlocks } from '../meta/Unlocks';
@@ -21,7 +21,7 @@ import { AudioSystem, type SfxId } from '../audio/Audio';
 import { Input } from '../core/Input';
 import { SAVE_KEYS, Save } from '../core/Save';
 import type { Platform } from '../platform/Platform';
-import { Environment } from '../render/Environment';
+import { RunTrack } from '../render/RunTrack';
 import { IngredientRenderer } from '../render/IngredientRenderer';
 import { buildPlate, PLATE_TOP } from '../render/IngredientModels';
 import { Materials } from '../render/Materials';
@@ -30,15 +30,13 @@ import { Particles, col } from '../render/Particles';
 import { Props } from '../render/Props';
 import { renderIcons } from '../render/Icons';
 import { setSignFood } from '../render/SignIcons';
-import { loadFinishAssets } from '../render/Assets';
-import { FinishProps } from '../render/FinishProps';
-import { UI, fmt, type ResultRow, type VolumeSetting } from '../ui/UI';
+import { UI, type VolumeSetting } from '../ui/UI';
 import { TownUI } from '../ui/TownUI';
 import { UiIcons } from '../render/UiIcons';
 import { TownScene, prefetchTownModels, type TownSfx } from './TownScene';
-import { TOWN_OPEN_LEVEL, ZONES, padFillTime } from '../config/town';
+import { ZONES, padFillTime } from '../config/town';
 import { Stack, type Layer } from './Stack';
-import { Finale, customersFor } from './Finale';
+import { BoxFinish, loadProducts } from './BoxFinish';
 import { World, expandLevel, levelDef, validateLevel, type Gate, type Hazard, type Pickup, type Station } from './World';
 import { kitchenOfLevel } from './LevelComposer';
 import { expectedRunLayers, growthFeatures, type GrowthFeatures } from './LevelCheck';
@@ -80,6 +78,8 @@ export type SimMode = 'bot' | 'idle' | 'reckless';
 
 export interface SimResult {
   level: number; mode: SimMode; kitchen: KitchenId; archetype: string; payout: number; v01Payout: number;
+  /** v0.3: the run's value (= v01Payout) and the products it made (RUN_YIELD; no first-run floor in the sim). */
+  value: number; products: number; product: ProductId;
   layers: number; maxLayers: number; capHit: boolean; seconds: number; runSeconds: number;
   recipes: Record<string, number>; hazardHits: number; savedLayers: number; warnings: string[];
   /** Items absorbed at the layer cap (value credited, no layer). */
@@ -158,7 +158,7 @@ export class Game {
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
   private sun: THREE.DirectionalLight;
   private mats = new Materials();
-  private env: Environment;
+  private env: RunTrack;
   private props: Props;
   private ing: IngredientRenderer;
   private particles: Particles;
@@ -181,16 +181,19 @@ export class Game {
   /** Offline claim seq already shown in a window (never two windows for one token). */
   private claimShownSeq = 0;
   private plate: THREE.Mesh;
-  /** Finish pickup zone (counter, worker, customers, portions) and its sequence. */
-  private finishZone: FinishProps;
-  private finale: Finale;
-  /** Track distance of the pickup counter (the belt ends there). */
-  private counterD = 0;
-  /** finish.glb / people.glb arrived: swapped in at the next level load (never mid-run). */
-  private finishGlbPending = false;
-  /** One-time shadow-pass warm-up of the skinned people (renderer.compile skips depth programs). */
-  private finishWarm = false;
-  private finishWarmKitchen: KitchenId | null = null;
+  /** v0.3 finish: the burger pops into boxed products that pile up on the belt end and leave for the warehouse. */
+  private boxes: BoxFinish;
+  /** products.glb arrived: `prod_burger` is swapped in between runs. */
+  private productsGlb: THREE.Object3D | null = null;
+  /** Track distance where the belt ends (the box pile sits just before it). */
+  private beltEnd = 0;
+  /** The product this track makes (one run type per product; v0.3 has only the burger run). */
+  private runProduct: ProductId = 'burger';
+  /**
+   * Products made by runs and not yet handed to the warehouse. Filled ONLY by produce() (exactly once per run);
+   * programmer B drains this into the empire warehouse.
+   */
+  pendingProducts: Partial<Record<ProductId, number>> = {};
 
   state: State = 'ready';
   private pausedFrom: State = 'running';
@@ -222,13 +225,17 @@ export class Game {
   private valueTimer = 0;
   private recipeCounts: Record<string, number> = {};
   private finishT = 0;
-  private finishFlags = { bun: false, landed: false, hop: false, serve: false, results: false, skipped: false };
-  private finishFrom = { d: 0, x: 0, v: 0, T: 1, landT: -1, hopT: -1 };
-  /** Stack base height (the burger hops onto the pickup counter). */
+  private finishFlags = { bun: false, landed: false, pop: false, leave: false, results: false, skipped: false };
+  private finishFrom = { d: 0, x: 0, v: 0, T: 1, landT: -1, popT: -1, leaveT: -1, towerH: 0 };
+  /** Stack base height (kept 0 on the v0.3 track; read by the camera and the props). */
   private baseY = 0;
-  /** Results Space/Enter/NEXT ignored until this time (a skip tap must not also press NEXT). */
+  /** Results Space/Enter ignored until this time (a skip tap must not also press the primary button). */
   private resultsGuardUntil = 0;
-  private result: { total: number; rows: ResultRow[] } | null = null;
+  /** Results primary button (Space / Enter): the empire on the first runs of a clean save, then Next Run. */
+  private resultsPrimary: 'next' | 'empire' = 'next';
+  /** The run's outcome, computed exactly once when the top bun lands (or on a skip). `value` = the v0.1 payout total
+   *  without the kitchen multiplier, `total` = with it (sim reference only; runs credit no money). */
+  private result: { value: number; total: number; product: ProductId; count: number } | null = null;
   private stackHidden = false;
   private seenTips: Set<string>;
   private hits: Pickup[] = [];
@@ -296,7 +303,7 @@ export class Game {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
 
-    this.env = new Environment(this.scene, this.mats);
+    this.env = new RunTrack(this.scene, this.mats);
     this.props = new Props(this.mats);
     this.ing = new IngredientRenderer(this.scene);
     this.particles = new Particles(this.scene);
@@ -307,12 +314,13 @@ export class Game {
     this.plate.castShadow = true;
     this.plate.receiveShadow = true;
     this.scene.add(this.plate);
-    this.finishZone = new FinishProps(this.mats);
-    this.scene.add(this.finishZone.group);
-    this.finale = new Finale(this.finishZone, this.stack, this.particles, {
-      onPay: (share, at) => this.onCustomerPay(share, at),
-      sfx: (id, fb) => { if (!this.simulating) this.audio.playOr(id, fb); },
-    });
+    this.boxes = new BoxFinish(this.scene);
+    this.boxes.onLand = (at, i) => {
+      if (this.simulating) return;
+      if (i % 2 === 0) this.audio.play('land');
+      this.particles.dust(at.x, at.y + 0.05, at.z, '#fff4e0', 3, 0.5, 0.1);
+    };
+    this.boxes.onLeave = () => { if (!this.simulating) this.audio.playOr('box_whoosh', 'whoosh'); };
 
     this.input = new Input(canvas);
     // a second click of a double click on NEXT lands on the canvas: it must not start the new run
@@ -359,47 +367,36 @@ export class Game {
     this.ui = new UI(icons, this.uiIcons);
     this.ui.onPause = () => { this.audio.unlock(); this.pause(); };
     this.ui.onSfx = (id) => this.audio.play(id);
-    this.ui.onMenu = (item) => {
-      this.audio.unlock();
-      if (this.state !== 'ready' || this.ui.modalOpen) return;
-      this.audio.play('click');
-      if (item === 'town') this.openTown('saved');
-      else if (item === 'levels') this.showLevels();
-      else this.showSettings();
-    };
+    // v0.3: no ready-screen menu (Town / Levels / Settings tiles, Play button): the run starts on the first drag / key
     this.ui.onPlay = () => {
       this.audio.unlock();
       if (this.state === 'ready' && !this.ui.modalOpen && performance.now() >= this.pointerGuardUntil) { this.audio.play('click'); this.onPlayerInput(); }
     };
     this.ui.incomeRate = () => this.passive.ratePerMin();
-    this.ui.onBuild = (id) => {
-      this.audio.unlock();
-      if (this.state !== 'ready' || this.ui.modalOpen) return;
-      this.audio.play('click');
-      this.openTown(id);
-    };
     this.townUI = new TownUI(document.getElementById('ui')!, this.uiIcons);
     // icon warm-up waits while a run is on screen (each icon render is a GPU readback)
     this.uiIcons.busy = () => this.state === 'running' || this.state === 'finishing';
     this.ui.setMoney(this.save.data.money);
     this.loadLevel(this.save.data.level); // also compiles all programs + uploads textures (warmGpu)
-    // meta: offline income window, then anything unlocked but never announced
+    // meta: offline income window. A clean save boots straight onto the track: no window, no popup.
+    // v0.3: the "NEW!" unlock popups are retired (they covered the results / the first seconds); everything reached is
+    // marked seen silently and the in-run first-sighting tips teach hazards and stations by doing.
     seedSeenUnlocks(this.save);
-    this.offerOffline(this.passive.start(!document.hidden));
-    this.showPendingUnlocks();
-    // Burger Plaza models (lazy): fetched once the plaza is open; each arrival is applied in idle slices on the
+    if (!this.cleanSave) this.offerOffline(this.passive.start(!document.hidden));
+    else this.passive.start(!document.hidden);
+    this.markUnlocksSeenSilently();
+    // Empire models (lazy): fetched once a run has been played; each arrival is applied in idle slices on the
     // ready / results screens and the scene is compiled in the background, so the first open is instant.
-    // (empire.glb is no longer fetched: nothing uses it since the Plaza replaced the Empire screen.)
     setTimeout(() => {
-      if (this.save.data.maxLevelReached >= TOWN_OPEN_LEVEL) prefetchTownModels(() => this.prepareTown());
+      if (this.save.data.stats.runs > 0) prefetchTownModels(() => this.prepareTown());
     }, 2500);
-    // finish counter + people models (optional): fetched right after boot so even a first run that starts at once
-    // ends at the real counter; swapped in on an idle screen, early in a run (counter far ahead) or at a level load
+    // finish product box (products.glb `prod_burger`, optional): fetched right after boot so even the first finish
+    // has it; swapped in only between runs (applyProductsGlb), its program linked in the background
     setTimeout(() => {
-      void loadFinishAssets().then(({ finish, people }) => {
-        if (!finish && !people) return;
-        this.finishGlbPending = true;
-        this.applyFinishGlb();
+      void loadProducts().then((root) => {
+        if (!root) return;
+        this.productsGlb = root;
+        this.applyProductsGlb();
       });
     }, 300);
     // Boot warm-up behind the loader: wait until every program has linked (KHR_parallel_shader_compile: the links run
@@ -412,7 +409,7 @@ export class Game {
       this.draw();
       this.uiIcons.renderFront(); // this level's tip icons (a run started at once must not render them mid-run)
       const gpu = gpuIdle(this.renderer);
-      if (this.save.data.maxLevelReached >= TOWN_OPEN_LEVEL) this.ensureTown();
+      if (this.save.data.stats.runs > 0) this.ensureTown();
       return gpu;
     });
     return Promise.race([ready, new Promise<void>((r) => setTimeout(r, 4000))]).then(() => {
@@ -464,22 +461,15 @@ export class Game {
     if (this.state === 'town') this.town?.syncState();
   }
 
-  /** "NEW!" popup for everything reached but not yet announced (results screen / boot). */
-  private showPendingUnlocks(): void {
+  /** v0.3: everything reached but not yet announced is marked seen without a popup (no "NEW!" modals). */
+  private markUnlocksSeenSilently(): void {
     if (this.simulating) return;
     const list = pendingUnlocks(this.save);
-    if (!list.length) return;
-    this.audio.play('unlock');
-    this.ui.showUnlocks(list, () => markUnlocksSeen(this.save, list));
+    if (list.length) markUnlocksSeen(this.save, list);
   }
 
-  private showLevels(): void {
-    this.ui.showLevelSelect({
-      current: this.save.data.level,
-      maxReached: this.save.data.maxLevelReached,
-      onPick: (i) => this.loadLevel(i),
-    });
-  }
+  /** A save with no finished run yet: boots straight onto the track, the first results lead into the empire. */
+  private get cleanSave(): boolean { return this.save.data.stats.runs === 0; }
 
   private onVolume = (kind: 'sfx' | 'music', v: VolumeSetting, commit: boolean): void => {
     const d = this.save.data;
@@ -487,16 +477,6 @@ export class Game {
     this.applyAudioSettings();
     if (commit) this.save.write();
   };
-
-  private showSettings(): void {
-    const d = this.save.data;
-    this.ui.showSettings({
-      sfx: { on: d.sound, volume: d.settings.sfxVolume }, music: { on: d.music, volume: d.settings.musicVolume }, onVolume: this.onVolume,
-      onReset: () => { this.save.reset(); location.reload(); },
-      tall: TALL, onTall: (on) => { this.save.write(); setTowerMode(on ? 'tall' : 'classic'); },
-      cam: TALL ? CAM_PRESET : undefined, onCam: (p: CamPreset) => { this.save.write(); setCamPreset(p); },
-    });
-  }
 
   /** Burger Town scene (built on first use or in results idle time). Pads pay through `townMeta`. */
   private ensureTown(): TownScene {
@@ -526,7 +506,7 @@ export class Game {
 
   /** Results idle time: build the town, fetch its models and compile its programs before the first open. */
   private prepareTown(): void {
-    if (this.plazaPrep || this.save.data.maxLevelReached < TOWN_OPEN_LEVEL) return;
+    if (this.plazaPrep) return;
     this.plazaPrep = true;
     // one slice per idle callback (scene build, one model file, async compile, final warm-up); stops outside the
     // ready / results screens (the next results screen or model arrival resumes it)
@@ -542,11 +522,7 @@ export class Game {
   /** Opens Burger Town from the ready or results screen. `spawn`: a business (BUILD shortcut), 'saved' or 'home'. */
   openTown(spawn: BusinessId | 'saved' | 'home' = 'saved'): boolean {
     if (this.state !== 'ready' && this.state !== 'results') return false;
-    if (this.save.data.maxLevelReached < TOWN_OPEN_LEVEL) {
-      this.audio.play('error');
-      this.ui.toastTip(`Burger Plaza opens at level ${TOWN_OPEN_LEVEL}`, 'ui_empire');
-      return false;
-    }
+    // v0.3: the empire is open from run 1 (the old Burger Plaza level-5 gate is gone)
     this.townFrom = this.state;
     this.state = 'town';
     this.audio.stopLoops();
@@ -561,6 +537,7 @@ export class Game {
     this.ui.setMenuVisible(false);
     this.ui.setPauseVisible(false);
     this.ui.setTopVisible(true);
+    this.ui.setMoneyVisible(true);
     this.ui.showHint(false);
     this.ui.setMoney(this.save.data.money);
     const touch = matchMedia('(pointer: coarse)').matches;
@@ -590,6 +567,7 @@ export class Game {
     this.save.write();
     this.townUI.hide();
     this.ui.setPauseVisible(true);
+    this.ui.setMoneyVisible(false); // runs make products, not money: the money pill lives in the empire
     this.input.reset();
     this.last = performance.now();
     this.pointerGuardUntil = performance.now() + FEEL.inputGuardMs;
@@ -605,8 +583,6 @@ export class Game {
     this.ui.setHudVisible(true);
     this.ui.setMenuVisible(true);
     this.ui.setMoney(this.save.data.money);
-    this.ui.setReadyGoal(this.empire.nextGoal());
-    this.ui.setTownLocked(this.save.data.maxLevelReached < TOWN_OPEN_LEVEL);
     this.ui.showHint(true, this.levelIndex === 0 ? 'Drag to Move' : 'Drag to Start');
   }
 
@@ -635,13 +611,11 @@ export class Game {
     const lvl = this.world.build(index);
     const kitchen = kitchenOfLevel(index + 1);
     this.kitchen = kitchen.id;
-    // the belt ends at the pickup counter (first conveyor module edge >= counterGap past the finish line)
-    this.counterD = Environment.beltEndAfter(lvl.length + FEEL.finish.counterGap);
-    this.env.build(lvl.length + 30, kitchen.id, this.counterD);
-    if (this.finishGlbPending && !this.simulating) this.applyFinishGlb(false);
-    this.finishZone.build(kitchen.id);
-    this.finale.origin.set(0, -this.finishZone.beltTop, -this.counterD);
-    this.finale.reset();
+    // the belt ends a little past the finish line (first conveyor module edge >= beltPast): the box pile sits there
+    this.beltEnd = RunTrack.beltEndAfter(lvl.length + FEEL.boxes.beltPast);
+    this.env.build(lvl.length + 30, kitchen.id, this.beltEnd);
+    this.boxes.reset();
+    if (this.productsGlb && !this.simulating) this.applyProductsGlb();
     this.speed = lvl.def.speed;
     const skin = BUN_SKINS[kitchen.bun] ?? BUN_SKINS.bun!;
     this.stack.bunTop = skin.top;
@@ -673,11 +647,10 @@ export class Game {
     this.finishZ = 0;
     this.ui.setHudVisible(true);
     this.ui.setTopVisible(true);
+    this.ui.setMoneyVisible(false); // runs make products, not money
     this.ui.setMenuVisible(true);
     this.ui.setLevel(index + 1, kitchen.id);
     this.ui.setProgressMarks(this.world.level.stations.map((st) => st.d / this.world.finishD));
-    this.ui.setReadyGoal(this.empire.nextGoal());
-    this.ui.setTownLocked(this.save.data.maxLevelReached < TOWN_OPEN_LEVEL);
     this.ui.setMoney(this.save.data.money);
     this.ui.setProgress(0);
     this.ui.showHint(true, lvl.def.tutorial && index === 0 ? 'Drag to Move' : 'Drag to Start');
@@ -707,23 +680,13 @@ export class Game {
       if (Array.isArray(m.material) || this.depthWarmed.has(m.material) || m.geometry.morphAttributes.position) return;
       this.depthWarmed.add(m.material);
       const p = new THREE.Mesh(m.geometry, m.material);
-      p.castShadow = true; p.frustumCulled = false; p.position.copy(this.finale.origin); p.customDepthMaterial = m.customDepthMaterial;
+      p.castShadow = true; p.frustumCulled = false; p.position.copy(this.plate.position); p.customDepthMaterial = m.customDepthMaterial;
       proxies.push(p);
     });
-    if (!this.finishWarm || this.finishWarmKitchen !== this.kitchen || proxies.length) {
-      // renderer.compile() builds no shadow-depth programs: draw the zone once (culling off) so the skinned people's
-      // depth (shadow) program exists before they first enter the sun's shadow frustum. Drawn alone in a scratch
-      // scene with the same light rig, fog and environment (same program keys) into a tiny target: the old warm-up
-      // re-rendered the whole level with a 2048 shadow pass (a ~0.4 s GPU hitch when finish.glb arrived after boot).
-      this.finishWarm = true;
-      this.finishWarmKitchen = this.kitchen; // each kitchen's counter has its own materials (e.g. the Future deck glow)
-      const list: THREE.Object3D[] = [];
-      this.finishZone.allMeshes(list);
-      const keep = list.map((o) => [o.frustumCulled, o.visible] as const);
-      const grp = this.finishZone.group, parent = grp.parent, gVis = grp.visible;
-      const vis: THREE.Object3D[] = [];
-      grp.traverse((o) => { if (!o.visible) { vis.push(o); o.visible = true; } });
-      for (const o of list) { o.frustumCulled = false; o.visible = true; }
+    if (proxies.length) {
+      // renderer.compile() builds no shadow-depth programs: plain casters whose material has not been through a
+      // shadow pass yet are drawn once, alone in a scratch scene with the same light rig, fog and environment (same
+      // program keys), into a tiny target. (The finish boxes are instanced: their depth program = the food's.)
       const tmp = new THREE.Scene();
       tmp.fog = this.scene.fog; tmp.environment = this.scene.environment; tmp.environmentIntensity = this.scene.environmentIntensity;
       const hemi = this.scene.children.find((o) => (o as THREE.HemisphereLight).isHemisphereLight) as THREE.HemisphereLight | undefined;
@@ -734,52 +697,34 @@ export class Game {
       sun.layers.enable(31);
       sun.shadow.camera.layers.enable(1);
       sun.shadow.mapSize.set(16, 16);
-      sun.target.position.copy(this.finale.origin);
-      sun.position.copy(this.finale.origin).add(tmpV.set(8, 22, 10));
+      sun.target.position.copy(this.plate.position);
+      sun.position.copy(this.plate.position).add(tmpV.set(8, 22, 10));
       const sc = sun.shadow.camera; sc.left = sc.bottom = -20; sc.right = sc.top = 20; sc.far = 120;
       const hemi2 = new THREE.HemisphereLight(hemi?.color ?? 0xffffff, hemi?.groundColor ?? 0xffffff, 1);
       hemi2.layers.enable(31);
-      tmp.add(hemi2, sun, sun.target, grp, ...proxies);
+      tmp.add(hemi2, sun, sun.target, ...proxies);
       this.warmRt ??= new THREE.WebGLRenderTarget(16, 16);
       const prev = this.renderer.getRenderTarget();
       this.renderer.setRenderTarget(this.warmRt);
-      // the main pass draws nothing (camera on an unused layer: an off-screen main pass would only link
-      // NoToneMapping variants nobody uses); the shadow pass draws every caster
+      // the main pass draws nothing (camera on an unused layer); the shadow pass draws every caster
       WARM_CAM.position.copy(this.camera.position); WARM_CAM.quaternion.copy(this.camera.quaternion);
       // compile first: three runs the shadow pass before it sets up the lights of a scene's render state, so a first
-      // render of a fresh scene would link depth programs keyed for zero lights (not the ones the game uses); compile()
-      // sets that light state up (its main-pass programs are the scene's, already linked: lookups only)
+      // render of a fresh scene would link depth programs keyed for zero lights (not the ones the game uses)
       this.renderer.compile(tmp, WARM_CAM);
       this.renderer.render(tmp, WARM_CAM);
       this.renderer.setRenderTarget(prev);
       sun.shadow.dispose();
-      parent?.add(grp);
-      grp.visible = gVis;
-      for (const o of vis) o.visible = false;
-      list.forEach((o, i) => { o.frustumCulled = keep[i][0]; o.visible = keep[i][1]; });
-      this.finale.reset();
     }
   }
   private warmRt: THREE.WebGLRenderTarget | null = null;
   private depthWarmed = new WeakSet<THREE.Material>();
 
-  /** Swaps finish.glb / people.glb in (between runs only) and compiles their programs. */
-  private applyFinishGlb(rebuild = true): void {
-    if (!this.finishGlbPending) return;
-    void loadFinishAssets().then(({ finish, people }) => {
-      // mid-run only while the counter is still far ahead (out of view); otherwise the next level load picks them up
-      if (this.state === 'finishing' || (this.state === 'running' && this.counterD - this.d < FEEL.finish.glbSwapAhead)) return;
-      if (this.state === 'paused' || this.state === 'town') return;
-      this.finishGlbPending = false;
-      if (!this.finishZone.applyGlb(finish, people)) return;
-      this.finishWarm = false;
-      if (rebuild) {
-        this.finishZone.build(this.kitchen);
-        if (this.state === 'ready' || this.state === 'running') this.finale.reset();
-        // link the new programs in the background (KHR_parallel_shader_compile), then the cheap warm-up
-        this.renderer.compileAsync(this.finishZone.group, this.camera, this.scene).catch(() => undefined).then(() => this.warmGpu());
-      }
-    });
+  /** Swaps products.glb's `prod_burger` in for the procedural finish box (never mid-finish) and links its program in
+   *  the background, so the first finish that uses it has no hitch. */
+  private applyProductsGlb(): void {
+    if (!this.productsGlb || this.boxes.glb || this.state === 'finishing' || this.boxes.active) return;
+    const g = this.boxes.applyGlb(this.productsGlb);
+    if (g) this.renderer.compileAsync(g, this.camera, this.scene).catch(() => undefined);
   }
 
   /** Idle time on the results screen: compose the next level and build + upload its kitchen if it is a new one,
@@ -835,8 +780,9 @@ export class Game {
       else if (this.state === 'paused') { this.audio.play('close'); this.ui.closeOverlay(); this.resume(); }
     }
     if (e.code === 'Space' || e.code === 'Enter') {
-      if (this.state === 'finishing') { e.preventDefault(); this.skipFinish(); }
-      else if (this.state === 'results' && performance.now() >= this.resultsGuardUntil) this.nextLevel();
+      if (this.state === 'ready' && !e.repeat && performance.now() >= this.pointerGuardUntil) { e.preventDefault(); this.onPlayerInput(); }
+      else if (this.state === 'finishing') { e.preventDefault(); this.skipFinish(); }
+      else if (this.state === 'results' && performance.now() >= this.resultsGuardUntil && !e.repeat) { e.preventDefault(); this.resultsAction(this.resultsPrimary); }
     }
   }
 
@@ -853,8 +799,6 @@ export class Game {
       onResume: () => this.resume(),
       onRestart: () => { this.audio.play('click'); this.loadLevel(this.levelIndex); },
       onVolume: this.onVolume,
-      tall: TALL, onTall: (on) => { this.save.write(); setTowerMode(on ? 'tall' : 'classic'); },
-      cam: TALL ? CAM_PRESET : undefined, onCam: (p: CamPreset) => { this.save.write(); setCamPreset(p); },
     });
   }
 
@@ -959,16 +903,12 @@ export class Game {
     this.stack.base.set(this.x, this.baseY, -this.d);
     this.plate.position.copy(this.stack.base);
     this.plate.rotation.z = -this.vx * 0.012;
-    this.updatePlateOut();
     const landed = this.stack.update(dt, this.vx);
     if (landed.length) this.valueDirty = true;
     // overhead props lift over the drawn tower (visual); hazard hits below use the real stack
     this.world.update(dt, this.d, this.baseY + this.stack.visualHeight + PLATE_TOP, this.x);
     this.particles.update(dt);
-    // the pickup zone only animates / draws while it can be seen (the whole finish and results)
-    const near = this.state === 'finishing' || this.state === 'results' || this.counterD - this.d < FEEL.finish.showDistance;
-    this.finishZone.group.visible = near;
-    if (!this.simulating) this.finale.update(dt, near);
+    if (!this.simulating) this.boxes.update(dt);
     this.updateCamera(dt);
     this.valueTimer -= dt;
     if (this.valueDirty && this.valueTimer <= 0) this.refreshValue();
@@ -1019,18 +959,38 @@ export class Game {
     return k;
   }
 
+  /** The v0.1 run value of the current tower (layers + recipes + cooked + height, x run multipliers, density
+   *  compensation; no kitchen multiplier): what the run converts into products. `bonus` = this tower's recipe bonus. */
+  private runValue(bonus: number): number {
+    const s = this.stack;
+    const E = BALANCE.economy;
+    const comp = PAYOUT.densityPayoutComp;
+    const cooked = s.count((l) => INGREDIENTS[l.kind].cookable && l.cook === 1 && !l.spoiled);
+    const sum = Math.round(s.baseValue() * comp) + Math.round(bonus * comp) + Math.round(cooked * E.qualityBonusPerCooked * comp)
+      + Math.round(s.layers.length * E.heightBonusPerLayer * comp);
+    return Math.max(1, Math.round(sum * s.multiplier() * this.upgradeMult()));
+  }
+
+  /** Run value -> product count (RUN_YIELD, src/config/empire.ts); the first run of a clean save is never below
+   *  `firstRunMin`. The in-run pill and the finish use the same conversion. */
+  private productCount(value: number): number {
+    const Y = RUN_YIELD;
+    const n = Math.min(Y.max, Math.max(Y.min, Math.round(value / Y.valuePerItem)));
+    return this.cleanSave && !this.simulating ? Math.max(Y.firstRunMin, n) : n;
+  }
+
   private refreshValue(): void {
     this.valueDirty = false;
     this.valueTimer = 0.08;
     const rec = this.stack.recipes();
-    const mult = this.stack.multiplier() * this.upgradeMult();
-    this.ui.setValue((this.stack.baseValue() + rec.bonus) * mult, mult);
+    // the pill shows what the run will make (the same conversion as the finish), not money
+    this.ui.setYield(this.productCount(this.runValue(rec.bonus)));
     if ((this.state === 'running' || this.state === 'finishing') && !this.simulating) {
       for (const r of this.recipeList) {
         const prev = this.recipeCounts[r.id] ?? 0;
         const now = rec.counts[r.id] ?? 0;
         if (now > prev) {
-          this.ui.toast(r.id, now > 1 ? `${r.name} x${now}` : r.name, r.bonus * (now - prev));
+          // v0.3: no recipe toast / feed (distracting); the completion still sounds and sparkles on the tower
           this.audio.play('recipe');
           const top = this.stack.topWorld(tmpV);
           this.particles.sparkle(top.x, top.y + 0.3, top.z, r.color, 16, 3.5);
@@ -1146,10 +1106,8 @@ export class Game {
     this.particles.sparkle(from.x, 0.6, from.z, KIND_COLOR[p.kind], 6, 2);
     // anticipation pop: a quick kind-tinted glow ring where the item leaves the belt
     if (!this.simulating) this.particles.ring(from.x, 0.5, from.z, KIND_COLOR[p.kind], FEEL.juice.pickupRing, FEEL.juice.pickupRingSpeed, 0.06);
-    const s = this.toScreen(from.x, 1.2, from.z);
-    const v = INGREDIENTS[p.kind].value;
-    const val = Array.isArray(v) ? v[p.cook] : v;
-    this.ui.float(s.x, s.y, bonus ? `+$${val} x2!` : `+$${val}`, bonus ? '#ffe066' : '#ffffff', bonus ? 22 : 18, 0.7);
+    // v0.3: no "+$" per pickup (runs make products, not money); the Ingredient Multiplier double still pops
+    if (bonus) { const s = this.toScreen(from.x, 1.2, from.z); this.ui.float(s.x, s.y, 'x2!', '#ffe066', 22, 0.7); }
     if (this.combo >= 5 && this.combo % 5 === 0) {
       const t = this.toScreen(this.x, this.stack.visualHeight + 1.5, -this.d);
       this.ui.float(t.x, t.y - 30, `COMBO x${this.combo}!`, '#ffd23f', 26 + Math.min(14, this.combo), 1.0, true);
@@ -1594,66 +1552,57 @@ export class Game {
     this.gameplayStop();
     this.ui.showHint(false);
     this.finishT = 0;
-    this.finishFlags = { bun: false, landed: false, hop: false, serve: false, results: false, skipped: false };
-    const F = FEEL.finish;
-    // glide: starts at run speed, decelerates to a stop just before the belt end (Hermite, no overshoot: v·T <= 3·dist)
-    const dist = Math.max(0.5, this.counterD - F.plateStop - this.d);
-    const T = Math.min(F.glideMax, Math.max(F.glideMin, (2 * dist) / Math.max(1, this.speed)));
-    this.finishFrom = { d: this.d, x: this.x, v: Math.min(this.speed, (3 * dist) / T), T, landT: -1, hopT: -1 };
+    this.finishFlags = { bun: false, landed: false, pop: false, leave: false, results: false, skipped: false };
+    const B = FEEL.boxes;
+    // glide: starts at run speed, decelerates to a stop before the belt end (Hermite, no overshoot: v·T <= 3·dist)
+    const dist = Math.max(0.5, this.beltEnd - B.plateStop - this.d);
+    const T = Math.min(B.glideMax, Math.max(B.glideMin, (2 * dist) / Math.max(1, this.speed)));
+    this.finishFrom = { d: this.d, x: this.x, v: Math.min(this.speed, (3 * dist) / T), T, landT: -1, popT: -1, leaveT: -1, towerH: this.stack.drawnHeight };
     this.ui.setHudVisible(false);
-    // TALL: the bigger the drawn tower at the line, the bigger the spectacle (z = 0: classic finish + readout)
+    // TALL: a bigger drawn tower gets a bigger confetti burst when the bun lands (visual only)
     const TF = FEEL.tall.finish;
     this.finishZ = TALL ? smoothstep((this.stack.visualHeight - TF.zFrom) / (TF.zTo - TF.zFrom)) : 0;
-    // customers served (visual only): newcomers start walking to the counter now
-    const rec = this.stack.recipes();
-    let recipes = 0;
-    for (const id in rec.counts) recipes += rec.counts[id];
-    if (!this.simulating) this.finale.begin(customersFor(this.stack.layers.length - 1, recipes, this.stack.multiplier()));
   }
 
+  /**
+   * v0.3 finish (<= ~2.5 s, skippable): glide to a stop, the top bun drops, the result is computed once (products),
+   * the burger pops into boxes that land in a pile at the belt end, the pile whooshes off "to the warehouse",
+   * the results open.
+   */
   private updateFinish(dt: number): void {
     this.finishT += dt;
     const t = this.finishT;
-    const F = FEEL.finish;
+    const B = FEEL.boxes;
     const ff = this.finishFrom;
     const fl = this.finishFlags;
-    this.world.finishClear = Math.min(60, t * F.archRise); // the arch shoots up out of frame before the orbit swings
+    this.world.finishClear = Math.min(60, t * FEEL.finish.archRise); // the finish arch shoots up out of frame
     this.vx = 0;
     this.stack.frozen = true;
-    if (!fl.hop) {
-      const u = Math.min(1, t / ff.T), u2 = u * u, u3 = u2 * u;
-      this.d = (2 * u3 - 3 * u2 + 1) * ff.d + (u3 - 2 * u2 + u) * ff.T * ff.v + (3 * u2 - 2 * u3) * (this.counterD - F.plateStop);
-      this.x = ff.x * (1 - smoothstep(u));
+    const u = Math.min(1, t / ff.T), u2 = u * u, u3 = u2 * u;
+    this.d = (2 * u3 - 3 * u2 + 1) * ff.d + (u3 - 2 * u2 + u) * ff.T * ff.v + (3 * u2 - 2 * u3) * (this.beltEnd - B.plateStop);
+    this.x = ff.x * (1 - smoothstep(u));
+    // the top bun drops once nothing else is in flight (forced after +0.3 s so a late pickup never stalls it)
+    if (!fl.bun && t > B.bunAt) {
+      if (this.stack.flyerCount > 0 && t > B.bunAt + 0.3) this.stack.landAllNow();
+      if (this.stack.flyerCount === 0) this.dropTopBun();
     }
-    // the top bun drops (the existing satisfying drop: ring, sparkles, flash, hit-stop in onLand)
-    // TALL: a big tower gets extra time (crane tilt-up before the bun, the scale shot after it); 0 in classic
-    const ex = FEEL.tall.finish.extra * this.finishZ;
-    if (!fl.bun && t > F.bunAt + ex && this.stack.flyerCount === 0) this.dropTopBun();
-    // closed: the payout is computed now, exactly once (shown and distributed by the customers' coins)
+    // closed: the result is computed now, exactly once (products, no money)
     if (fl.bun && !fl.landed && this.stack.flyerCount === 0) {
       fl.landed = true;
       ff.landT = t;
       this.computeResult();
       if (this.simulating) { this.showResults(); return; }
-      this.finale.setTotal(this.result!.total);
-      if (TALL) this.tallLanding();
     }
-    // hop from the belt end onto the counter's handoff tray
-    if (fl.landed && !fl.hop && t >= ff.T + ex) { fl.hop = true; ff.hopT = t; }
-    if (fl.hop) {
-      const q = Math.min(1, (t - ff.hopT) / F.hopTime);
-      this.placeOnCounter(smoothstep(q), Math.sin(Math.PI * q) * F.hopArc);
-      if (q >= 1 && !fl.serve) {
-        fl.serve = true;
-        const b = this.stack.base;
-        this.particles.dust(b.x, b.y + 0.1, b.z, '#fff4e0', 10, 1.2, 0.16);
-        this.kick(0, -0.8);
-        this.audio.play('land');
-        this.finale.startServe();
-      }
-    }
-    if (fl.serve && !fl.results && (this.finale.finished || t > F.maxTime)) {
+    if (this.simulating) return;
+    // the burger pops into boxes (capped; the readout shows the real count)
+    if (fl.landed && !fl.pop && t >= Math.max(ff.T, ff.landT + B.popDelay)) this.popBoxes();
+    // the pile rests a beat, then leaves for the warehouse
+    if (fl.pop && !fl.leave && this.boxes.restTime >= B.holdTime) { fl.leave = true; ff.leaveT = t; this.boxes.leave(); }
+    if (!fl.results && ((fl.leave && t >= ff.leaveT + B.resultsAfterLeave) || t > B.maxTime)) {
       fl.results = true;
+      if (!fl.landed) { this.stack.landAllNow(); fl.landed = true; ff.landT = t; this.computeResult(); }
+      if (!fl.pop) this.popBoxes();
+      if (!fl.leave) { fl.leave = true; ff.leaveT = t; this.boxes.leave(); }
       this.showResults();
     }
   }
@@ -1662,123 +1611,98 @@ export class Game {
     this.finishFlags.bun = true;
     if (!this.simulating) this.audio.playOr('finish_bun', 'whoosh');
     const top = this.stack.topWorld(tmpV);
-    this.stack.fly(this.stack.bunTop, 0, tmpV2.set(top.x, top.y + 4 + (TALL ? FEEL.tall.finish.bunHigher * this.finishZ : 0), top.z), 0, true);
+    this.stack.fly(this.stack.bunTop, 0, tmpV2.set(top.x, top.y + 3, top.z), 0, true);
   }
 
-  /** TALL: the top bun has landed: the size readout, and on a big tower the queue looks up and cheers. */
-  private tallLanding(): void {
-    const TF = FEEL.tall.finish;
-    const n = this.stack.layers.length;
-    const ratio = (PLATE_TOP + this.stack.visualHeight) / TF.chefHeight;
-    const tier = n < 30 ? 'Nice!' : n < 80 ? 'Big!' : n < 150 ? 'HUGE!' : 'MEGA TOWER!';
-    this.ui.showReadout(n, ratio >= 2 ? Math.floor(ratio) : 0, tier, TF.readoutTime);
-    if (this.finishZ > 0.05) this.finale.admire(this.finishZ);
+  /** The closed burger pops into product boxes: the tower (and plate) vanish in a puff, the boxes burst out. */
+  private popBoxes(): void {
+    const fl = this.finishFlags, ff = this.finishFrom;
+    fl.pop = true;
+    ff.popT = this.finishT;
+    ff.towerH = this.stack.drawnHeight;
+    const b = this.stack.base;
+    const n = this.result ? this.result.count : RUN_YIELD.min;
+    this.stackHidden = true;
+    this.boxes.burst(Math.min(n, FEEL.boxes.maxVisible), tmpV3.set(b.x, b.y, b.z), ff.towerH);
+    this.particles.puff(b.x, b.y + 0.4, b.z, '#ffffff', 4, 0.2);
+    this.particles.sparkle(b.x, b.y + ff.towerH * 0.6, b.z, '#fff3a0', 22, 4.2);
+    this.particles.confettiBurst(b.x, b.y + ff.towerH * 0.7, b.z, 26, 6);
+    this.audio.playOr('box_pack', 'whoosh');
+    this.kick(0, -0.6);
+    this.shake = Math.max(this.shake, 0.08);
   }
 
-  /** Finish: once the last portion has left, the empty plate swells, pops away with a puff (the pad ends clean). */
-  private updatePlateOut(): void {
-    const k = this.state === 'finishing' || this.state === 'results' ? this.finale.plateOut : -1;
-    if (k < 0) { this.plate.scale.setScalar(1); this.plateGone = false; return; }
-    const F = FEEL.finish;
-    const u = (k - F.plateDelay) / F.plateTime;
-    this.plate.scale.setScalar(u <= 0 ? 1 : u < 0.35 ? 1 + 0.5 * u : Math.max(0, 1.175 * (1 - (u - 0.35) / 0.65)));
-    if (u >= 0.35 && !this.plateGone) {
-      this.plateGone = true;
-      const b = this.stack.base;
-      this.particles.puff(b.x, b.y + 0.15, b.z, '#ffffff', 4, 0.2);
-      this.particles.sparkle(b.x, b.y + 0.2, b.z, '#fff3a0', 10, 2.6);
-    }
-  }
-  private plateGone = false;
-
-  /** Burger position between the belt end (e = 0) and the handoff tray (e = 1), lifted by `lift`. */
-  private placeOnCounter(e: number, lift: number): void {
-    const o = this.finale.origin, h = this.finishZone.anchors.handoff;
-    const d0 = this.counterD - FEEL.finish.plateStop;
-    this.d = d0 + (-(o.z + h.z) - d0) * e;
-    this.x = (o.x + h.x) * e;
-    this.baseY = (o.y + h.y) * e + lift;
-  }
-
-  /** Tap / click / Space / Enter during the finish: straight to the results with the same burger and payout. */
+  /** Tap / click / Space / Enter during the finish: straight to the results with the same burger and products. */
   private skipFinish(): void {
     const fl = this.finishFlags;
-    if (this.state !== 'finishing' || fl.skipped || this.finishT < FEEL.finish.skipGuard) return;
+    if (this.state !== 'finishing' || fl.skipped || this.finishT < FEEL.boxes.skipGuard) return;
     fl.skipped = true;
-    // land everything in flight and the top bun now: same layers, same payout as the full sequence
+    // land everything in flight and the top bun now: same layers, same result as the full sequence
     this.stack.landAllNow();
     if (!fl.bun) { this.dropTopBun(); this.stack.landAllNow(); }
     if (!fl.landed) {
       fl.landed = true;
       this.finishFrom.landT = this.finishT;
       this.computeResult();
-      this.finale.setTotal(this.result!.total);
     }
-    fl.hop = true;
-    this.placeOnCounter(1, 0);
-    if (!fl.serve) { fl.serve = true; this.finale.startServe(); }
-    this.finale.skip();
-    this.ui.settleCoins(); // the held payout (saved once in computeResult) counts up now
-    fl.results = true;
+    this.stackHidden = true;
+    this.boxes.skip();
+    fl.pop = fl.leave = fl.results = true;
     this.hitStop = 0;
     this.showResults();
   }
 
-  /** A customer pays: its share of the (already saved) payout flies from its hand into the money counter. */
-  private onCustomerPay(share: number, at: THREE.Vector3): void {
-    if (this.simulating || share <= 0) return;
-    const sc = this.toScreen(at.x, at.y, at.z);
-    this.ui.flyCoins(sc.x, sc.y, FEEL.finish.coinsPerCustomer, share, () => this.audio.play('coin'), () => undefined);
-    this.audio.playOr('coin_burst', null);
-  }
-
+  /**
+   * Run result, exactly once per run. v0.3: the run's v0.1 value (no kitchen multiplier) becomes products
+   * (RUN_YIELD); no money is credited. `total` (with the kitchen multiplier) is kept for the dev sim only.
+   */
   private computeResult(): void {
     if (this.result) return; // exactly once per run
-    const s = this.stack;
-    const E = BALANCE.economy;
-    // the four value rows carry the density compensation (fewer track pickups, same money per run)
-    const comp = PAYOUT.densityPayoutComp;
-    const ingredients = Math.round(s.baseValue() * comp);
-    const rec = s.recipes();
-    const recipes = Math.round(rec.bonus * comp);
-    const cooked = s.count((l) => INGREDIENTS[l.kind].cookable && l.cook === 1 && !l.spoiled);
-    const quality = Math.round(cooked * E.qualityBonusPerCooked * comp);
-    const height = Math.round(s.layers.length * E.heightBonusPerLayer * comp);
-    const mult = s.multiplier() * this.upgradeMult();
-    const v01 = Math.max(1, Math.round((ingredients + recipes + quality + height) * mult));
-    // v0.2: kitchen menu x milestone (x endless) multiplier; exactly 1 for levels 1-5
-    const total = applyPayoutMultiplier(v01, this.levelIndex);
-    const level = this.levelIndex + 1;
-    const menu = kitchenMenuMultiplier(level);
-    const recNames = this.recipeList.filter((r) => rec.counts[r.id]).map((r) => `${r.name.replace(' Burger', '').replace('Cheeseburger', 'Cheese')} x${rec.counts[r.id]}`).join(', ');
-    const rows: ResultRow[] = [
-      { label: 'Layers', icon: 'burger', count: s.layers.length, value: `$${fmt(ingredients)}` },
-      { label: 'Recipes', icon: 'recipe', count: rec.bonus > 0 ? Object.values(rec.counts).reduce((a, b) => a + b, 0) : undefined, detail: recNames || undefined, value: `+$${fmt(recipes)}` },
-      { label: 'Cooked', icon: 'cooked', count: cooked, value: `+$${fmt(quality)}` },
-      { label: 'Tower height', icon: 'tower', value: `+$${fmt(height)}` },
-      { label: 'Multiplier', icon: 'mult', value: `x${mult.toFixed(2)}`, neg: mult < 1 },
-    ];
-    if (this.savedLayers > 0) rows.push({ label: 'Protected', icon: 'protect', value: `${this.savedLayers} saved`, neg: false });
-    if (Math.abs(menu - 1) > 1e-9) {
-      const name = level > ENDLESS.startsAfterLevel ? 'Endless' : (KITCHENS.find((k) => k.id === this.kitchen)?.name ?? 'Kitchen');
-      rows.push({ label: `${name} menu`, icon: level > ENDLESS.startsAfterLevel ? 'kitchen:endless' : `kitchen:${this.kitchen}`, value: `x${+menu.toFixed(2)}`, neg: false });
-    }
-    if (isPayoutMilestone(level)) rows.push({ label: this.world.level.def.boss ? 'Boss bonus' : 'Milestone bonus', icon: this.world.level.def.boss ? 'boss' : 'milestone', value: `x${PAYOUT.milestoneMult}`, neg: false });
-    this.result = { total, rows };
-    this.lastV01Payout = v01;
+    const value = this.runValue(this.stack.recipes().bonus);
+    const total = applyPayoutMultiplier(value, this.levelIndex);
+    const product = this.runProduct;
+    const count = this.productCount(value);
+    this.result = { value, total, product, count };
+    this.lastV01Payout = value;
     if (this.simulating) return;
     // progress is kept even if the tab closes now; replays never move it back
     this.save.data.level = Math.max(this.save.data.level, this.levelIndex + 1);
-    this.save.recordRun(total, this.runTime + this.finishT, s.layers.length);
-    // the HUD holds the new money back: it arrives coin by coin from the paying customers (or at once on a skip)
-    this.ui.holdMoney(total);
-    this.ui.setMoney(this.save.data.money);
+    this.save.recordRun(value, this.runTime + this.finishT, this.stack.layers.length);
+    this.produce(product, count);
+    this.ui.showYield(count, PRODUCTS[product].plural, this.productIcon(product), FEEL.boxes.readoutTime);
+  }
+
+  /**
+   * The run's products go to the empire. Called exactly once per run (from computeResult, which is guarded by
+   * `this.result`): full finish, skip and tab-hide paths all pass through it. Programmer B: move them into the
+   * warehouse / save here (or drain `pendingProducts` from the empire side).
+   */
+  private produce(product: ProductId, count: number): void {
+    if (count <= 0) return;
+    this.pendingProducts[product] = (this.pendingProducts[product] ?? 0) + count;
+  }
+
+  /**
+   * HOOK (programmer B): warehouse fill shown on the results sheet after the products arrived, or null to hide
+   * the bar. `have` includes this run's products.
+   */
+  private warehouseFill(): { have: number; cap: number } | null {
+    return null;
+  }
+
+  /** Results: "My Empire" is the primary action on the first runs of a fresh save, until the empire was visited. */
+  private empirePrimary(): boolean {
+    return this.save.data.stats.runs <= 2 && !this.save.data.town.firstVisitDone;
+  }
+
+  /** UI icon name of a product (UI falls back to the burger icon when it has none). */
+  private productIcon(p: ProductId): string {
+    return p;
   }
 
   private showResults(): void {
     this.state = 'results';
     if (this.simulating) return;
-    this.ui.hideReadout();
     idle(() => this.prepareNext());
     idle(() => this.prepareTown());
     const r = this.result!;
@@ -1786,28 +1710,23 @@ export class Game {
     this.audio.play('complete');
     this.platform.happyTime();
     this.resultsGuardUntil = performance.now() + FEEL.inputGuardMs;
-    this.ui.setMenuVisible(false);
-    this.ui.setMoney(this.save.data.money);
+    this.resultsPrimary = this.empirePrimary() ? 'empire' : 'next';
+    this.ui.hideReadout();
     this.ui.showResults({
-      data: { rows: r.rows, total: r.total },
-      money: () => this.save.data.money,
-      upgrades: () => this.economy.infos(),
-      goal: () => this.empire.nextGoal(),
-      onBuy: (id: UpgradeIdV2) => this.buy(id),
-      onNext: () => { if (performance.now() >= this.resultsGuardUntil) this.nextLevel(); },
-      onTown: () => this.openTown('saved'),
-      onBuild: (id) => this.openTown(id),
-      onLevels: () => this.showLevels(),
-      // the customers' coins already carried the payout into the counter
-      onTotalShown: () => { this.audio.play('cash'); this.showPendingUnlocks(); },
+      count: r.count,
+      label: PRODUCTS[r.product].plural,
+      icon: this.productIcon(r.product),
+      fill: this.warehouseFill(),
+      primary: this.resultsPrimary,
+      onNext: () => this.resultsAction('next'),
+      onEmpire: () => this.resultsAction('empire'),
     });
   }
 
-  private buy(id: UpgradeIdV2): boolean {
-    if (!this.economy.buy(id)) return false;
-    this.ui.setMoney(this.save.data.money);
-    this.audio.play('upgrade');
-    return true;
+  private resultsAction(a: 'next' | 'empire'): void {
+    if (this.state !== 'results' || performance.now() < this.resultsGuardUntil) return;
+    if (a === 'empire') this.openTown('saved');
+    else this.nextLevel();
   }
 
   // ------------------------------------------------------------ camera
@@ -1822,53 +1741,7 @@ export class Game {
     const portrait = this.camera.aspect < 1;
     const z = -this.d;
     if (this.state === 'finishing' || this.state === 'results') {
-      // phase 1: the low 3/4 orbit on the drawn tower (plate to top bun; the bun counts before it lands)
-      const t = this.finishT;
-      const E = FEEL.hero;
-      const bunH = !this.finishFlags.bun || this.stack.flyerCount > 0 ? INGREDIENTS[this.stack.bunTop].height : 0;
-      const fh = PLATE_TOP + this.stack.drawnHeight + bunH;
-      const fill = portrait ? E.fillPortrait : E.fillLandscape;
-      const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5);
-      const tanH = tanV * this.camera.aspect;
-      const D = Math.max(E.minDistance, (fh * 0.5) / (tanV * fill), (E.towerWidth * 0.5) / (tanH * E.maxWidthFill));
-      const pitch = THREE.MathUtils.degToRad(E.pitchLow + (E.pitchTall - E.pitchLow) * Math.min(1, Math.max(0, (fh - 2.4) / (E.pitchRefHeight - 2.4))));
-      const a = Math.min(1, Math.max(0, (t - E.orbitDelay) / E.orbitTime));
-      const ang = E.swing * smoothstep(a) + E.drift * Math.max(0, t - E.orbitDelay);
-      const lookY = this.baseY + fh * E.lookFrac, hr = D * Math.cos(pitch);
-      outPos.set(this.x + Math.sin(ang) * hr, lookY + D * Math.sin(pitch), z + Math.cos(ang) * hr);
-      outLook.set(this.x, lookY, z);
-      const zf = this.finishZ, TF = FEEL.tall.finish;
-      // TALL, big tower: crane tilt-up from the plate to the drawn top before the bun drops
-      if (zf > 0 && ACTIVE_RUN_CAM) {
-        // camera presets: the whole burger (plate to the landing top bun) instead of the crane tilt-up
-        this.wholeShot(t, bunH, tanV, tanH, portrait, tmpV3, tmpV4);
-        outPos.lerp(tmpV3, zf);
-        outLook.lerp(tmpV4, zf);
-      } else if (zf > 0) {
-        const c = smoothstep((t - TF.craneFrom) / (TF.craneTo - TF.craneFrom));
-        const y0 = this.baseY + PLATE_TOP, top = this.baseY + fh;
-        const cd = portrait ? TF.craneDistPortrait : TF.craneDist;
-        const a2 = TF.craneYaw + TF.craneDrift * Math.max(0, t - TF.craneFrom);
-        tmpV3.set(this.x + Math.sin(a2) * cd, y0 + TF.craneEyeY + (top - 1.0 - y0 - TF.craneEyeY) * c, z + Math.cos(a2) * cd);
-        tmpV4.set(this.x, y0 + 0.6 + (top + 0.4 - y0 - 0.6) * c, z);
-        outPos.lerp(tmpV3, zf);
-        outLook.lerp(tmpV4, zf);
-      }
-      // phase 2 (once the bun has landed): the pickup shot, the burger on the counter + the served customers
-      const lt = this.finishFrom.landT;
-      if (zf > 0 && this.finishFlags.landed && lt >= 0) {
-        // TALL: pull back to the scale shot (the whole tower next to the worker) first
-        const wb = smoothstep((t - lt) / TF.scaleTime) * zf;
-        this.scaleShot(bunH, tanV, tanH, portrait, tmpV3, tmpV4);
-        outPos.lerp(tmpV3, wb);
-        outLook.lerp(tmpV4, wb);
-      }
-      if (this.finishFlags.landed && lt >= 0) {
-        const w = smoothstep((t - lt - TF.extra * zf) / FEEL.finish.cam.blendTime);
-        this.pickupShot(t - lt, bunH, tanV, tanH, portrait, tmpV3, tmpV4);
-        outPos.lerp(tmpV3, w);
-        outLook.lerp(tmpV4, w);
-      }
+      this.boxShot(portrait, outPos, outLook);
       return;
     }
     const lx = this.x * C.lateralFollow;
@@ -1943,68 +1816,30 @@ export class Game {
   }
 
   /**
-   * Camera presets, finish phase 1 on a big tower: the whole burger (plate to the landing top bun) in frame, an exact
-   * frustum fit (fitFrame) from a low 3/4 view with a slow drift (FINISH_WHOLE).
+   * v0.3 finish camera: an exact frustum fit (fitFrame) from a low 3/4 view over the burger column (plate to the
+   * top bun) and the pile footprint around the plate; after the pop the column relaxes onto the pile (blendTime).
    */
-  private wholeShot(t: number, bunH: number, tanV: number, tanH: number, portrait: boolean, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
-    const W = portrait ? FINISH_WHOLE.portrait : FINISH_WHOLE.desktop, m = FINISH_WHOLE.margin;
-    const b = this.stack.base, pts = this.framePts, r = 1.25;
-    const top = b.y + PLATE_TOP + this.stack.drawnHeight + bunH + m;
-    pts[0].set(b.x - r, b.y, b.z); pts[1].set(b.x + r, b.y, b.z); pts[2].set(b.x, b.y, b.z - r); pts[3].set(b.x, b.y, b.z + r);
-    pts[4].set(b.x - r, top, b.z); pts[5].set(b.x + r, top, b.z); pts[6].set(b.x, top, b.z - r); pts[7].set(b.x, top, b.z + r);
+  private boxShot(portrait: boolean, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
+    const B = FEEL.boxes, P = portrait ? B.cam.portrait : B.cam.desktop;
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5);
+    const tanH = tanV * this.camera.aspect;
+    const ff = this.finishFrom, fl = this.finishFlags;
+    const bunH = !fl.bun || this.stack.flyerCount > 0 ? INGREDIENTS[this.stack.bunTop].height : 0;
+    const col = PLATE_TOP + (fl.pop ? ff.towerH : this.stack.drawnHeight) + bunH;
+    const pileH = B.pileFrameH;
+    const w = fl.pop ? smoothstep((this.finishT - ff.popT) / B.cam.blendTime) : 0;
+    const b = this.stack.base, pts = this.framePts;
+    const top = b.y + Math.max(pileH, col * (1 - w) + pileH * w) + 0.3;
+    const hx = B.pileFrameW, hz = B.pileFrameD;
+    for (let i = 0; i < 8; i++) pts[i].set(b.x + (i & 1 ? hx : -hx), i & 4 ? top : b.y, b.z + (i & 2 ? hz : -hz));
     this.tmpV6.copy(b);
-    this.fitFrame(8, W.yaw + FINISH_WHOLE.drift * t, W.pitch, tanH * W.fillW, tanV * W.fillH, W.lowBias, this.tmpV6, W.nearDist, 0, outPos, outLook);
+    this.fitFrame(8, P.yaw, P.pitch, tanH * P.fillW, tanV * P.fillH, P.lowBias, this.tmpV6, P.nearDist, 0, outPos, outLook);
   }
 
   /** TALL lateral offset progress (0 below sideFrom, 1 at sideFrom + sideSpan) for drawn height H. */
   private tallSideK(H: number): number {
     const K = FEEL.tall.cam;
     return smoothstep((H - K.sideFrom) / K.sideSpan);
-  }
-
-  /** TALL scale shot (after the bun lands on a big tower): the whole drawn tower next to the worker, low and wide. */
-  private scaleShot(bunH: number, tanV: number, tanH: number, portrait: boolean, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
-    const C = FEEL.finish.cam, TF = FEEL.tall.finish;
-    const P = portrait ? C.portrait : C.landscape;
-    const o = this.finale.origin, A = this.finishZone.anchors, b = this.stack.base;
-    const pts = this.framePts;
-    const top = b.y + PLATE_TOP + this.stack.drawnHeight + bunH + 0.3;
-    pts[0].set(b.x - 1.2, b.y, b.z); pts[1].set(b.x - 1.2, top, b.z); pts[2].set(b.x + 1.2, b.y, b.z); pts[3].set(b.x + 1.2, top, b.z);
-    pts[4].set(o.x + A.worker.x, o.y, o.z + A.worker.z); pts[5].set(o.x + A.worker.x, o.y + C.headY, o.z + A.worker.z);
-    this.tmpV6.copy(b);
-    this.fitFrame(6, P.yaw, TF.scalePitch, tanH * TF.scaleFillW, tanV * TF.scaleFillH, 0.5, this.tmpV6, P.nearDistance, 0, outPos, outLook);
-  }
-
-  /** Pickup shot: 3/4 from the staff side, fitted (by FOV) to the burger on the counter and the served customers. */
-  /**
-   * Pickup "money shot" (phase 2): a low 3/4 view from the staff/left side (the queue curves away to the right, so
-   * it recedes into depth and the right-wing signs stay out of the sightline). The camera distance is an exact
-   * projective fit over the framed points: the burger column on the hand-off pad, the worker and the front
-   * `frontSlots` customers (feet + head), each kept inside `fill*` of the frame. During the serve it pushes in a
-   * little and drifts toward the queue.
-   */
-  private pickupShot(t: number, bunH: number, tanV: number, tanH: number, portrait: boolean, outPos: THREE.Vector3, outLook: THREE.Vector3): void {
-    const C = FEEL.finish.cam;
-    const P = portrait ? C.portrait : C.landscape;
-    const o = this.finale.origin, A = this.finishZone.anchors;
-    const pts = this.framePts;
-    let n = 0;
-    const add = (x: number, y: number, z: number) => { pts[n++].set(o.x + x, o.y + y, o.z + z); };
-    // burger column (it shrinks during the split: the frame relaxes onto the people)
-    const burgerTop = this.baseY - o.y + PLATE_TOP + this.stack.drawnHeight + bunH;
-    const h = A.handoff;
-    const bt = Math.max(h.y + 1.2, burgerTop + 0.3);
-    add(h.x - 1.2, h.y, h.z); add(h.x - 1.2, bt, h.z); add(h.x + 1.2, h.y, h.z); add(h.x + 1.2, bt, h.z);
-    if (P.worker) { add(A.worker.x, 0, A.worker.z); add(A.worker.x, C.headY, A.worker.z); }
-    const front = Math.min(Math.max(1, this.finale.served || FEEL.finish.preQueue), P.frontSlots);
-    for (let i = 0; i < front; i++) { const q = A.queue[i]; add(q.x, 0, q.z); add(q.x, C.headY, q.z); }
-    const push = smoothstep((t - C.pushFrom) / C.pushTime);
-    const yaw = P.yaw + C.drift * t;
-    // the serve push-in widens the fill instead of moving the camera, so every framed point stays in view
-    const grow = 1 + C.push * push;
-    // never closer than `nearDistance` to the handoff plate (the nearest framed thing)
-    this.tmpV6.set(o.x + h.x, o.y + h.y, o.z + h.z);
-    this.fitFrame(n, yaw, P.pitch, tanH * Math.min(0.98, P.fillW * grow), tanV * Math.min(0.98, P.fillH * grow), P.lowBias, this.tmpV6, P.nearDistance, P.lookLift, outPos, outLook);
   }
 
   /**
@@ -2071,7 +1906,7 @@ export class Game {
     }
     this.camTargets(tmpV, tmpV2);
     const finishing = this.state === 'finishing' || this.state === 'results';
-    const k = 1 - Math.exp(-(finishing ? 3 : C.followSmoothing) * dt);
+    const k = 1 - Math.exp(-(finishing ? FEEL.boxes.cam.follow : C.followSmoothing) * dt);
     const kl = k;
     if (finishing) {
       this.camPos.lerp(tmpV, k);
@@ -2331,59 +2166,63 @@ export class Game {
     this.d = this.world.finishD - 0.05;
     this.snapCamera();
     this.update(1 / 60);
-    return { state: this.state, layers: this.stack.layers.length, customers: this.finale.served, counterAt: +(this.counterD - this.world.finishD).toFixed(1), glbFinish: this.finishZone.glbFinish, glbPeople: this.finishZone.glbPeople };
+    return { state: this.state, layers: this.stack.layers.length, beltEndAt: +(this.beltEnd - this.world.finishD).toFixed(1), glbBox: this.boxes.glb };
   }
   /** Dev: tap-to-skip as the player would (respects the guard). */
   debugSkip(): string { this.skipFinish(); return this.state; }
   /** Dev: finish timeline probe (seconds since the line). */
   debugFinishTrace(): Record<string, number | boolean> {
-    return { t: +this.finishT.toFixed(2), glideT: +this.finishFrom.T.toFixed(2), landT: +this.finishFrom.landT.toFixed(2), hopT: +this.finishFrom.hopT.toFixed(2), serve: this.finishFlags.serve, results: this.finishFlags.results, ...this.finale.debugTrace() };
+    const ff = this.finishFrom, fl = this.finishFlags;
+    return { t: +this.finishT.toFixed(2), glideT: +ff.T.toFixed(2), landT: +ff.landT.toFixed(2), popT: +ff.popT.toFixed(2), leaveT: +ff.leaveT.toFixed(2), boxes: this.boxes.count, pile: this.boxes.restTime >= 0, results: fl.results };
   }
 
   /**
-   * Dev check (QA): the payout is credited exactly once whether the finish plays out or is skipped (at any time,
-   * repeatedly), and across a tab hide/show mid-finish. Runs on a copy of the save and restores it afterwards.
+   * Dev check (QA): the run's products are produced exactly once (and no money is credited) whether the finish plays
+   * out or is skipped (at any time, repeatedly), and across a tab hide/show mid-finish. Runs on a copy of the save
+   * and restores it (and pendingProducts) afterwards.
    */
   debugFinishCheck(layers = 40): { ok: boolean; cases: Array<Record<string, unknown>> } {
     const snap = JSON.stringify(this.save.data);
+    const pend = JSON.stringify(this.pendingProducts);
     const level = this.levelIndex;
     const cases: Array<Record<string, unknown>> = [];
     // passive income would also move the balance during the check: paused for its duration
-    // (results call flush() and a tab hide calls onHide(): both credit real-time accrual, $1 now and then)
     const passiveUpdate = this.passive.update, passiveFlush = this.passive.flush, passiveHide = this.passive.onHide;
     this.passive.update = () => undefined;
     this.passive.flush = () => 0;
     this.passive.onHide = () => undefined;
+    const produced = () => { let n = 0; for (const k in this.pendingProducts) n += this.pendingProducts[k as ProductId] ?? 0; return n; };
     const run = (name: string, act: (t: number) => void) => {
       this.debugFinish(layers);
-      const m0 = this.save.data.money, r0 = this.save.data.stats.runs;
+      const m0 = this.save.data.money, r0 = this.save.data.stats.runs, p0 = produced();
       let t = 0;
       const step = (sec: number) => { for (let i = 0; i < Math.round(sec * 60); i++) { this.update(1 / 60); this.ui.updateFloats(1 / 60); } };
       while (this.state === 'finishing' && t < 12) { act(t); if (this.state !== 'finishing') break; step(1 / 60); t += 1 / 60; }
-      const total = this.result?.total ?? -1;
-      const dm1 = this.save.data.money - m0;
-      // keep going after the results: nothing may credit again (customers leave, coins land, more taps)
+      const count = this.result?.count ?? -1;
+      const dp1 = produced() - p0;
+      // keep going after the results: nothing may produce again (boxes leave, more taps)
       this.skipFinish();
       step(2.5);
+      const dp = produced() - p0;
       const dm = this.save.data.money - m0;
       const runs = this.save.data.stats.runs - r0;
-      const ok = this.state === 'results' && total > 0 && dm1 === total && dm === total && runs === 1;
-      cases.push({ name, ok, state: this.state, total, credited: dm, runs, seconds: +t.toFixed(2), customers: this.finale.served });
+      const ok = this.state === 'results' && count > 0 && dp1 === count && dp === count && dm === 0 && runs === 1;
+      cases.push({ name, ok, state: this.state, count, produced: dp, money: dm, runs, seconds: +t.toFixed(2) });
     };
     try {
       run('full', () => undefined);
-      for (const at of [0.1, 0.35, 0.9, 1.6, 2.4, 3.3]) run(`skip@${at}`, (t) => { if (t >= at) this.skipFinish(); });
+      for (const at of [0.1, 0.35, 0.9, 1.6, 2.2, 2.8]) run(`skip@${at}`, (t) => { if (t >= at) this.skipFinish(); });
       run('rapid taps', (t) => { if (t >= 0.32) for (let i = 0; i < 6; i++) { this.skipFinish(); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' })); } });
-      run('hide/show', (t) => { if (Math.abs(t - 1.2) < 0.009) { this.onVisibility(true); for (let i = 0; i < 30; i++) this.update(1 / 60); this.onVisibility(false); } });
-      run('hide+skip', (t) => { if (Math.abs(t - 2.0) < 0.009) { this.onVisibility(true); this.skipFinish(); this.onVisibility(false); } });
+      run('hide/show', (t) => { if (Math.abs(t - 1.0) < 0.009) { this.onVisibility(true); for (let i = 0; i < 30; i++) this.update(1 / 60); this.onVisibility(false); } });
+      run('hide+skip', (t) => { if (Math.abs(t - 1.5) < 0.009) { this.onVisibility(true); this.skipFinish(); this.onVisibility(false); } });
     } finally {
       this.passive.update = passiveUpdate;
       this.passive.flush = passiveFlush;
       this.passive.onHide = passiveHide;
       this.save.data = JSON.parse(snap) as typeof this.save.data;
       this.save.write();
+      this.pendingProducts = JSON.parse(pend) as typeof this.pendingProducts;
       this.loadLevel(level);
-      this.ui.settleCoins();
       this.ui.setMoney(this.save.data.money);
     }
     return { ok: cases.every((c) => c.ok), cases };
@@ -2463,7 +2302,7 @@ export class Game {
       const rec = this.stack.recipes();
       return {
         level: levelIndex + 1, mode, kitchen: this.kitchen, archetype: def.archetype ?? '', payout: this.result?.total ?? 0,
-        v01Payout: this.lastV01Payout, layers: this.stack.layers.length, maxLayers: this.maxLayers,
+        v01Payout: this.lastV01Payout, value: this.result?.value ?? 0, products: this.result?.count ?? 0, product: this.result?.product ?? this.runProduct, layers: this.stack.layers.length, maxLayers: this.maxLayers,
         capHit: this.maxLayers >= BALANCE.stack.maxLayers || this.stack.overflow > 0, overflow: this.stack.overflow,
         expected: +this.expectedLayers.toFixed(1), reachMax: reachHeight, reachCount, reachHeight, finalVisual: +this.stack.visualHeight.toFixed(2), kAt, vAt, maxVisualRun: +maxVisualRun.toFixed(2), visualAtFinish,
         seconds: +(length / def.speed).toFixed(1), runSeconds: +this.runTime.toFixed(1), recipes: rec.counts,

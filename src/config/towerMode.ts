@@ -1,6 +1,6 @@
 // Experimental "tall tower" variant (2026-12-04 user request: restore the WOW effect). NOT approved yet.
-// The mode is fixed for the whole page session: chosen at boot from `?tower=tall|classic`, else the saved
-// choice (`burgerTower.towerMode`), else DEFAULT_TOWER_MODE. Switching saves the choice and reloads the page,
+// The mode is fixed for the whole page session: chosen at boot from `?tower=tall|classic`, else DEFAULT_TOWER_MODE
+// (v0.3: URL switch only; a choice saved by an older build is ignored and cleared). Switching reloads the page,
 // so no system has to swap models or knobs at runtime. 'classic' = the committed 2026-12-04 behaviour (a335960).
 // Gameplay (real stack, hazards, cooking, recipes, economy) is identical in both modes: only visuals differ.
 
@@ -14,22 +14,18 @@ function read(): TowerMode {
     const q = new URLSearchParams(location.search).get('tower');
     if (q === 'tall' || q === 'classic') return q;
   } catch { /* no location (node tests) */ }
-  try {
-    const s = localStorage.getItem(KEY);
-    if (s === 'tall' || s === 'classic') return s;
-  } catch { /* storage disabled */ }
+  try { localStorage.removeItem(KEY); } catch { /* storage disabled */ }
   return DEFAULT_TOWER_MODE;
 }
 
 export const TOWER_MODE: TowerMode = read();
 export const TALL = TOWER_MODE === 'tall';
 
-/** Save the choice and reload (drops a `?tower=` override so the saved choice applies). */
+/** Dev: reload with `?tower=<mode>` (the choice is not saved). */
 export function setTowerMode(mode: TowerMode): void {
-  try { localStorage.setItem(KEY, mode); } catch { /* ignore */ }
   try {
     const u = new URL(location.href);
-    u.searchParams.delete('tower');
+    u.searchParams.set('tower', mode);
     location.replace(u.toString());
   } catch { /* ignore */ }
 }

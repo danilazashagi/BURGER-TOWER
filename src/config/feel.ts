@@ -285,6 +285,46 @@ export const FEEL = {
      *  classic; the tall tower still fits: it projects only ~4 u across the light at the 22-28 u sun). */
     shadowMaxH: 5.58,
   },
+  /**
+   * v0.3 finish (visual only; the product count is computed once when the top bun lands): the burger glides to the
+   * belt end, the top bun drops, the whole burger pops into boxed products that burst out, land in a neat pile on
+   * the belt end and whoosh off to the side ("to the warehouse"). Total <= ~2.5 s, skippable (Game.updateFinish).
+   */
+  boxes: {
+    beltPast: 7,           // the belt ends at the first conveyor module edge >= this far past the finish line
+    plateStop: 2.2,        // the burger stops this far before the belt end (room for the pile)
+    glideMin: 0.5,         // s: run speed -> stop (2 x distance / speed, clamped)
+    glideMax: 0.75,
+    bunAt: 0.1,            // s after the line: the top bun drops (once nothing else is in flight; forced after +0.3 s)
+    popDelay: 0.22,        // s after the bun lands: the burger pops into boxes
+    maxVisible: 16,        // 3D boxes drawn at most (the readout shows the real count)
+    boxWidth: 1.1,         // u (the GLB `prod_burger` is scaled to this width)
+    spacing: 1.2,          // u between pile slots
+    flyTime: 0.42,         // s tower -> pile slot (arc)
+    flyArc: 1.6,           // u extra arc height
+    stagger: 0.022,        // s between box launches (bottom slots first)
+    squash: 9,             // landing squash impulse
+    squashK: 260,          // squash spring stiffness (1/s^2) ...
+    squashDamp: 11,        // ... and damping (1/s)
+    holdTime: 0.3,         // s the pile rests after the last box landed
+    leaveTime: 0.42,       // s pile -> off-screen (ease-in whoosh)
+    leaveStagger: 0.02,    // s between departures (top boxes first)
+    leaveTo: [15, 6, 7] as const, // u offset of the departure point from the pile centre (+x side, up, toward the camera)
+    resultsAfterLeave: 0.3, // s after the first box leaves before the results open (the last boxes whoosh behind the sheet)
+    maxTime: 3.0,          // safety: results open by then whatever happens
+    skipGuard: 0.3,        // s after the line before a tap / Space / Enter skips
+    readoutTime: 0.9,      // s count-up of "+N Burgers"
+    pileFrameW: 2.95,      // u half extents of the framed pile footprint around the plate (4 slots x 1.2 + a box)
+    pileFrameD: 1.3,
+    pileFrameH: 1.9,       // u framed pile height (2 box layers + the bounce)
+    /** Finish camera (Game.boxShot): exact frustum fit over the tower column, then the pile. */
+    cam: {
+      desktop: { yaw: 0.32, pitch: 21, fillW: 0.78, fillH: 0.7, lowBias: 0.55, nearDist: 6.5 },
+      portrait: { yaw: 0.22, pitch: 23, fillW: 0.86, fillH: 0.62, lowBias: 0.78, nearDist: 6.5 },
+      blendTime: 0.35,     // s tower frame -> pile frame after the pop
+      follow: 3.2,         // 1/s camera smoothing toward the finish frame
+    },
+  },
   tutorialHintTime: 1.6,   // seconds of run time before the first-level hint hides
   inputGuardMs: 350,       // after results close, pointer input can't start the run for this long (double clicks)
 } as const;

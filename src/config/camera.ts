@@ -28,27 +28,25 @@ export const CAM_PRESETS: readonly CamPreset[] = ['a', 'b', 'c', 'legacy'];
 export const DEFAULT_CAM_PRESET: CamPreset = 'a';
 const KEY = 'burgerTower.camPreset';
 
+// v0.3: URL switch only (dev / A-B): the settings rows are gone, so a choice saved by an older build is ignored
+// (and cleared) and every player gets DEFAULT_CAM_PRESET.
 function read(): CamPreset {
   const ok = (s: string | null): s is CamPreset => s === 'a' || s === 'b' || s === 'c' || s === 'legacy';
   try {
     const q = new URLSearchParams(location.search).get('cam');
     if (ok(q)) return q;
   } catch { /* no location (node tests) */ }
-  try {
-    const s = localStorage.getItem(KEY);
-    if (ok(s)) return s;
-  } catch { /* storage disabled */ }
+  try { localStorage.removeItem(KEY); } catch { /* storage disabled */ }
   return DEFAULT_CAM_PRESET;
 }
 
 export const CAM_PRESET: CamPreset = read();
 
-/** Save the choice and reload (drops a `?cam=` override so the saved choice applies). */
+/** Dev: reload with `?cam=<p>` (the choice is not saved). */
 export function setCamPreset(p: CamPreset): void {
-  try { localStorage.setItem(KEY, p); } catch { /* ignore */ }
   try {
     const u = new URL(location.href);
-    u.searchParams.delete('cam');
+    u.searchParams.set('cam', p);
     location.replace(u.toString());
   } catch { /* ignore */ }
 }
@@ -96,8 +94,8 @@ export const RUN_CAM: Record<Exclude<CamPreset, 'legacy'>, RunCamPreset> = {
    *  ahead; the plate at ~0.8 (desktop) / ~0.68 (portrait) of the frame height from the top. */
   a: {
     label: 'A',
-    desktop: { from: 3, blend: 1.5, ease: 1.6, pitch: [32, 50], dist: [9.5, 11], ahead: [7.5, 9], lookY: [0.4, 1.2], follow: 0.55, maxDist: 12 },
-    portrait: { from: 3, blend: 1.5, ease: 1.6, pitch: [31, 57], dist: [10.6, 11], ahead: [7.5, 7], lookY: [0.4, 1.2], follow: 0.55, maxDist: 12 },
+    desktop: { from: 3, blend: 1.5, ease: 1.6, pitch: [32, 52], dist: [9.5, 11], ahead: [7.5, 11], lookY: [0.4, 0.8], follow: 0.55, maxDist: 12 },
+    portrait: { from: 3, blend: 1.5, ease: 1.6, pitch: [31, 57], dist: [10.6, 11], ahead: [7.5, 10], lookY: [0.4, 0.8], follow: 0.55, maxDist: 12 },
     zoomRise: 2.2, zoomFall: 1.0, ...NO_SPEED,
   },
   /** B "Centered + forward look": the look point runs further down the belt (-> 12-14 u), so the plate sits lower
@@ -121,17 +119,4 @@ export const RUN_CAM: Record<Exclude<CamPreset, 'legacy'>, RunCamPreset> = {
 
 /** The active preset, or null (legacy tall camera, or classic tower mode). */
 export const ACTIVE_RUN_CAM: RunCamPreset | null = TALL && CAM_PRESET !== 'legacy' ? RUN_CAM[CAM_PRESET] : null;
-
-/**
- * Finish, whole-burger shot (presets only; replaces the legacy crane tilt-up on big towers): from the line until the
- * top bun lands, an exact frustum fit (Game.fitFrame) over the burger column from the plate to the landing top bun,
- * a low 3/4 view with a slow yaw drift. Weighted by the finish size factor z like the crane (z = 0: the hero orbit,
- * which already frames the whole burger). After the landing the scale shot and the pickup shot follow unchanged.
- */
-export const FINISH_WHOLE = {
-  desktop: { yaw: 0.44, pitch: 9, fillW: 0.86, fillH: 0.8, lowBias: 0.5, nearDist: 6.5 },
-  portrait: { yaw: 0.3, pitch: 9, fillW: 0.8, fillH: 0.8, lowBias: 0.5, nearDist: 6 },
-  drift: 0.05,             // rad/s
-  margin: 0.3,             // u framed above the top bun / beside the plate
-  follow: 4.5,             // 1/s camera smoothing toward the finish targets (the run uses 3)
-};
+// v0.3: the finish camera is Game.boxShot (FEEL.boxes.cam); the FINISH_WHOLE whole-burger shot was removed.

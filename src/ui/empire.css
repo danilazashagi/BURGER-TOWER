@@ -26,7 +26,7 @@
 .emp3-pad .ep-lv:empty { display: none; }
 .town-tag.pad.emp3-pad.pad-partial .tt-plate { background: linear-gradient(#3b4466, #262d48); }
 /* next goal (top-left; money stays top-right) */
-.emp3-goal { position: absolute; left: var(--left); top: var(--top); display: flex; align-items: center; gap: 6px; max-width: min(60vw, 320px); padding: 4px 12px 4px 4px; border-radius: 18px;
+.emp3-goal { position: absolute; left: var(--left); top: var(--top); display: flex; align-items: center; gap: 6px; max-width: min(calc(100vw - var(--left) - var(--right) - 112px), 330px); padding: 4px 12px 4px 4px; border-radius: 18px;
   color: var(--ink); background: rgba(255, 250, 242, 0.95); box-shadow: var(--sh-float); pointer-events: auto; }
 .eg-ic { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--paper-2); display: grid; place-items: center; }
 .eg-ic img { width: 44px; height: 44px; }
@@ -35,16 +35,64 @@
 .eg-body b { font-size: 14px; font-weight: 1000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .eg-price { display: flex; align-items: center; gap: 2px; margin-left: 4px; font-size: 15px; font-weight: 1000; color: var(--gold-3); }
 .eg-price .coin { font-size: 18px; }
-/* onboarding hint (big, centred, above the RUN button) */
-.emp3-hint { position: absolute; left: 50%; top: calc(var(--top) + 64px); transform: translateX(-50%); padding: 8px 18px; border-radius: var(--r-pill); font-size: 20px; font-weight: 1000; color: #fff;
-  white-space: nowrap; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.3); background: rgba(26, 32, 58, 0.78); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2); animation: emp3Pop 1.6s ease-in-out infinite; pointer-events: none; }
+/* onboarding hint: one short line, top-centre under the HUD row; `.low` = just above the RUN button (the top slot would
+   cover the target or the player) */
+.emp3-hint { position: absolute; left: 50%; top: calc(var(--top) + 60px); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; height: 46px; padding: 0 18px 0 6px;
+  border-radius: var(--r-pill); font-size: 20px; font-weight: 1000; color: #fff; white-space: nowrap; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  background: rgba(26, 32, 58, 0.86); box-shadow: inset 0 0 0 2.5px rgba(255, 210, 63, 0.9), 0 4px 14px rgba(0, 0, 0, 0.25); pointer-events: none; }
+.emp3-hint img { width: 42px; height: 42px; margin: -4px 0; flex: none; }
+.emp3-hint.in { animation: emp3HintIn 0.32s cubic-bezier(.2, .9, .3, 1.35); }
+.emp3-hint.low { top: auto; bottom: calc(var(--bottom) + 80px); }
+.emp3:not(.touch) .emp3-hint.low { bottom: calc(var(--bottom) + 10px); }
+.emp3-hint.side { left: var(--left); top: var(--top); transform: none; }
+@media (max-aspect-ratio: 1/1) { .emp3:not(.touch) .emp3-hint.low { bottom: calc(var(--bottom) + 80px); } }
+@keyframes emp3HintIn { from { scale: 0.5; opacity: 0; } }
+/* onboarding arrow: tip on the target (translate in EmpireUI), bobs along its own axis; `.edge` = target off screen */
+.emp3-arrow { position: absolute; left: 0; top: 0; z-index: 200001; width: 52px; height: 64px; transform-origin: 50% 100%; will-change: transform; pointer-events: none; }
+.emp3-arrow .ea-bob { width: 100%; height: 100%; animation: emp3Bob 0.7s ease-in-out infinite; filter: drop-shadow(0 4px 3px rgba(0, 0, 0, 0.3)); }
+.emp3-arrow svg { display: block; width: 100%; height: 100%; }
+.emp3-arrow.edge .ea-bob { animation-duration: 0.55s; }
+@keyframes emp3Bob { 0%, 100% { transform: translateY(-16px); } 50% { transform: translateY(-2px); } }
+/* pad the onboarding points at: gold ring + always shows its name */
+.town-tag.pad.emp3-pad.tut .tt-badge, .town-tag.pad.emp3-pad.tut .tt-plate { box-shadow: 0 3px 0 var(--card-shade), 0 0 0 3.5px #ffd23f, 0 0 16px rgba(255, 210, 63, 0.85); }
+.town-tag.pad.emp3-pad.tut { z-index: 100001 !important; }
+/* first visit: ghost joystick + hand (touch) or WASD keys (desktop) until the player moves */
+.emp3-ghost { position: absolute; left: 50%; bottom: calc(var(--bottom) + 96px); transform: translateX(-50%); pointer-events: none; }
+.emp3-ghost .eg-pad { position: relative; width: 112px; height: 112px; }
+.emp3-ghost .eg-ring { position: absolute; left: 0; top: 0; opacity: 0.9; }
+.emp3-ghost .eg-knob { transform: translate(-50%, -50%); animation: emp3Knob 2.4s ease-in-out infinite; }
+.emp3-ghost .eg-hand { position: absolute; left: 50%; top: 50%; width: 50px; height: 56px; margin: -6px 0 0 -18px; animation: emp3Knob 2.4s ease-in-out infinite; filter: drop-shadow(0 4px 2px rgba(0, 0, 0, 0.3)); }
+.emp3-ghost .eg-hand .gl { width: 100%; height: 100%; }
+@keyframes emp3Knob { 0%, 100% { translate: 0 0; } 20% { translate: 0 -34px; } 45% { translate: 30px -16px; } 70% { translate: -30px -16px; } 85% { translate: 0 -34px; } }
+.emp3-ghost .eg-keys { display: none; }
+.emp3-ghost.keys { left: 0; top: 0; bottom: auto; }
+.emp3-ghost.keys .eg-pad { display: none; }
+.emp3-ghost.keys .eg-keys { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: 44px 44px; gap: 5px; }
+.eg-keys kbd { display: grid; place-items: center; border-radius: 10px; font: 1000 20px var(--font); color: var(--ink); background: #fff; box-shadow: 0 4px 0 var(--card-shade), 0 6px 12px rgba(0, 0, 0, 0.2); }
+.eg-keys .k-w { grid-column: 2; grid-row: 1; animation: emp3Key 2.4s infinite; }
+.eg-keys .k-a { grid-column: 1; grid-row: 2; animation: emp3Key 2.4s 0.6s infinite; }
+.eg-keys .k-s { grid-column: 2; grid-row: 2; animation: emp3Key 2.4s 1.2s infinite; }
+.eg-keys .k-d { grid-column: 3; grid-row: 2; animation: emp3Key 2.4s 1.8s infinite; }
+@keyframes emp3Key { 0%, 12%, 100% { translate: 0 0; box-shadow: 0 4px 0 var(--card-shade), 0 6px 12px rgba(0, 0, 0, 0.2); background: #fff; } 6% { translate: 0 3px; box-shadow: 0 1px 0 var(--card-shade); background: #ffe58a; } }
 .emp3-run { left: auto; right: var(--right); transform: none; min-width: 170px; }
 .emp3-run:active { transform: translateY(4px); }
 .emp3-run.pulse { animation: emp3Pop 0.9s ease-in-out infinite; }
 .emp3.touch .emp3-run, .emp3-run.portrait { right: 50%; transform: translateX(50%); }
 .emp3.touch .emp3-run:active { transform: translateX(50%) translateY(4px); }
 @media (max-aspect-ratio: 1/1) { .emp3-run { right: 50%; transform: translateX(50%); } .emp3-run:active { transform: translateX(50%) translateY(4px); } }
-@media (max-height: 420px) { .emp3-hint { font-size: 16px; top: calc(var(--top) + 52px); } .emp3-run { min-height: 50px; } }
+@media (max-height: 420px) {
+  .emp3-hint { font-size: 16px; height: 38px; top: calc(var(--top) + 46px); }
+  .emp3-hint img { width: 34px; height: 34px; }
+  .emp3-hint.low, .emp3.touch .emp3-hint.low { bottom: calc(var(--bottom) + 64px); }
+  .emp3-run { min-height: 50px; }
+  .emp3-ghost { bottom: calc(var(--bottom) + 70px); scale: 0.85; }
+}
+/* landscape phones: the RUN button is centred at the bottom; the ghost sits left of it, clear of the player */
+@media (orientation: landscape) and (max-height: 520px) { .emp3.touch .emp3-ghost { left: calc(var(--left) + 90px); bottom: calc(var(--bottom) + 10px); } }
 @keyframes emp3Pulse { 0%, 100% { scale: 1; filter: brightness(1); } 50% { scale: 1.1; filter: brightness(1.15); } }
 @keyframes emp3Pop { 0%, 100% { scale: 1; } 50% { scale: 1.06; } }
-@media (prefers-reduced-motion: reduce) { .emp3-bubble.max, .emp3-stock.vit.empty, .emp3-hint, .emp3-run.pulse { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .emp3-bubble.max, .emp3-stock.vit.empty, .emp3-hint, .emp3-hint.in, .emp3-run.pulse, .emp3-arrow .ea-bob, .emp3-ghost .eg-knob, .emp3-ghost .eg-hand, .eg-keys kbd { animation: none; }
+  .emp3-arrow .ea-bob { transform: translateY(-8px); }
+  .emp3-ghost .eg-knob, .emp3-ghost .eg-hand { translate: 0 -30px; }
+}

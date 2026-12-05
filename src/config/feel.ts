@@ -325,6 +325,9 @@ export const FEEL = {
       follow: 3.2,         // 1/s camera smoothing toward the finish frame
     },
   },
-  tutorialHintTime: 1.6,   // seconds of run time before the first-level hint hides
+  /** First-level run hints (Game.updateRunTut): "Drag to Move" stays until the player has steered `dragDone` u;
+   *  "Collect Food" shows once (save tip 'collect') when the next pickup is `collectLead` s ahead and hides after
+   *  `collectPicks` pickups or `collectMax` s. */
+  runHints: { dragDone: 0.6, collectLead: 1.4, collectPicks: 3, collectMax: 4 },
   inputGuardMs: 350,       // after results close, pointer input can't start the run for this long (double clicks)
 } as const;

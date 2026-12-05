@@ -181,6 +181,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 .hint .hand { position: absolute; left: 50%; top: 8px; width: 50px; height: 56px; margin-left: -18px; animation: swipe 1.5s ease-in-out infinite; filter: drop-shadow(0 4px 2px rgba(0, 0, 0, 0.3)); }
 .hint .hand .gl { width: 100%; height: 100%; }
 @keyframes swipe { 0%, 100% { transform: translateX(-78px) rotate(-8deg); } 50% { transform: translateX(62px) rotate(8deg); } }
+/* "Collect Food": short line with three bobbing food icons (the hand and the arrow bar are drag-only) */
+.hint .foods { display: none; gap: 4px; height: 52px; align-items: flex-end; }
+.hint.collect .track { display: none; }
+.hint.collect .foods { display: flex; }
+.hint .foods img { width: 48px; height: 48px; filter: drop-shadow(0 3px 2px rgba(0, 0, 0, 0.3)); animation: foodBob 0.9s ease-in-out infinite; }
+.hint .foods img:nth-child(2) { animation-delay: 0.15s; }
+.hint .foods img:nth-child(3) { animation-delay: 0.3s; }
+@keyframes foodBob { 0%, 100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-12px) rotate(6deg); } }
 
 .vignette { position: absolute; inset: 0; opacity: 0; pointer-events: none; --vc: #ff3b30; background: radial-gradient(ellipse at center, transparent 55%, var(--vc) 140%); }
 .shieldfx { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 50%, rgba(90, 200, 255, 0.75) 135%); }
@@ -664,7 +672,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 
 /* reduced motion: keep feedback, drop big movement */
 @media (prefers-reduced-motion: reduce) {
-  .rays, .hero-ic img, .off-pile img, .hero-ic::after, .goal.ready, .lv.current, .town-tag.pad-ready, .badge, .tap-hint, .hint .hand, .boot-burger { animation: none !important; }
+  .rays, .hero-ic img, .off-pile img, .hero-ic::after, .goal.ready, .lv.current, .town-tag.pad-ready, .badge, .tap-hint, .hint .hand, .hint .foods img, .boot-burger { animation: none !important; }
   .panel, .ribbon { animation-duration: 0.01s !important; }
   .up.bought, .up.bought::after { animation: none !important; }
   .btn:not(.town-play):hover { transform: none !important; }
@@ -719,6 +727,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe3f5; tou
 @media (prefers-reduced-motion: reduce) {
   .res-v3 .btn.primary:not(.btn-white), .tap-hand { animation: none; }
   .readout.yield-ro.show { animation: none; opacity: 1; }
+}
+/* landscape phones: the v0.2 two-column results grid does not apply to the short v0.3 sheet */
+@media (orientation: landscape) and (max-height: 520px) {
+  .res-v3 { width: min(100%, 440px); }
+  .res-v3 .res-body { display: flex; flex-direction: column; align-items: stretch; }
+  .res-v3 .res-total { font-size: 34px; justify-content: center; }
+  .res-v3 .res-yield .yi { width: 52px; height: 52px; }
 }
 @media (max-width: 480px) {
   .res-v3 .res-actions .btn { font-size: 19px; padding-left: 8px; padding-right: 8px; gap: 4px; }

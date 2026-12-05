@@ -210,7 +210,7 @@ export class UI {
 
     this.toasts = el('div', 'toasts');
     this.feed = el('div', 'feed');
-    this.hint = el('div', 'hint hidden', `<div class="track"><div class="bar"></div><div class="hand">${G.hand}</div></div><div class="txt">Drag to Move</div>`);
+    this.hint = el('div', 'hint hidden', `<div class="track"><div class="bar"></div><div class="hand">${G.hand}</div></div><div class="foods"></div><div class="txt">Drag to Move</div>`);
     this.hintText = this.hint.querySelector('.txt')!;
     this.vignette = el('div', 'vignette');
     this.shieldFx = el('div', 'shieldfx', this.img('up_protect'));
@@ -519,10 +519,23 @@ export class UI {
     setTimeout(() => t.remove(), 2450);
   }
 
-  showHint(show: boolean, text = 'Drag to Move'): void {
+  /** Run hint under the burger. 'drag': the swiping hand over a double arrow (until the first drag); 'collect': a short
+   *  line with bobbing food icons (first pickups); never over the road ahead. */
+  showHint(show: boolean, text = 'Drag to Move', mode: 'drag' | 'collect' = 'drag'): void {
+    if (show && mode !== this.hintMode) {
+      this.hintMode = mode;
+      this.hint.classList.toggle('collect', mode === 'collect');
+      const foods = this.hint.querySelector('.foods') as HTMLElement;
+      if (mode === 'collect' && !foods.childElementCount) {
+        for (const k of ['pattyRaw', 'cheese', 'tomato']) if (this.icons[k]) foods.insertAdjacentHTML('beforeend', `<img src="${this.icons[k]}" alt="" draggable="false">`);
+      }
+    }
     this.hintText.textContent = text;
+    const was = !this.hint.classList.contains('hidden');
     this.hint.classList.toggle('hidden', !show);
+    if (show && !was && !this.reducedMotion) this.hint.animate([{ scale: '0.6', opacity: 0 }, { scale: '1.08', opacity: 1, offset: 0.6 }, { scale: '1' }], { duration: 260, easing: 'ease-out' });
   }
+  private hintMode: 'drag' | 'collect' = 'drag';
 
   // ------------------------------------------------------------ finish readout (TALL mode only)
   /** Big size readout at the finish: tier word, "N LAYERS!" (counts up over `time` s), "k× TALLER THAN THE CHEF". */
@@ -659,6 +672,15 @@ export class UI {
         if (last) done();
       };
     }
+  }
+
+  /** Empire sale: "+$N" pops at the vitrine and coins arc into the money pill (reserved here with holdMoney).
+   *  `first` (the first sale of a save): more and bigger, and a spark burst at the pill when the last coin lands. */
+  saleCoins(x: number, y: number, amount: number, first: boolean, onCoin: () => void, done: () => void): void {
+    this.holdMoney(amount);
+    this.float(x, y - 18, `+$${fmt(amount)}`, '#ffe066', first ? 32 : 21, first ? 1.2 : 0.85, first);
+    const n = first ? 7 : Math.min(4, 1 + Math.floor(amount / 10));
+    this.flyCoins(x, y, n, amount, onCoin, () => { if (first) this.sparkBurst(this.moneyBox); done(); });
   }
 
   private coinGen = 0;
